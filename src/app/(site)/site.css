@@ -924,19 +924,29 @@
 .filter-tabs {
   display: flex;
   align-items: center;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 4px 24px;
   margin-bottom: 28px;
   border-bottom: 1px solid var(--rule);
   font-size: var(--text-sm);
-  overflow-x: auto;
 }
 
 .filter-tab {
+  position: relative;
   padding: 10px 0;
   color: var(--ink-secondary);
-  border-bottom: 2px solid transparent;
   white-space: nowrap;
-  margin-bottom: -1px;
+}
+
+.filter-tab::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: transparent;
+  transition: background-color 160ms ease;
 }
 
 .filter-tab:hover {
@@ -946,14 +956,15 @@
 .filter-tab.active {
   color: var(--ink);
   font-weight: 600;
-  border-bottom-color: var(--vermilion);
+}
+
+.filter-tab.active::after {
+  background: var(--vermilion);
 }
 
 .filter-tab-btn {
   background: none;
-  border-top: none;
-  border-left: none;
-  border-right: none;
+  border: none;
   font-family: inherit;
   font-size: inherit;
   cursor: pointer;
