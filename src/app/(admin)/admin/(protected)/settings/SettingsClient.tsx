@@ -202,15 +202,8 @@ export function SettingsClient({
             </span>
           </h2>
 
-          <form
-            onSubmit={onSaveImagebed}
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-              gap: 14,
-            }}
-          >
-            <div style={{ gridColumn: "span 2" }}>
+          <form onSubmit={onSaveImagebed} className="admin-form-grid-2">
+            <div className="admin-form-span-2">
               <label className="admin-checkbox">
                 <input
                   type="checkbox"
@@ -248,7 +241,7 @@ export function SettingsClient({
               </select>
             </div>
 
-            <div className="admin-field" style={{ gridColumn: "span 2" }}>
+            <div className="admin-field admin-form-span-2">
               <label className="admin-label">
                 {ibAuthMode === "token" ? "API Token" : "上传认证码 (authCode)"}
                 {ib.secretConfigured ? (
@@ -316,7 +309,7 @@ export function SettingsClient({
               />
             </div>
 
-            <div className="admin-field" style={{ gridColumn: "span 2" }}>
+            <div className="admin-field admin-form-span-2">
               <label className="admin-label">上传目录 (uploadFolder，可选)</label>
               <input
                 className="admin-input admin-mono"
@@ -327,8 +320,8 @@ export function SettingsClient({
             </div>
 
             <div
+              className="admin-form-span-2"
               style={{
-                gridColumn: "span 2",
                 display: "flex",
                 gap: 8,
                 flexWrap: "wrap",

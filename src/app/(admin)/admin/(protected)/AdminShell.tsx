@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
+  ArrowUpRight,
   FileText,
   FolderTree,
   Image as ImageIcon,
@@ -53,9 +54,10 @@ export function AdminShell({ user, children }: AdminShellProps) {
       <aside className="admin-sidebar">
         <div className="admin-brand">
           <Link href="/admin" className="admin-brand-title">
-            Folio
+            <span>Folio</span>
+            <span className="admin-brand-dot" aria-hidden="true" />
           </Link>
-          <span className="admin-brand-tag">Admin</span>
+          <span className="admin-brand-tag">编辑部</span>
         </div>
 
         <Link
@@ -87,6 +89,10 @@ export function AdminShell({ user, children }: AdminShellProps) {
         </nav>
 
         <div className="admin-sidebar-footer">
+          <Link href="/" className="admin-site-link">
+            <span>前往前台书房</span>
+            <ArrowUpRight size={14} />
+          </Link>
           <div className="admin-user-chip">
             <span className="admin-user-name">{user.displayName}</span>
             <span className="admin-user-handle">@{user.username}</span>

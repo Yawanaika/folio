@@ -220,7 +220,7 @@ export function PostsTableClient({
                           /{item.kind === "note" ? "notes" : "posts"}/{item.slug}
                         </div>
                       </td>
-                      <td>
+                      <td className="admin-nowrap">
                         <div>{KIND_LABELS[item.kind] ?? item.kind}</div>
                         {item.maturity ? (
                           <span className="admin-badge admin-badge-brand">

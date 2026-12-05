@@ -138,7 +138,9 @@ export default function AdminDashboardPage() {
                             {item.title}
                           </Link>
                         </td>
-                        <td>{KIND_LABELS[item.kind] ?? item.kind}</td>
+                        <td className="admin-nowrap">
+                          {KIND_LABELS[item.kind] ?? item.kind}
+                        </td>
                         <td>
                           <span className={st.cls}>{st.label}</span>
                         </td>
