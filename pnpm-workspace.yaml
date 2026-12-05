@@ -1,0 +1,9 @@
+# Keep the virtual store free of optional database-driver peers declared by
+# drizzle-orm (pg, mysql2, ...). Only better-sqlite3 is used.
+autoInstallPeers: false
+
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  sharp: true
+  unrs-resolver: true

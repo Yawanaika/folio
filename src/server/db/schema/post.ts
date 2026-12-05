@@ -1,0 +1,102 @@
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core";
+import { booleanColumn, createdAt, updatedAt } from "./columns";
+import { category, tag } from "./taxonomy";
+
+export type PostKind = "post" | "note" | "page";
+export type PostMaturity = "seedling" | "budding" | "evergreen";
+export type PostStatus = "draft" | "scheduled" | "published" | "archived";
+
+export const post = sqliteTable(
+  "post",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    kind: text("kind").$type<PostKind>().notNull().default("post"),
+    maturity: text("maturity").$type<PostMaturity>(),
+    title: text("title").notNull(),
+    slug: text("slug").notNull().unique(),
+    summary: text("summary").notNull().default(""),
+    content: text("content").notNull().default(""),
+    cover: text("cover").notNull().default(""),
+    categoryId: integer("category_id").references(() => category.id, {
+      onDelete: "set null",
+    }),
+    status: text("status").$type<PostStatus>().notNull().default("draft"),
+    isPinned: booleanColumn("is_pinned", false),
+    views: integer("views").notNull().default(0),
+    likes: integer("likes").notNull().default(0),
+    wordCount: integer("word_count").notNull().default(0),
+    readingTime: integer("reading_time").notNull().default(0),
+    publishedAt: integer("published_at", { mode: "timestamp_ms" }),
+    scheduledAt: integer("scheduled_at", { mode: "timestamp_ms" }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("idx_post_kind_status_published").on(t.kind, t.status, t.publishedAt),
+    index("idx_post_category_status").on(t.categoryId, t.status),
+    index("idx_post_status_scheduled").on(t.status, t.scheduledAt),
+  ],
+);
+
+export const postTag = sqliteTable(
+  "post_tag",
+  {
+    postId: integer("post_id")
+      .notNull()
+      .references(() => post.id, { onDelete: "cascade" }),
+    tagId: integer("tag_id")
+      .notNull()
+      .references(() => tag.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.postId, t.tagId] }),
+    index("idx_post_tag_tag").on(t.tagId),
+  ],
+);
+
+export const postDraft = sqliteTable("post_draft", {
+  postId: integer("post_id")
+    .primaryKey()
+    .references(() => post.id, { onDelete: "cascade" }),
+  snapshotJson: text("snapshot_json", { mode: "json" })
+    .$type<Record<string, unknown>>()
+    .notNull(),
+  updatedAt: updatedAt(),
+});
+
+export const postRevision = sqliteTable(
+  "post_revision",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    postId: integer("post_id")
+      .notNull()
+      .references(() => post.id, { onDelete: "cascade" }),
+    snapshotJson: text("snapshot_json", { mode: "json" })
+      .$type<Record<string, unknown>>()
+      .notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("idx_post_revision_post_created").on(t.postId, t.createdAt)],
+);
+
+export const postLink = sqliteTable(
+  "post_link",
+  {
+    sourcePostId: integer("source_post_id")
+      .notNull()
+      .references(() => post.id, { onDelete: "cascade" }),
+    targetPostId: integer("target_post_id")
+      .notNull()
+      .references(() => post.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sourcePostId, t.targetPostId] }),
+    index("idx_post_link_target").on(t.targetPostId),
+  ],
+);
