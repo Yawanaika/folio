@@ -7,7 +7,10 @@ import {
   type PublicExternalLinksView,
 } from "@/server/modules/external-links/contracts";
 import { getSettingsService } from "@/server/modules/settings";
-import { DEFAULT_NAV_TABS } from "@/server/modules/settings/contracts";
+import {
+  DEFAULT_HOME_HERO,
+  DEFAULT_NAV_TABS,
+} from "@/server/modules/settings/contracts";
 import { MusicPlayerProvider } from "./_components/MusicPlayerContext";
 import { SiteFooter } from "./_components/SiteFooter";
 import { SiteHeader } from "./_components/SiteHeader";
@@ -25,6 +28,7 @@ function loadSiteInfo() {
       author: "Owner",
       language: "zh-CN",
       navTabs: DEFAULT_NAV_TABS,
+      hero: DEFAULT_HOME_HERO,
       extra: {},
     };
   }

@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { getPostsService } from "@/server/modules/posts";
+import { getProjectsService } from "@/server/modules/projects";
 import { getSettingsService } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
+import { HomeHero } from "./_components/HomeHero";
 import { formatEditorialDate, maturityText, postHref } from "./_components/format";
 
 export const dynamic = "force-dynamic";
@@ -11,16 +13,19 @@ export default function HomePage() {
   const postsService = getPostsService();
   const taxonomyService = getTaxonomyService();
 
-  const recentPosts = postsService.listPublic({
+  const recentPostsRes = postsService.listPublic({
     kind: "post",
     page: 1,
     size: 9,
-  }).items;
-  const recentNotes = postsService.listPublic({
+  });
+  const recentNotesRes = postsService.listPublic({
     kind: "note",
     page: 1,
     size: 6,
-  }).items;
+  });
+  const recentPosts = recentPostsRes.items;
+  const recentNotes = recentNotesRes.items;
+  const projectCount = getProjectsService().listPublic().length;
   const categories = taxonomyService
     .listCategories()
     .filter((c) => c.postCount > 0);
@@ -33,10 +38,17 @@ export default function HomePage() {
 
   return (
     <div className="sheet-enter">
-      <section className="spread-intro">
-        <h1 className="spread-title">{settings.title}</h1>
-        <p className="spread-colophon">{settings.subtitle}</p>
-      </section>
+      <HomeHero
+        title={settings.title}
+        subtitle={settings.subtitle}
+        author={settings.author}
+        hero={settings.hero}
+        stats={{
+          posts: recentPostsRes.total,
+          notes: recentNotesRes.total,
+          projects: projectCount,
+        }}
+      />
 
       <div className="spread-grid">
         {/* Main Column: Lead Story + Recent Essays */}

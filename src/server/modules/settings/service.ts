@@ -4,8 +4,11 @@ import type { AppDatabase } from "@/server/db/client";
 import { siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import {
+  DEFAULT_HOME_HERO,
   DEFAULT_NAV_TABS,
+  homeHeroSchema,
   navTabsSchema,
+  type HomeHeroConfig,
   type NavTabItem,
   type PublicSiteSettings,
   type SiteSettingItem,
@@ -20,6 +23,7 @@ const CORE_KEYS = new Set([
   "site.author",
   "site.language",
   "site.navTabs",
+  "site.hero",
 ]);
 
 function normalizeFaviconUrl(value: unknown): string {
@@ -42,6 +46,14 @@ function parseNavTabs(value: unknown): NavTabItem[] {
     return parsed.data;
   }
   return DEFAULT_NAV_TABS;
+}
+
+function parseHomeHero(value: unknown): HomeHeroConfig {
+  const parsed = homeHeroSchema.safeParse(value);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  return DEFAULT_HOME_HERO;
 }
 
 export function createSettingsService(db: AppDatabase) {
@@ -77,6 +89,7 @@ export function createSettingsService(db: AppDatabase) {
       const tabTitle = str("site.tabTitle", title);
       const favicon = normalizeFaviconUrl(map.get("site.favicon"));
       const navTabs = parseNavTabs(map.get("site.navTabs"));
+      const hero = parseHomeHero(map.get("site.hero"));
 
       const extra: Record<string, unknown> = {};
       for (const [k, v] of map.entries()) {
@@ -96,6 +109,7 @@ export function createSettingsService(db: AppDatabase) {
         author: str("site.author", "Owner"),
         language: str("site.language", "zh-CN"),
         navTabs,
+        hero,
         extra,
       };
     },
@@ -108,6 +122,16 @@ export function createSettingsService(db: AppDatabase) {
           if (!parsed.success) {
             throw errors.validation(
               parsed.error.issues[0]?.message ?? "导航 Tab 配置格式无效",
+            );
+          }
+          validatedEntries.push([key, parsed.data]);
+          continue;
+        }
+        if (key === "site.hero") {
+          const parsed = homeHeroSchema.safeParse(value);
+          if (!parsed.success) {
+            throw errors.validation(
+              parsed.error.issues[0]?.message ?? "首页个人名片配置格式无效",
             );
           }
           validatedEntries.push([key, parsed.data]);

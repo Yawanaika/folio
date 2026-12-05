@@ -40,6 +40,48 @@ export const navTabsSchema = z.array(navTabItemSchema).max(16);
 
 export type NavTabItem = z.infer<typeof navTabItemSchema>;
 
+const optionalHeroUrlSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine((v) => {
+    if (!v) return true;
+    if (v.startsWith("/")) return true;
+    try {
+      const parsed = new URL(v);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "头像地址必须以 / 或 http(s):// 开头")
+  .default("");
+
+export const homeHeroSchema = z.object({
+  enabled: z.boolean().default(true),
+  kicker: z.string().trim().max(60).default("PERSONAL STUDY · 纸感书房"),
+  role: z.string().trim().max(80).default(""),
+  bio: z.string().trim().max(500).default(""),
+  avatar: optionalHeroUrlSchema,
+  location: z.string().trim().max(60).default(""),
+  status: z.string().trim().max(100).default(""),
+  email: z.string().trim().max(120).default(""),
+  tags: z.string().trim().max(200).default(""),
+});
+
+export type HomeHeroConfig = z.infer<typeof homeHeroSchema>;
+
+export const DEFAULT_HOME_HERO: HomeHeroConfig = {
+  enabled: true,
+  kicker: "PERSONAL STUDY · 纸感书房",
+  role: "",
+  bio: "",
+  avatar: "",
+  location: "",
+  status: "",
+  email: "",
+  tags: "",
+};
+
 export const DEFAULT_NAV_TABS: NavTabItem[] = [
   { id: "posts", label: "文章", href: "/posts", icon: "none", enabled: true },
   { id: "notes", label: "花园", href: "/notes", icon: "none", enabled: true },
@@ -86,5 +128,6 @@ export interface PublicSiteSettings {
   author: string;
   language: string;
   navTabs: NavTabItem[];
+  hero: HomeHeroConfig;
   extra: Record<string, unknown>;
 }

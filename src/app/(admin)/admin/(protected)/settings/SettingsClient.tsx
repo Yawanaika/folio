@@ -42,6 +42,7 @@ export function SettingsClient({
   initialImagebed,
 }: SettingsClientProps) {
   const faviconInputRef = useRef<HTMLInputElement | null>(null);
+  const heroAvatarInputRef = useRef<HTMLInputElement | null>(null);
 
   // Site & Browser Tab settings
   const [siteTitle, setSiteTitle] = useState(initialSite.title);
@@ -52,6 +53,19 @@ export function SettingsClient({
   const [siteLang, setSiteLang] = useState(initialSite.language);
   const [siteBusy, setSiteBusy] = useState(false);
   const [uploadingFavicon, setUploadingFavicon] = useState(false);
+
+  // Homepage Fullscreen Personal Hero settings
+  const [heroEnabled, setHeroEnabled] = useState(initialSite.hero.enabled);
+  const [heroKicker, setHeroKicker] = useState(initialSite.hero.kicker);
+  const [heroRole, setHeroRole] = useState(initialSite.hero.role);
+  const [heroBio, setHeroBio] = useState(initialSite.hero.bio);
+  const [heroAvatar, setHeroAvatar] = useState(initialSite.hero.avatar);
+  const [heroLocation, setHeroLocation] = useState(initialSite.hero.location);
+  const [heroStatus, setHeroStatus] = useState(initialSite.hero.status);
+  const [heroEmail, setHeroEmail] = useState(initialSite.hero.email);
+  const [heroTags, setHeroTags] = useState(initialSite.hero.tags);
+  const [heroBusy, setHeroBusy] = useState(false);
+  const [uploadingHeroAvatar, setUploadingHeroAvatar] = useState(false);
 
   // Top Navigation Tabs settings
   const [navTabs, setNavTabs] = useState<NavTabItem[]>(initialSite.navTabs);
@@ -130,6 +144,58 @@ export function SettingsClient({
       });
     } finally {
       setSiteBusy(false);
+    }
+  }
+
+  async function onUploadHeroAvatar(file: File) {
+    setUploadingHeroAvatar(true);
+    setNotice(null);
+    try {
+      const uploaded = await adminApi.upload<MediaDto>(
+        "/api/admin/media/upload",
+        file,
+      );
+      setHeroAvatar(uploaded.url);
+      setNotice({ type: "ok", text: "个人头像已上传至图床，请点击保存首页封面生效" });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof ApiClientError ? err.message : "头像上传失败",
+      });
+    } finally {
+      setUploadingHeroAvatar(false);
+    }
+  }
+
+  async function onSaveHero(e: FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    setHeroBusy(true);
+    try {
+      await adminApi.put("/api/admin/settings", {
+        settings: {
+          "site.hero": {
+            enabled: heroEnabled,
+            kicker: heroKicker.trim(),
+            role: heroRole.trim(),
+            bio: heroBio.trim(),
+            avatar: heroAvatar.trim(),
+            location: heroLocation.trim(),
+            status: heroStatus.trim(),
+            email: heroEmail.trim(),
+            tags: heroTags.trim(),
+          },
+        },
+      });
+      setNotice({ type: "ok", text: "首页全屏个人名片设置已保存并生效" });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text:
+          err instanceof ApiClientError ? err.message : "保存首页封面设置失败",
+      });
+    } finally {
+      setHeroBusy(false);
     }
   }
 
@@ -292,6 +358,159 @@ export function SettingsClient({
       ) : null}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+        {/* Homepage Fullscreen Personal Hero Customization */}
+        <section className="admin-card">
+          <h2 className="admin-card-title">
+            <span>首页全屏个人名片（下滑收起为报头）</span>
+            <span className="admin-badge">
+              {heroEnabled ? "全屏封面已开启" : "已切换为紧凑报头"}
+            </span>
+          </h2>
+          <form onSubmit={onSaveHero} className="admin-form-grid-2">
+            <div className="admin-field admin-form-span-2">
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 8,
+                  fontSize: 13,
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={heroEnabled}
+                  onChange={(e) => setHeroEnabled(e.target.checked)}
+                />
+                <span>
+                  启用首页首屏全屏个人展示（向下滑动平滑收起并缩小为简洁报头样式）
+                </span>
+              </label>
+            </div>
+
+            <div className="admin-field">
+              <label className="admin-label">封面顶部眉标（Kicker）</label>
+              <input
+                className="admin-input admin-mono"
+                maxLength={60}
+                placeholder="PERSONAL STUDY · 纸感书房"
+                value={heroKicker}
+                onChange={(e) => setHeroKicker(e.target.value)}
+              />
+            </div>
+
+            <div className="admin-field">
+              <label className="admin-label">身份 / 职业头衔</label>
+              <input
+                className="admin-input"
+                maxLength={80}
+                placeholder="如：全栈工程师 · 独立开发者"
+                value={heroRole}
+                onChange={(e) => setHeroRole(e.target.value)}
+              />
+            </div>
+
+            <div className="admin-field">
+              <label className="admin-label">所在坐标（可选）</label>
+              <input
+                className="admin-input"
+                maxLength={60}
+                placeholder="如：Shanghai / Remote"
+                value={heroLocation}
+                onChange={(e) => setHeroLocation(e.target.value)}
+              />
+            </div>
+
+            <div className="admin-field">
+              <label className="admin-label">当前近况（可选）</label>
+              <input
+                className="admin-input"
+                maxLength={100}
+                placeholder="如：正在打磨个人书房与写作"
+                value={heroStatus}
+                onChange={(e) => setHeroStatus(e.target.value)}
+              />
+            </div>
+
+            <div className="admin-field">
+              <label className="admin-label">关注领域 / 关键词（逗号分隔）</label>
+              <input
+                className="admin-input"
+                maxLength={200}
+                placeholder="如：TypeScript, 系统架构, 排版美学, 摄影"
+                value={heroTags}
+                onChange={(e) => setHeroTags(e.target.value)}
+              />
+            </div>
+
+            <div className="admin-field">
+              <label className="admin-label">联系邮箱（可选）</label>
+              <input
+                className="admin-input admin-mono"
+                maxLength={120}
+                placeholder="hello@example.com"
+                value={heroEmail}
+                onChange={(e) => setHeroEmail(e.target.value)}
+              />
+            </div>
+
+            <div className="admin-field admin-form-span-2">
+              <label className="admin-label">个人头像 URL（可选，留空展示纸感印章首字）</label>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  className="admin-input admin-mono"
+                  placeholder="https://..."
+                  value={heroAvatar}
+                  onChange={(e) => setHeroAvatar(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="admin-btn"
+                  disabled={uploadingHeroAvatar}
+                  onClick={() => heroAvatarInputRef.current?.click()}
+                >
+                  <ImagePlus size={14} />
+                  <span>{uploadingHeroAvatar ? "上传中…" : "上传"}</span>
+                </button>
+                <input
+                  ref={heroAvatarInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void onUploadHeroAvatar(f);
+                    e.target.value = "";
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="admin-field admin-form-span-2">
+              <label className="admin-label">首屏个人介绍（留空则沿用站点副标题）</label>
+              <textarea
+                className="admin-textarea"
+                rows={3}
+                maxLength={500}
+                placeholder="写几句关于自己、写作主题与兴趣的话…"
+                value={heroBio}
+                onChange={(e) => setHeroBio(e.target.value)}
+              />
+            </div>
+
+            <div className="admin-form-span-2">
+              <button
+                type="submit"
+                className="admin-btn admin-btn-primary"
+                disabled={heroBusy}
+              >
+                <Save size={14} />
+                <span>{heroBusy ? "保存中…" : "保存首页封面设置"}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+
         {/* Top Navigation Tabs Customization */}
         <section className="admin-card">
           <h2 className="admin-card-title">

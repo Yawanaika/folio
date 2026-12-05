@@ -9,6 +9,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import type {
@@ -49,6 +50,301 @@ export function useMusicPlayer(): MusicPlayerContextValue {
     throw new Error("useMusicPlayer must be used within MusicPlayerProvider");
   }
   return ctx;
+}
+
+const POS_STORAGE_KEY = "folio_mini_player_pos";
+const VIEWPORT_MARGIN = 12;
+const DRAG_THRESHOLD_PX = 4;
+
+interface MiniPlayerPos {
+  x: number;
+  y: number;
+}
+
+function readStoredPosition(): MiniPlayerPos | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(POS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<MiniPlayerPos>;
+    if (
+      typeof parsed.x === "number" &&
+      Number.isFinite(parsed.x) &&
+      typeof parsed.y === "number" &&
+      Number.isFinite(parsed.y)
+    ) {
+      return { x: parsed.x, y: parsed.y };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function clampToViewport(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): MiniPlayerPos {
+  const maxX = Math.max(VIEWPORT_MARGIN, window.innerWidth - width - VIEWPORT_MARGIN);
+  const maxY = Math.max(VIEWPORT_MARGIN, window.innerHeight - height - VIEWPORT_MARGIN);
+  return {
+    x: Math.round(Math.min(maxX, Math.max(VIEWPORT_MARGIN, x))),
+    y: Math.round(Math.min(maxY, Math.max(VIEWPORT_MARGIN, y))),
+  };
+}
+
+function FloatingMiniPlayer({
+  song,
+  playing,
+  progressPct,
+  onTogglePlay,
+  onNext,
+  onClose,
+}: {
+  song: PlayableSong;
+  playing: boolean;
+  progressPct: number;
+  onTogglePlay: () => void;
+  onNext: () => void;
+  onClose: () => void;
+}) {
+  const boxRef = useRef<HTMLElement | null>(null);
+  const [pos, setPos] = useState<MiniPlayerPos | null>(() => readStoredPosition());
+  const [dragging, setDragging] = useState(false);
+
+  const dragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+    width: number;
+    height: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  useEffect(() => {
+    const clampCurrent = () => {
+      const el = boxRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      setPos((prev) => {
+        if (!prev) return prev;
+        const clamped = clampToViewport(prev.x, prev.y, rect.width, rect.height);
+        if (clamped.x === prev.x && clamped.y === prev.y) return prev;
+        try {
+          window.sessionStorage.setItem(POS_STORAGE_KEY, JSON.stringify(clamped));
+        } catch {
+          // Ignore storage errors
+        }
+        return clamped;
+      });
+    };
+
+    const rafId = window.requestAnimationFrame(clampCurrent);
+    window.addEventListener("resize", clampCurrent);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", clampCurrent);
+    };
+  }, []);
+
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  function onPointerDown(e: ReactPointerEvent<HTMLElement>) {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button")) return;
+
+    const el = boxRef.current;
+    if (!el) return;
+
+    dragCleanupRef.current?.();
+
+    const rect = el.getBoundingClientRect();
+    const state = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      width: rect.width,
+      height: rect.height,
+      moved: false,
+    };
+    dragRef.current = state;
+    suppressClickRef.current = false;
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== state.pointerId) return;
+      const dx = moveEvent.clientX - state.startClientX;
+      const dy = moveEvent.clientY - state.startClientY;
+
+      if (!state.moved) {
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+        state.moved = true;
+        suppressClickRef.current = true;
+        setDragging(true);
+      }
+
+      const nextPos = clampToViewport(
+        state.originX + dx,
+        state.originY + dy,
+        state.width,
+        state.height,
+      );
+      setPos(nextPos);
+    };
+
+    const handleEnd = (endEvent: PointerEvent) => {
+      if (endEvent.pointerId !== state.pointerId) return;
+      cleanup();
+
+      if (state.moved) {
+        const dx = endEvent.clientX - state.startClientX;
+        const dy = endEvent.clientY - state.startClientY;
+        const finalPos = clampToViewport(
+          state.originX + dx,
+          state.originY + dy,
+          state.width,
+          state.height,
+        );
+        setPos(finalPos);
+        try {
+          window.sessionStorage.setItem(POS_STORAGE_KEY, JSON.stringify(finalPos));
+        } catch {
+          // Ignore storage errors
+        }
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      }
+
+      dragRef.current = null;
+      setDragging(false);
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleEnd);
+      window.removeEventListener("pointercancel", handleEnd);
+      dragCleanupRef.current = null;
+    };
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleEnd);
+    window.addEventListener("pointercancel", handleEnd);
+  }
+
+  function onResetPosition() {
+    setPos(null);
+    try {
+      window.sessionStorage.removeItem(POS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  const positionStyle = pos
+    ? {
+        left: 0,
+        top: 0,
+        right: "auto" as const,
+        bottom: "auto" as const,
+        transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
+      }
+    : undefined;
+
+  return (
+    <aside
+      ref={boxRef}
+      className={`mini-player${dragging ? " is-dragging" : ""}`}
+      style={positionStyle}
+      aria-label="书房唱机迷你条（可拖拽移动）"
+      onPointerDown={onPointerDown}
+      onClickCapture={(e) => {
+        if (suppressClickRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
+      <div className="mini-player-progress">
+        <div
+          className="mini-player-progress-fill"
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+      <div className="mini-player-inner">
+        <span
+          className="mini-player-grip"
+          title="按住拖动位置（双击重置到右下角）"
+          onDoubleClick={onResetPosition}
+        >
+          <svg
+            width={10}
+            height={16}
+            viewBox="0 0 10 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <circle cx="2.5" cy="3" r="1.2" />
+            <circle cx="7.5" cy="3" r="1.2" />
+            <circle cx="2.5" cy="8" r="1.2" />
+            <circle cx="7.5" cy="8" r="1.2" />
+            <circle cx="2.5" cy="13" r="1.2" />
+            <circle cx="7.5" cy="13" r="1.2" />
+          </svg>
+        </span>
+
+        <Link
+          href="/music"
+          className="mini-player-meta"
+          draggable={false}
+        >
+          <span className="mini-player-title">{song.title}</span>
+          <span className="mini-player-artist">{song.artist}</span>
+        </Link>
+
+        <div className="mini-player-controls">
+          <button
+            type="button"
+            className="mini-ctrl-btn"
+            onClick={onTogglePlay}
+            aria-label={playing ? "暂停" : "播放"}
+          >
+            {playing ? "暂停" : "播放"}
+          </button>
+          <button
+            type="button"
+            className="mini-ctrl-btn"
+            onClick={onNext}
+            aria-label="下一曲"
+          >
+            下曲
+          </button>
+          <button
+            type="button"
+            className="mini-ctrl-btn"
+            onClick={onClose}
+            aria-label="关闭播放器"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
 }
 
 export function MusicPlayerProvider({ children }: { children: ReactNode }) {
@@ -248,46 +544,14 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       />
 
       {showMiniBar ? (
-        <aside className="mini-player" aria-label="书房唱机迷你条">
-          <div className="mini-player-progress">
-            <div
-              className="mini-player-progress-fill"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-          <div className="mini-player-inner">
-            <Link href="/music" className="mini-player-meta">
-              <span className="mini-player-title">{currentSong.title}</span>
-              <span className="mini-player-artist">{currentSong.artist}</span>
-            </Link>
-            <div className="mini-player-controls">
-              <button
-                type="button"
-                className="mini-ctrl-btn"
-                onClick={togglePlay}
-                aria-label={playing ? "暂停" : "播放"}
-              >
-                {playing ? "暂停" : "播放"}
-              </button>
-              <button
-                type="button"
-                className="mini-ctrl-btn"
-                onClick={next}
-                aria-label="下一曲"
-              >
-                下曲
-              </button>
-              <button
-                type="button"
-                className="mini-ctrl-btn"
-                onClick={stopAndHide}
-                aria-label="关闭播放器"
-              >
-                ×
-              </button>
-            </div>
-          </div>
-        </aside>
+        <FloatingMiniPlayer
+          song={currentSong}
+          playing={playing}
+          progressPct={progressPct}
+          onTogglePlay={togglePlay}
+          onNext={next}
+          onClose={stopAndHide}
+        />
       ) : null}
     </MusicPlayerContext.Provider>
   );

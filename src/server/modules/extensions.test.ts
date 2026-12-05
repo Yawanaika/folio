@@ -180,6 +180,29 @@ describe("albums, friends, music, and nav-tab settings modules", () => {
       expect(pub.navTabs).toHaveLength(2);
       expect(pub.navTabs[0]?.label).toBe("随笔");
       expect(pub.navTabs[0]?.icon).toBe("book");
+
+      service.upsertMany(
+        upsertSettingsInput.parse({
+          settings: {
+            "site.hero": {
+              enabled: true,
+              kicker: "PERSONAL STUDY · 2026",
+              role: "全栈工程师",
+              bio: "记录代码与阅读。",
+              avatar: "https://img.example.com/file/avatar.png",
+              location: "Shanghai",
+              status: "写作中",
+              email: "hi@example.com",
+              tags: "TypeScript, SQLite",
+            },
+          },
+        }),
+      );
+
+      const pubWithHero = service.getPublic();
+      expect(pubWithHero.hero.enabled).toBe(true);
+      expect(pubWithHero.hero.role).toBe("全栈工程师");
+      expect(pubWithHero.hero.location).toBe("Shanghai");
     } finally {
       sqlite.close();
     }
