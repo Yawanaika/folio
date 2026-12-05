@@ -1,0 +1,110 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
+import {
+  FileText,
+  FolderTree,
+  Image as ImageIcon,
+  LayoutDashboard,
+  LogOut,
+  PenLine,
+  ScrollText,
+  Settings,
+} from "lucide-react";
+import { adminApi } from "@/lib/admin-api";
+
+interface AdminShellProps {
+  user: {
+    username: string;
+    displayName: string;
+  };
+  children: ReactNode;
+}
+
+const NAV_ITEMS = [
+  { href: "/admin", label: "仪表盘", icon: LayoutDashboard, exact: true },
+  { href: "/admin/posts", label: "内容管理", icon: FileText, exact: false },
+  { href: "/admin/taxonomy", label: "分类与标签", icon: FolderTree, exact: false },
+  { href: "/admin/media", label: "媒体库", icon: ImageIcon, exact: false },
+  { href: "/admin/settings", label: "站点与图床", icon: Settings, exact: false },
+  { href: "/admin/audit", label: "审计日志", icon: ScrollText, exact: false },
+] as const;
+
+export function AdminShell({ user, children }: AdminShellProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  async function onLogout() {
+    setLoggingOut(true);
+    try {
+      await adminApi.post("/api/auth/logout");
+      router.replace("/admin/login");
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  return (
+    <div className="admin-shell">
+      <aside className="admin-sidebar">
+        <div className="admin-brand">
+          <Link href="/admin" className="admin-brand-title">
+            Folio
+          </Link>
+          <span className="admin-brand-tag">Admin</span>
+        </div>
+
+        <Link
+          href="/admin/posts/new"
+          className="admin-btn admin-btn-primary"
+          style={{ width: "100%" }}
+        >
+          <PenLine size={15} />
+          <span>新建内容</span>
+        </Link>
+
+        <nav className="admin-nav" aria-label="后台导航">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = item.exact
+              ? pathname === item.href
+              : pathname === item.href || pathname.startsWith(`${item.href}/`);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`admin-nav-link${active ? " active" : ""}`}
+              >
+                <Icon size={16} />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="admin-sidebar-footer">
+          <div className="admin-user-chip">
+            <span className="admin-user-name">{user.displayName}</span>
+            <span className="admin-user-handle">@{user.username}</span>
+          </div>
+          <button
+            type="button"
+            className="admin-btn"
+            style={{ width: "100%" }}
+            disabled={loggingOut}
+            onClick={onLogout}
+          >
+            <LogOut size={14} />
+            <span>{loggingOut ? "退出中…" : "退出登录"}</span>
+          </button>
+        </div>
+      </aside>
+
+      <main className="admin-main">{children}</main>
+    </div>
+  );
+}
