@@ -1,0 +1,49 @@
+import type { MetadataRoute } from "next";
+import { getPublicSiteUrl } from "@/server/env";
+import { getPostsService } from "@/server/modules/posts";
+import { getTaxonomyService } from "@/server/modules/taxonomy";
+
+export const dynamic = "force-dynamic";
+
+export default function sitemap(): MetadataRoute.Sitemap {
+  const siteUrl = getPublicSiteUrl();
+  const baseEntries: MetadataRoute.Sitemap = [
+    { url: `${siteUrl}/`, changeFrequency: "daily", priority: 1 },
+    { url: `${siteUrl}/posts`, changeFrequency: "daily", priority: 0.9 },
+    { url: `${siteUrl}/notes`, changeFrequency: "daily", priority: 0.8 },
+    { url: `${siteUrl}/archive`, changeFrequency: "weekly", priority: 0.7 },
+    { url: `${siteUrl}/about`, changeFrequency: "monthly", priority: 0.6 },
+  ];
+
+  try {
+    const posts = getPostsService().listAllPublishedForFeeds(500);
+    const postEntries: MetadataRoute.Sitemap = posts.map((item) => ({
+      url: `${siteUrl}${item.kind === "note" ? "/notes/" : "/posts/"}${encodeURIComponent(item.slug)}`,
+      lastModified: new Date(item.updatedAt),
+      changeFrequency: "weekly",
+      priority: item.kind === "post" ? 0.8 : 0.7,
+    }));
+
+    const categories = getTaxonomyService().listCategories();
+    const categoryEntries: MetadataRoute.Sitemap = categories
+      .filter((c) => c.postCount > 0)
+      .map((c) => ({
+        url: `${siteUrl}/categories/${encodeURIComponent(c.slug)}`,
+        changeFrequency: "weekly",
+        priority: 0.5,
+      }));
+
+    const tags = getTaxonomyService().listTags();
+    const tagEntries: MetadataRoute.Sitemap = tags
+      .filter((t) => t.postCount > 0)
+      .map((t) => ({
+        url: `${siteUrl}/tags/${encodeURIComponent(t.slug)}`,
+        changeFrequency: "weekly",
+        priority: 0.5,
+      }));
+
+    return [...baseEntries, ...postEntries, ...categoryEntries, ...tagEntries];
+  } catch {
+    return baseEntries;
+  }
+}

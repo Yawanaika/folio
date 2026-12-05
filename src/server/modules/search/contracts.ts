@@ -1,0 +1,28 @@
+import { z } from "zod";
+import type { PostKind, PostMaturity } from "@/server/db/schema";
+
+export const searchQuerySchema = z.object({
+  q: z.string().trim().min(1, "请输入搜索关键词").max(100),
+  kind: z.enum(["post", "note"]).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export type SearchQuery = z.infer<typeof searchQuerySchema>;
+
+export interface SearchHit {
+  id: number;
+  kind: PostKind;
+  maturity: PostMaturity | null;
+  title: string;
+  slug: string;
+  summary: string;
+  snippet: string;
+  publishedAt: string | null;
+}
+
+export interface SearchResult {
+  query: string;
+  strategy: "fts5" | "like";
+  total: number;
+  items: SearchHit[];
+}

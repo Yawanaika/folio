@@ -1,0 +1,1017 @@
+import "server-only";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  like,
+  lte,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import type { AppDatabase } from "@/server/db/client";
+import {
+  category,
+  post,
+  postDraft,
+  postLink,
+  postRevision,
+  postTag,
+  tag,
+} from "@/server/db/schema";
+import { errors } from "@/server/http/errors";
+import { computeTextMetrics, extractInternalLinks } from "@/server/markdown";
+import type {
+  AdminPostListQuery,
+  CreatePostInput,
+  PaginatedPostsDto,
+  PostCategoryRef,
+  PostDetailDto,
+  PostDraftDto,
+  PostLinkRef,
+  PostRevisionDto,
+  PostSnapshot,
+  PostSummaryDto,
+  PostTagRef,
+  PublicPostListQuery,
+  UpdatePostInput,
+} from "./contracts";
+
+function isUniqueError(error: unknown): boolean {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code ?? "")
+      : "";
+  return code === "SQLITE_CONSTRAINT_UNIQUE" || code === "SQLITE_CONSTRAINT";
+}
+
+function slugifyTagName(name: string): string {
+  const normalized = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return normalized || `tag-${Date.now().toString(36)}`;
+}
+
+function toLinkRef(row: {
+  id: number;
+  kind: typeof post.$inferSelect.kind;
+  title: string;
+  slug: string;
+  summary: string;
+}): PostLinkRef {
+  return {
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    slug: row.slug,
+    summary: row.summary,
+  };
+}
+
+export function createPostsService(db: AppDatabase) {
+  function hydrateSummaries(
+    rows: Array<typeof post.$inferSelect>,
+  ): PostSummaryDto[] {
+    if (rows.length === 0) return [];
+
+    const categoryIds = [
+      ...new Set(
+        rows
+          .map((r) => r.categoryId)
+          .filter((id): id is number => id !== null),
+      ),
+    ];
+    const postIds = rows.map((r) => r.id);
+
+    const categoryMap = new Map<number, PostCategoryRef>();
+    if (categoryIds.length > 0) {
+      const catRows = db
+        .select({ id: category.id, name: category.name, slug: category.slug })
+        .from(category)
+        .where(inArray(category.id, categoryIds))
+        .all();
+      for (const c of catRows) categoryMap.set(c.id, c);
+    }
+
+    const tagsByPost = new Map<number, PostTagRef[]>();
+    const tagJoinRows = db
+      .select({
+        postId: postTag.postId,
+        id: tag.id,
+        name: tag.name,
+        slug: tag.slug,
+      })
+      .from(postTag)
+      .innerJoin(tag, eq(postTag.tagId, tag.id))
+      .where(inArray(postTag.postId, postIds))
+      .all();
+
+    for (const row of tagJoinRows) {
+      const list = tagsByPost.get(row.postId) ?? [];
+      list.push({ id: row.id, name: row.name, slug: row.slug });
+      tagsByPost.set(row.postId, list);
+    }
+
+    return rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      maturity: row.maturity ?? null,
+      title: row.title,
+      slug: row.slug,
+      summary: row.summary,
+      cover: row.cover,
+      category:
+        row.categoryId !== null
+          ? (categoryMap.get(row.categoryId) ?? null)
+          : null,
+      tags: tagsByPost.get(row.id) ?? [],
+      status: row.status,
+      isPinned: row.isPinned,
+      views: row.views,
+      likes: row.likes,
+      wordCount: row.wordCount,
+      readingTime: row.readingTime,
+      publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+      scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }));
+  }
+
+  function recalculateCategoryCounts(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+    categoryIds: Iterable<number | null | undefined>,
+  ) {
+    const unique = [
+      ...new Set(
+        [...categoryIds].filter((id): id is number => typeof id === "number"),
+      ),
+    ];
+    for (const catId of unique) {
+      const countRow = tx
+        .select({ count: sql<number>`count(*)` })
+        .from(post)
+        .where(
+          and(
+            eq(post.categoryId, catId),
+            eq(post.status, "published"),
+            inArray(post.kind, ["post", "note"]),
+          ),
+        )
+        .get();
+      tx.update(category)
+        .set({ postCount: Number(countRow?.count ?? 0) })
+        .where(eq(category.id, catId))
+        .run();
+    }
+  }
+
+  function recalculateTagCounts(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+    tagIds: Iterable<number>,
+  ) {
+    const unique = [...new Set(tagIds)];
+    for (const tagId of unique) {
+      const countRow = tx
+        .select({ count: sql<number>`count(*)` })
+        .from(postTag)
+        .innerJoin(post, eq(postTag.postId, post.id))
+        .where(
+          and(
+            eq(postTag.tagId, tagId),
+            eq(post.status, "published"),
+            inArray(post.kind, ["post", "note"]),
+          ),
+        )
+        .get();
+      tx.update(tag)
+        .set({ postCount: Number(countRow?.count ?? 0) })
+        .where(eq(tag.id, tagId))
+        .run();
+    }
+  }
+
+  function resolveOrCreateTagIds(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+    tagNamesOrSlugs: string[],
+  ): number[] {
+    const cleaned = [
+      ...new Set(tagNamesOrSlugs.map((s) => s.trim()).filter(Boolean)),
+    ];
+    if (cleaned.length === 0) return [];
+
+    const ids: number[] = [];
+    for (const raw of cleaned) {
+      const candidateSlug = slugifyTagName(raw);
+      const existing = tx
+        .select({ id: tag.id })
+        .from(tag)
+        .where(or(eq(tag.slug, raw.toLowerCase()), eq(tag.name, raw), eq(tag.slug, candidateSlug)))
+        .get();
+
+      if (existing) {
+        ids.push(existing.id);
+      } else {
+        const created = tx
+          .insert(tag)
+          .values({ name: raw, slug: candidateSlug })
+          .returning({ id: tag.id })
+          .get();
+        if (created) ids.push(created.id);
+      }
+    }
+    return [...new Set(ids)];
+  }
+
+  function syncInternalLinks(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+    sourcePostId: number,
+    content: string,
+  ) {
+    tx.delete(postLink).where(eq(postLink.sourcePostId, sourcePostId)).run();
+    const targetSlugs = extractInternalLinks(content);
+    if (targetSlugs.length === 0) return;
+
+    const targets = tx
+      .select({ id: post.id })
+      .from(post)
+      .where(and(inArray(post.slug, targetSlugs), ne(post.id, sourcePostId)))
+      .all();
+
+    for (const target of targets) {
+      tx.insert(postLink)
+        .values({ sourcePostId, targetPostId: target.id })
+        .onConflictDoNothing()
+        .run();
+    }
+  }
+
+  function buildSnapshotFromRow(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+    row: typeof post.$inferSelect,
+  ): PostSnapshot {
+    const tagRows = tx
+      .select({ slug: tag.slug })
+      .from(postTag)
+      .innerJoin(tag, eq(postTag.tagId, tag.id))
+      .where(eq(postTag.postId, row.id))
+      .all();
+
+    return {
+      kind: row.kind,
+      maturity: row.maturity ?? null,
+      title: row.title,
+      slug: row.slug,
+      summary: row.summary,
+      content: row.content,
+      cover: row.cover,
+      categoryId: row.categoryId,
+      tags: tagRows.map((t) => t.slug),
+      status: row.status,
+      isPinned: row.isPinned,
+      publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+      scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
+    };
+  }
+
+  function queryPostIdsByTag(tagSlug: string): number[] | null {
+    const tagRow = db
+      .select({ id: tag.id })
+      .from(tag)
+      .where(or(eq(tag.slug, tagSlug), eq(tag.name, tagSlug)))
+      .get();
+    if (!tagRow) return [];
+    return db
+      .select({ postId: postTag.postId })
+      .from(postTag)
+      .where(eq(postTag.tagId, tagRow.id))
+      .all()
+      .map((r) => r.postId);
+  }
+
+  function queryCategoryId(categorySlug: string): number | null {
+    const catRow = db
+      .select({ id: category.id })
+      .from(category)
+      .where(or(eq(category.slug, categorySlug), eq(category.name, categorySlug)))
+      .get();
+    return catRow?.id ?? null;
+  }
+
+  return {
+    /**
+     * Promotes any scheduled posts whose `scheduledAt <= now` into `published`.
+     */
+    publishDueScheduledPosts(now = new Date()): number {
+      const due = db
+        .select({ id: post.id, categoryId: post.categoryId, scheduledAt: post.scheduledAt })
+        .from(post)
+        .where(and(eq(post.status, "scheduled"), lte(post.scheduledAt, now)))
+        .all();
+
+      if (due.length === 0) return 0;
+
+      return db.transaction((tx) => {
+        const affectedTagIds = new Set<number>();
+        const affectedCategoryIds = new Set<number | null>();
+
+        for (const item of due) {
+          tx.update(post)
+            .set({
+              status: "published",
+              publishedAt: item.scheduledAt ?? now,
+              scheduledAt: null,
+              updatedAt: now,
+            })
+            .where(eq(post.id, item.id))
+            .run();
+
+          affectedCategoryIds.add(item.categoryId);
+          const linkedTags = tx
+            .select({ tagId: postTag.tagId })
+            .from(postTag)
+            .where(eq(postTag.postId, item.id))
+            .all();
+          for (const t of linkedTags) affectedTagIds.add(t.tagId);
+        }
+
+        recalculateCategoryCounts(tx, affectedCategoryIds);
+        recalculateTagCounts(tx, affectedTagIds);
+        return due.length;
+      });
+    },
+
+    listPublic(query: PublicPostListQuery): PaginatedPostsDto {
+      this.publishDueScheduledPosts();
+
+      const conditions: SQL[] = [
+        eq(post.status, "published"),
+        query.kind ? eq(post.kind, query.kind) : inArray(post.kind, ["post", "note"]),
+      ];
+
+      if (query.maturity) {
+        conditions.push(eq(post.maturity, query.maturity));
+      }
+
+      if (query.category) {
+        const catId = queryCategoryId(query.category);
+        if (catId === null) {
+          return {
+            items: [],
+            total: 0,
+            page: query.page,
+            size: query.size,
+            totalPages: 0,
+          };
+        }
+        conditions.push(eq(post.categoryId, catId));
+      }
+
+      if (query.tag) {
+        const taggedPostIds = queryPostIdsByTag(query.tag);
+        if (!taggedPostIds || taggedPostIds.length === 0) {
+          return {
+            items: [],
+            total: 0,
+            page: query.page,
+            size: query.size,
+            totalPages: 0,
+          };
+        }
+        conditions.push(inArray(post.id, taggedPostIds));
+      }
+
+      const whereClause = and(...conditions);
+      const countRow = db
+        .select({ count: sql<number>`count(*)` })
+        .from(post)
+        .where(whereClause)
+        .get();
+      const total = Number(countRow?.count ?? 0);
+      const offset = (query.page - 1) * query.size;
+
+      const rows = db
+        .select()
+        .from(post)
+        .where(whereClause)
+        .orderBy(desc(post.isPinned), desc(post.publishedAt), desc(post.id))
+        .limit(query.size)
+        .offset(offset)
+        .all();
+
+      return {
+        items: hydrateSummaries(rows),
+        total,
+        page: query.page,
+        size: query.size,
+        totalPages: total === 0 ? 0 : Math.ceil(total / query.size),
+      };
+    },
+
+    getPublicBySlug(slug: string): PostDetailDto | null {
+      this.publishDueScheduledPosts();
+
+      const row = db
+        .select()
+        .from(post)
+        .where(and(eq(post.slug, slug), eq(post.status, "published")))
+        .get();
+      if (!row) return null;
+
+      const [summary] = hydrateSummaries([row]);
+      if (!summary) return null;
+
+      const outboundRows = db
+        .select({
+          id: post.id,
+          kind: post.kind,
+          title: post.title,
+          slug: post.slug,
+          summary: post.summary,
+        })
+        .from(postLink)
+        .innerJoin(post, eq(postLink.targetPostId, post.id))
+        .where(and(eq(postLink.sourcePostId, row.id), eq(post.status, "published")))
+        .all();
+
+      const backlinkRows = db
+        .select({
+          id: post.id,
+          kind: post.kind,
+          title: post.title,
+          slug: post.slug,
+          summary: post.summary,
+        })
+        .from(postLink)
+        .innerJoin(post, eq(postLink.sourcePostId, post.id))
+        .where(and(eq(postLink.targetPostId, row.id), eq(post.status, "published")))
+        .all();
+
+      let prev: PostLinkRef | null = null;
+      let next: PostLinkRef | null = null;
+      if (row.kind !== "page" && row.publishedAt) {
+        const prevRow = db
+          .select({
+            id: post.id,
+            kind: post.kind,
+            title: post.title,
+            slug: post.slug,
+            summary: post.summary,
+          })
+          .from(post)
+          .where(
+            and(
+              eq(post.status, "published"),
+              eq(post.kind, row.kind),
+              lte(post.publishedAt, row.publishedAt),
+              ne(post.id, row.id),
+            ),
+          )
+          .orderBy(desc(post.publishedAt), desc(post.id))
+          .limit(1)
+          .get();
+
+        const nextRow = db
+          .select({
+            id: post.id,
+            kind: post.kind,
+            title: post.title,
+            slug: post.slug,
+            summary: post.summary,
+          })
+          .from(post)
+          .where(
+            and(
+              eq(post.status, "published"),
+              eq(post.kind, row.kind),
+              gt(post.publishedAt, row.publishedAt),
+              ne(post.id, row.id),
+            ),
+          )
+          .orderBy(post.publishedAt, post.id)
+          .limit(1)
+          .get();
+
+        prev = prevRow ? toLinkRef(prevRow) : null;
+        next = nextRow ? toLinkRef(nextRow) : null;
+      }
+
+      return {
+        ...summary,
+        content: row.content,
+        outboundLinks: outboundRows.map(toLinkRef),
+        backlinks: backlinkRows.map(toLinkRef),
+        prev,
+        next,
+      };
+    },
+
+    listAllPublishedForFeeds(limit = 50): PostDetailDto[] {
+      this.publishDueScheduledPosts();
+
+      const rows = db
+        .select()
+        .from(post)
+        .where(
+          and(eq(post.status, "published"), inArray(post.kind, ["post", "note"])),
+        )
+        .orderBy(desc(post.publishedAt), desc(post.id))
+        .limit(limit)
+        .all();
+
+      const summaries = hydrateSummaries(rows);
+      return summaries.map((summary, i) => ({
+        ...summary,
+        content: rows[i]?.content ?? "",
+        outboundLinks: [],
+        backlinks: [],
+        prev: null,
+        next: null,
+      }));
+    },
+
+    listAdmin(query: AdminPostListQuery): PaginatedPostsDto {
+      this.publishDueScheduledPosts();
+
+      const conditions: SQL[] = [];
+      if (query.kind) conditions.push(eq(post.kind, query.kind));
+      if (query.status) conditions.push(eq(post.status, query.status));
+      if (query.category) {
+        const catId = queryCategoryId(query.category);
+        if (catId === null) {
+          return {
+            items: [],
+            total: 0,
+            page: query.page,
+            size: query.size,
+            totalPages: 0,
+          };
+        }
+        conditions.push(eq(post.categoryId, catId));
+      }
+      if (query.tag) {
+        const taggedPostIds = queryPostIdsByTag(query.tag);
+        if (!taggedPostIds || taggedPostIds.length === 0) {
+          return {
+            items: [],
+            total: 0,
+            page: query.page,
+            size: query.size,
+            totalPages: 0,
+          };
+        }
+        conditions.push(inArray(post.id, taggedPostIds));
+      }
+      if (query.q) {
+        const pat = `%${query.q}%`;
+        conditions.push(or(like(post.title, pat), like(post.slug, pat))!);
+      }
+
+      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+      const countRow = db
+        .select({ count: sql<number>`count(*)` })
+        .from(post)
+        .where(whereClause)
+        .get();
+      const total = Number(countRow?.count ?? 0);
+      const offset = (query.page - 1) * query.size;
+
+      const rows = db
+        .select()
+        .from(post)
+        .where(whereClause)
+        .orderBy(desc(post.updatedAt), desc(post.id))
+        .limit(query.size)
+        .offset(offset)
+        .all();
+
+      return {
+        items: hydrateSummaries(rows),
+        total,
+        page: query.page,
+        size: query.size,
+        totalPages: total === 0 ? 0 : Math.ceil(total / query.size),
+      };
+    },
+
+    getAdminById(id: number): PostDetailDto {
+      const row = db.select().from(post).where(eq(post.id, id)).get();
+      if (!row) throw errors.notFound("文章不存在");
+      const [summary] = hydrateSummaries([row]);
+      if (!summary) throw errors.notFound("文章不存在");
+
+      const outboundRows = db
+        .select({
+          id: post.id,
+          kind: post.kind,
+          title: post.title,
+          slug: post.slug,
+          summary: post.summary,
+        })
+        .from(postLink)
+        .innerJoin(post, eq(postLink.targetPostId, post.id))
+        .where(eq(postLink.sourcePostId, row.id))
+        .all();
+
+      const backlinkRows = db
+        .select({
+          id: post.id,
+          kind: post.kind,
+          title: post.title,
+          slug: post.slug,
+          summary: post.summary,
+        })
+        .from(postLink)
+        .innerJoin(post, eq(postLink.sourcePostId, post.id))
+        .where(eq(postLink.targetPostId, row.id))
+        .all();
+
+      return {
+        ...summary,
+        content: row.content,
+        outboundLinks: outboundRows.map(toLinkRef),
+        backlinks: backlinkRows.map(toLinkRef),
+        prev: null,
+        next: null,
+      };
+    },
+
+    create(input: CreatePostInput): PostDetailDto {
+      const now = new Date();
+      const metrics = computeTextMetrics(input.content);
+      const publishedAt =
+        input.status === "published"
+          ? input.publishedAt
+            ? new Date(input.publishedAt)
+            : now
+          : input.publishedAt
+            ? new Date(input.publishedAt)
+            : null;
+      const scheduledAt =
+        input.status === "scheduled" && input.scheduledAt
+          ? new Date(input.scheduledAt)
+          : null;
+
+      try {
+        const createdId = db.transaction((tx) => {
+          if (input.categoryId !== undefined && input.categoryId !== null) {
+            const cat = tx
+              .select({ id: category.id })
+              .from(category)
+              .where(eq(category.id, input.categoryId))
+              .get();
+            if (!cat) throw errors.validation("所选分类不存在");
+          }
+
+          const inserted = tx
+            .insert(post)
+            .values({
+              kind: input.kind,
+              maturity: input.maturity ?? null,
+              title: input.title,
+              slug: input.slug,
+              summary: input.summary,
+              content: input.content,
+              cover: input.cover,
+              categoryId: input.categoryId ?? null,
+              status: input.status,
+              isPinned: input.isPinned,
+              wordCount: metrics.wordCount,
+              readingTime: metrics.readingTime,
+              publishedAt,
+              scheduledAt,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning()
+            .get();
+
+          if (!inserted) throw errors.internal("创建文章失败");
+
+          const tagIds = resolveOrCreateTagIds(tx, input.tags);
+          for (const tagId of tagIds) {
+            tx.insert(postTag).values({ postId: inserted.id, tagId }).run();
+          }
+
+          syncInternalLinks(tx, inserted.id, inserted.content);
+          recalculateCategoryCounts(tx, [inserted.categoryId]);
+          recalculateTagCounts(tx, tagIds);
+
+          const snapshot = buildSnapshotFromRow(tx, inserted);
+          tx.insert(postRevision)
+            .values({
+              postId: inserted.id,
+              snapshotJson: snapshot,
+              createdAt: now,
+            })
+            .run();
+
+          return inserted.id;
+        });
+
+        return this.getAdminById(createdId);
+      } catch (error) {
+        if (isUniqueError(error)) {
+          throw errors.conflict(`Slug "${input.slug}" 已被占用`);
+        }
+        throw error;
+      }
+    },
+
+    update(id: number, input: UpdatePostInput): PostDetailDto {
+      const now = new Date();
+
+      try {
+        db.transaction((tx) => {
+          const existing = tx.select().from(post).where(eq(post.id, id)).get();
+          if (!existing) throw errors.notFound("文章不存在");
+
+          if (input.categoryId !== undefined && input.categoryId !== null) {
+            const cat = tx
+              .select({ id: category.id })
+              .from(category)
+              .where(eq(category.id, input.categoryId))
+              .get();
+            if (!cat) throw errors.validation("所选分类不存在");
+          }
+
+          const nextStatus = input.status ?? existing.status;
+          const nextContent = input.content ?? existing.content;
+          const metrics = computeTextMetrics(nextContent);
+
+          let nextPublishedAt = existing.publishedAt;
+          if (input.publishedAt !== undefined) {
+            nextPublishedAt = input.publishedAt
+              ? new Date(input.publishedAt)
+              : null;
+          } else if (nextStatus === "published" && !existing.publishedAt) {
+            nextPublishedAt = now;
+          }
+
+          let nextScheduledAt = existing.scheduledAt;
+          if (nextStatus === "scheduled") {
+            if (input.scheduledAt !== undefined) {
+              nextScheduledAt = input.scheduledAt
+                ? new Date(input.scheduledAt)
+                : null;
+            }
+          } else {
+            nextScheduledAt = null;
+          }
+
+          const previousTagIds = tx
+            .select({ tagId: postTag.tagId })
+            .from(postTag)
+            .where(eq(postTag.postId, id))
+            .all()
+            .map((r) => r.tagId);
+
+          const updated = tx
+            .update(post)
+            .set({
+              ...(input.kind !== undefined ? { kind: input.kind } : {}),
+              ...(input.maturity !== undefined ? { maturity: input.maturity } : {}),
+              ...(input.title !== undefined ? { title: input.title } : {}),
+              ...(input.slug !== undefined ? { slug: input.slug } : {}),
+              ...(input.summary !== undefined ? { summary: input.summary } : {}),
+              ...(input.content !== undefined ? { content: input.content } : {}),
+              ...(input.cover !== undefined ? { cover: input.cover } : {}),
+              ...(input.categoryId !== undefined
+                ? { categoryId: input.categoryId }
+                : {}),
+              status: nextStatus,
+              ...(input.isPinned !== undefined
+                ? { isPinned: input.isPinned }
+                : {}),
+              wordCount: metrics.wordCount,
+              readingTime: metrics.readingTime,
+              publishedAt: nextPublishedAt,
+              scheduledAt: nextScheduledAt,
+              updatedAt: now,
+            })
+            .where(eq(post.id, id))
+            .returning()
+            .get();
+
+          if (!updated) throw errors.notFound("文章不存在");
+
+          let nextTagIds = previousTagIds;
+          if (input.tags !== undefined) {
+            tx.delete(postTag).where(eq(postTag.postId, id)).run();
+            nextTagIds = resolveOrCreateTagIds(tx, input.tags);
+            for (const tagId of nextTagIds) {
+              tx.insert(postTag).values({ postId: id, tagId }).run();
+            }
+          }
+
+          if (input.content !== undefined) {
+            syncInternalLinks(tx, id, updated.content);
+          }
+
+          recalculateCategoryCounts(tx, [existing.categoryId, updated.categoryId]);
+          recalculateTagCounts(tx, [...previousTagIds, ...nextTagIds]);
+
+          // Clear autosave draft upon explicit save.
+          tx.delete(postDraft).where(eq(postDraft.postId, id)).run();
+
+          const snapshot = buildSnapshotFromRow(tx, updated);
+          tx.insert(postRevision)
+            .values({
+              postId: id,
+              snapshotJson: snapshot,
+              createdAt: now,
+            })
+            .run();
+        });
+
+        return this.getAdminById(id);
+      } catch (error) {
+        if (isUniqueError(error)) {
+          throw errors.conflict(`Slug "${input.slug}" 已被占用`);
+        }
+        throw error;
+      }
+    },
+
+    delete(id: number): { slug: string } {
+      return db.transaction((tx) => {
+        const existing = tx.select().from(post).where(eq(post.id, id)).get();
+        if (!existing) throw errors.notFound("文章不存在");
+
+        const linkedTagIds = tx
+          .select({ tagId: postTag.tagId })
+          .from(postTag)
+          .where(eq(postTag.postId, id))
+          .all()
+          .map((r) => r.tagId);
+
+        tx.delete(post).where(eq(post.id, id)).run();
+        recalculateCategoryCounts(tx, [existing.categoryId]);
+        recalculateTagCounts(tx, linkedTagIds);
+
+        return { slug: existing.slug };
+      });
+    },
+
+    getDraft(postId: number): PostDraftDto | null {
+      const row = db
+        .select()
+        .from(postDraft)
+        .where(eq(postDraft.postId, postId))
+        .get();
+      if (!row) return null;
+      return {
+        postId: row.postId,
+        snapshot: row.snapshotJson as unknown as PostSnapshot,
+        updatedAt: row.updatedAt.toISOString(),
+      };
+    },
+
+    saveDraft(postId: number, snapshot: PostSnapshot): PostDraftDto {
+      const existing = db
+        .select({ id: post.id })
+        .from(post)
+        .where(eq(post.id, postId))
+        .get();
+      if (!existing) throw errors.notFound("文章不存在");
+
+      const now = new Date();
+      db.insert(postDraft)
+        .values({ postId, snapshotJson: snapshot, updatedAt: now })
+        .onConflictDoUpdate({
+          target: postDraft.postId,
+          set: { snapshotJson: snapshot, updatedAt: now },
+        })
+        .run();
+
+      return {
+        postId,
+        snapshot,
+        updatedAt: now.toISOString(),
+      };
+    },
+
+    deleteDraft(postId: number): void {
+      db.delete(postDraft).where(eq(postDraft.postId, postId)).run();
+    },
+
+    listRevisions(postId: number, limit = 30): PostRevisionDto[] {
+      const existing = db
+        .select({ id: post.id })
+        .from(post)
+        .where(eq(post.id, postId))
+        .get();
+      if (!existing) throw errors.notFound("文章不存在");
+
+      return db
+        .select()
+        .from(postRevision)
+        .where(eq(postRevision.postId, postId))
+        .orderBy(desc(postRevision.createdAt), desc(postRevision.id))
+        .limit(limit)
+        .all()
+        .map((r) => ({
+          id: r.id,
+          postId: r.postId,
+          snapshot: r.snapshotJson as unknown as PostSnapshot,
+          createdAt: r.createdAt.toISOString(),
+        }));
+    },
+
+    restoreRevision(postId: number, revisionId: number): PostDetailDto {
+      const rev = db
+        .select()
+        .from(postRevision)
+        .where(
+          and(eq(postRevision.id, revisionId), eq(postRevision.postId, postId)),
+        )
+        .get();
+      if (!rev) throw errors.notFound("历史版本不存在");
+
+      const snapshot = rev.snapshotJson as unknown as PostSnapshot;
+      return this.update(postId, {
+        kind: snapshot.kind,
+        maturity: snapshot.maturity,
+        title: snapshot.title,
+        slug: snapshot.slug,
+        summary: snapshot.summary,
+        content: snapshot.content,
+        cover: snapshot.cover,
+        categoryId: snapshot.categoryId,
+        tags: snapshot.tags,
+        status: snapshot.status,
+        isPinned: snapshot.isPinned,
+        publishedAt: snapshot.publishedAt,
+        scheduledAt: snapshot.scheduledAt,
+      });
+    },
+
+    getDashboardStats() {
+      const postCounts = db
+        .select({
+          kind: post.kind,
+          status: post.status,
+          count: sql<number>`count(*)`,
+          views: sql<number>`coalesce(sum(${post.views}), 0)`,
+          likes: sql<number>`coalesce(sum(${post.likes}), 0)`,
+          words: sql<number>`coalesce(sum(${post.wordCount}), 0)`,
+        })
+        .from(post)
+        .groupBy(post.kind, post.status)
+        .all();
+
+      const catCount = db
+        .select({ count: sql<number>`count(*)` })
+        .from(category)
+        .get();
+      const tagCount = db
+        .select({ count: sql<number>`count(*)` })
+        .from(tag)
+        .get();
+
+      let totalPosts = 0;
+      let publishedPosts = 0;
+      let publishedNotes = 0;
+      let draftCount = 0;
+      let totalViews = 0;
+      let totalLikes = 0;
+      let totalWords = 0;
+
+      for (const row of postCounts) {
+        const count = Number(row.count);
+        totalPosts += count;
+        totalViews += Number(row.views);
+        totalLikes += Number(row.likes);
+        totalWords += Number(row.words);
+        if (row.status === "published" && row.kind === "post") {
+          publishedPosts += count;
+        }
+        if (row.status === "published" && row.kind === "note") {
+          publishedNotes += count;
+        }
+        if (row.status === "draft") {
+          draftCount += count;
+        }
+      }
+
+      return {
+        totalPosts,
+        publishedPosts,
+        publishedNotes,
+        draftCount,
+        totalViews,
+        totalLikes,
+        totalWords,
+        categoryCount: Number(catCount?.count ?? 0),
+        tagCount: Number(tagCount?.count ?? 0),
+      };
+    },
+  };
+}

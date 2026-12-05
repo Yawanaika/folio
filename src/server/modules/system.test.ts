@@ -1,0 +1,107 @@
+import { describe, expect, it, vi } from "vitest";
+import { hashPassword } from "@/server/auth/password";
+import { createDb } from "@/server/db/client";
+import { runMigrations } from "@/server/db/migrate";
+import { openDatabase } from "@/server/db/open";
+import { user } from "@/server/db/schema";
+import { createAuditService } from "./audit";
+import { createAuthService } from "./auth";
+import { createSettingsService } from "./settings";
+
+describe("settings, audit, auth, and admin route guard", () => {
+  it("hides private.* keys from public settings and persists updates", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const settings = createSettingsService(createDb(sqlite));
+
+      settings.upsertMany({
+        settings: {
+          "site.title": "My Digital Garden",
+          "private.internalNote": "secret",
+          "theme.accent": "ink",
+        },
+      });
+
+      const pub = settings.getPublic();
+      expect(pub.title).toBe("My Digital Garden");
+      expect(pub.extra["theme.accent"]).toBe("ink");
+      expect("private.internalNote" in pub.extra).toBe(false);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("authenticates admin, changes password, and logs audit entries", async () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const hash = await hashPassword("initial-strong-pass-123");
+      const admin = db
+        .insert(user)
+        .values({
+          username: "admin",
+          passwordHash: hash,
+          displayName: "Admin",
+          isAdmin: true,
+        })
+        .returning()
+        .get()!;
+
+      const auth = createAuthService(db);
+      const loginOk = await auth.login({
+        username: "admin",
+        password: "initial-strong-pass-123",
+      });
+      expect(loginOk.user.username).toBe("admin");
+      expect(loginOk.token.length).toBeGreaterThan(20);
+
+      await expect(
+        auth.login({ username: "admin", password: "wrong-password-123" }),
+      ).rejects.toThrow();
+
+      await auth.changePassword(admin.id, {
+        currentPassword: "initial-strong-pass-123",
+        newPassword: "rotated-strong-pass-456",
+      });
+
+      const relogin = await auth.login({
+        username: "admin",
+        password: "rotated-strong-pass-456",
+      });
+      expect(relogin.user.id).toBe(admin.id);
+
+      const audit = createAuditService(db);
+      audit.record({
+        actorId: admin.id,
+        action: "POST /api/admin/posts",
+        resourceType: "posts",
+        resourceId: "1",
+      });
+      const logs = audit.list({ page: 1, size: 10 });
+      expect(logs.total).toBe(1);
+      expect(logs.items[0]?.actorUsername).toBe("admin");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("returns 401 when accessing admin route without session cookie", async () => {
+    vi.doMock("next/headers", () => ({
+      cookies: async () => ({
+        get: () => undefined,
+      }),
+    }));
+
+    try {
+      const { GET } = await import("@/app/api/admin/posts/route");
+      const res = await GET(new Request("http://localhost:3000/api/admin/posts"));
+      expect(res.status).toBe(401);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe("UNAUTHORIZED");
+    } finally {
+      vi.resetModules();
+    }
+  });
+});

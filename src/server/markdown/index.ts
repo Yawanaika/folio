@@ -1,0 +1,198 @@
+import "server-only";
+import rehypeHighlight from "rehype-highlight";
+import rehypeSanitize from "rehype-sanitize";
+import rehypeStringify from "rehype-stringify";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import remarkRehype from "remark-rehype";
+import { unified } from "unified";
+
+export interface TocEntry {
+  level: 2 | 3;
+  id: string;
+  text: string;
+}
+
+export interface RenderedMarkdown {
+  html: string;
+  toc: TocEntry[];
+}
+
+export interface TextMetrics {
+  wordCount: number;
+  readingTime: number;
+}
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+function collectText(node: HastNode): string {
+  if (node.type === "text") return node.value ?? "";
+  if (!node.children) return "";
+  return node.children.map(collectText).join("");
+}
+
+/**
+ * Assigns readable, unique, CJK-safe anchor IDs to h1-h4 headings and collects
+ * h2/h3 entries into the TOC. Runs after `rehype-sanitize` so generated IDs
+ * are preserved while author-supplied raw HTML remains stripped.
+ */
+function rehypeHeadingAnchors(toc: TocEntry[]) {
+  return (tree: HastNode) => {
+    const used = new Map<string, number>();
+
+    const walk = (node: HastNode) => {
+      if (node.type === "element" && /^h[1-4]$/.test(node.tagName ?? "")) {
+        const level = Number(node.tagName!.slice(1));
+        const text = collectText(node).trim();
+        if (text) {
+          const base = text
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s-]/gu, "")
+            .trim()
+            .replace(/\s+/g, "-");
+          const slug = base || "section";
+          const seen = used.get(slug) ?? 0;
+          used.set(slug, seen + 1);
+          const id = seen === 0 ? slug : `${slug}-${seen + 1}`;
+          node.properties = { ...(node.properties ?? {}), id };
+          if (level === 2 || level === 3) {
+            toc.push({ level, id, text });
+          }
+        }
+      }
+      node.children?.forEach(walk);
+    };
+
+    walk(tree);
+  };
+}
+
+/**
+ * Normalizes Obsidian-style wiki links `[[slug]]` or `[[slug|Label]]` into
+ * standard markdown links before parsing so digital garden backlinks are both
+ * navigable and sanitized.
+ */
+function preprocessWikiLinks(
+  markdown: string,
+  resolveHref: (slug: string) => string,
+): string {
+  const slugPattern = /^[a-z0-9][a-z0-9-]*$/i;
+  // Preserve fenced code blocks and inline code spans untouched.
+  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((segment, index) => {
+      if (index % 2 === 1) return segment;
+      return segment.replace(
+        /\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]/g,
+        (match, rawSlug: string, rawLabel?: string) => {
+          const slug = rawSlug.trim().toLowerCase();
+          if (!slugPattern.test(slug)) return match;
+          const label = (rawLabel ?? rawSlug).trim();
+          return `[${label}](${resolveHref(slug)})`;
+        },
+      );
+    })
+    .join("");
+}
+
+function createPipeline(toc?: TocEntry[]) {
+  const pipeline = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkRehype)
+    .use(rehypeSanitize);
+  if (toc) {
+    pipeline.use(rehypeHeadingAnchors, toc);
+  }
+  return pipeline.use(rehypeHighlight, { detect: false }).use(rehypeStringify);
+}
+
+export async function renderMarkdown(
+  markdown: string,
+  resolveWikiLink: (slug: string) => string = (slug) => `/posts/${slug}`,
+): Promise<string> {
+  if (!markdown) return "";
+  const prepared = preprocessWikiLinks(markdown, resolveWikiLink);
+  const file = await createPipeline().process(prepared);
+  return String(file);
+}
+
+export async function renderMarkdownWithToc(
+  markdown: string,
+  resolveWikiLink: (slug: string) => string = (slug) => `/posts/${slug}`,
+): Promise<RenderedMarkdown> {
+  if (!markdown) return { html: "", toc: [] };
+  const toc: TocEntry[] = [];
+  const prepared = preprocessWikiLinks(markdown, resolveWikiLink);
+  const file = await createPipeline(toc).process(prepared);
+  return { html: String(file), toc };
+}
+
+/**
+ * Counts CJK characters and Latin words, then estimates reading time in minutes
+ * (~300 CJK chars/min or ~220 English words/min).
+ */
+export function computeTextMetrics(markdown: string): TextMetrics {
+  const stripped = markdown
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\n]+`/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_~-]+/g, " ")
+    .trim();
+
+  if (!stripped) return { wordCount: 0, readingTime: 0 };
+
+  const cjkMatches = stripped.match(/[\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF]/g);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+
+  const nonCjk = stripped.replace(
+    /[\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF]/g,
+    " ",
+  );
+  const latinMatches = nonCjk.match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g);
+  const latinCount = latinMatches ? latinMatches.length : 0;
+
+  const wordCount = cjkCount + latinCount;
+  const readingMinutes = cjkCount / 300 + latinCount / 220;
+  const readingTime = wordCount === 0 ? 0 : Math.max(1, Math.ceil(readingMinutes));
+
+  return { wordCount, readingTime };
+}
+
+/**
+ * Extracts referenced internal post/note slugs from wiki links `[[slug]]` and
+ * markdown links `/posts/<slug>` or `/notes/<slug>`, ignoring code blocks.
+ */
+export function extractInternalLinks(markdown: string): string[] {
+  if (!markdown) return [];
+  const slugs = new Set<string>();
+  const slugPattern = /^[a-z0-9][a-z0-9-]*$/;
+  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+
+  for (let i = 0; i < segments.length; i += 2) {
+    const text = segments[i] ?? "";
+
+    const wikiRegex = /\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]/g;
+    let match: RegExpExecArray | null;
+    while ((match = wikiRegex.exec(text)) !== null) {
+      const candidate = match[1]?.trim().toLowerCase() ?? "";
+      if (slugPattern.test(candidate)) slugs.add(candidate);
+    }
+
+    const mdLinkRegex =
+      /\]\(\s*(?:https?:\/\/[^/\s)]+)?\/(?:posts|notes)\/([a-z0-9][a-z0-9-]*)(?:[/?#][^)]*)?\s*\)/gi;
+    while ((match = mdLinkRegex.exec(text)) !== null) {
+      const candidate = match[1]?.trim().toLowerCase() ?? "";
+      if (slugPattern.test(candidate)) slugs.add(candidate);
+    }
+  }
+
+  return [...slugs];
+}

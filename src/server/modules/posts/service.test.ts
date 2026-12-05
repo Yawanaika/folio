@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import { createDb } from "@/server/db/client";
+import { runMigrations } from "@/server/db/migrate";
+import { openDatabase } from "@/server/db/open";
+import { createTaxonomyService } from "@/server/modules/taxonomy";
+import { createPostsService } from "./service";
+
+function setup() {
+  const sqlite = openDatabase(":memory:");
+  runMigrations(sqlite);
+  const db = createDb(sqlite);
+  return {
+    sqlite,
+    posts: createPostsService(db),
+    taxonomy: createTaxonomyService(db),
+  };
+}
+
+describe("posts domain service", () => {
+  it("manages CRUD, taxonomy counts, backlinks, drafts, and revisions", () => {
+    const { sqlite, posts, taxonomy } = setup();
+    try {
+      const cat = taxonomy.createCategory({
+        name: "Architecture",
+        slug: "architecture",
+        description: "",
+        sortOrder: 0,
+      });
+
+      const target = posts.create({
+        kind: "note",
+        maturity: "evergreen",
+        title: "SQLite WAL",
+        slug: "sqlite-wal",
+        summary: "WAL notes",
+        content: "SQLite WAL allows concurrent reads.",
+        cover: "",
+        categoryId: cat.id,
+        tags: ["SQLite", "Database"],
+        status: "published",
+        isPinned: false,
+      });
+
+      const source = posts.create({
+        kind: "post",
+        maturity: null,
+        title: "Building Folio",
+        slug: "building-folio",
+        summary: "How Folio works",
+        content: "See [[sqlite-wal|SQLite WAL]] for database details.",
+        cover: "",
+        categoryId: cat.id,
+        tags: ["SQLite"],
+        status: "published",
+        isPinned: true,
+      });
+
+      expect(taxonomy.getCategoryBySlug("architecture")?.postCount).toBe(2);
+      expect(taxonomy.getTagBySlug("sqlite")?.postCount).toBe(2);
+
+      // Backlinks & outbound links
+      const targetDetail = posts.getPublicBySlug("sqlite-wal");
+      expect(targetDetail?.backlinks.map((b) => b.slug)).toEqual([
+        "building-folio",
+      ]);
+      const sourceDetail = posts.getPublicBySlug("building-folio");
+      expect(sourceDetail?.outboundLinks.map((b) => b.slug)).toEqual([
+        "sqlite-wal",
+      ]);
+
+      // Draft autosave
+      posts.saveDraft(source.id, {
+        kind: "post",
+        maturity: null,
+        title: "Building Folio (Draft Edit)",
+        slug: "building-folio",
+        summary: "Draft summary",
+        content: "Unpublished edit",
+        cover: "",
+        categoryId: cat.id,
+        tags: ["sqlite"],
+        status: "published",
+        isPinned: true,
+        publishedAt: source.publishedAt,
+        scheduledAt: null,
+      });
+      expect(posts.getDraft(source.id)?.snapshot.title).toBe(
+        "Building Folio (Draft Edit)",
+      );
+
+      // Update creates revision and clears draft
+      posts.update(source.id, { title: "Building Folio v2", content: "Updated v2" });
+      expect(posts.getDraft(source.id)).toBeNull();
+      const revisions = posts.listRevisions(source.id);
+      expect(revisions).toHaveLength(2);
+
+      // Restore initial revision
+      const initialRev = revisions[revisions.length - 1]!;
+      const restored = posts.restoreRevision(source.id, initialRev.id);
+      expect(restored.title).toBe("Building Folio");
+      expect(posts.listRevisions(source.id)).toHaveLength(3);
+
+      // Delete updates taxonomy counts
+      posts.delete(target.id);
+      expect(taxonomy.getCategoryBySlug("architecture")?.postCount).toBe(1);
+      expect(taxonomy.getTagBySlug("sqlite")?.postCount).toBe(1);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("promotes due scheduled posts automatically on public read", () => {
+    const { sqlite, posts } = setup();
+    try {
+      const pastIso = new Date(Date.now() - 60_000).toISOString();
+      posts.create({
+        kind: "post",
+        maturity: null,
+        title: "Scheduled Release",
+        slug: "scheduled-release",
+        summary: "",
+        content: "Hello future",
+        cover: "",
+        tags: [],
+        status: "scheduled",
+        isPinned: false,
+        scheduledAt: pastIso,
+      });
+
+      const listed = posts.listPublic({ page: 1, size: 10 });
+      expect(listed.total).toBe(1);
+      expect(listed.items[0]?.slug).toBe("scheduled-release");
+      expect(listed.items[0]?.status).toBe("published");
+    } finally {
+      sqlite.close();
+    }
+  });
+});

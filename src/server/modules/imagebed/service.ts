@@ -1,0 +1,183 @@
+import "server-only";
+import { eq } from "drizzle-orm";
+import type { AppDatabase } from "@/server/db/client";
+import { imagebedSetting } from "@/server/db/schema";
+import { env } from "@/server/env";
+import { errors } from "@/server/http/errors";
+import {
+  IMAGEBED_CHANNELS,
+  normalizeImagebedBaseUrl,
+  type ImagebedRuntimeConfig,
+  type ImagebedSettingsInput,
+  type ImagebedSettingsView,
+  type ImagebedUploadChannel,
+} from "./contracts";
+import { decryptImagebedSecret, encryptImagebedSecret } from "./secrets";
+
+function parseChannel(value: string | undefined): ImagebedUploadChannel {
+  if (
+    value &&
+    (IMAGEBED_CHANNELS as readonly string[]).includes(value)
+  ) {
+    return value as ImagebedUploadChannel;
+  }
+  return "default";
+}
+
+function loadEnvFallbackConfig(): ImagebedRuntimeConfig | null {
+  if (!env.IMAGEBED_BASE_URL || !env.IMAGEBED_API_SECRET) return null;
+  return {
+    baseUrl: normalizeImagebedBaseUrl(env.IMAGEBED_BASE_URL),
+    authMode: env.IMAGEBED_AUTH_MODE ?? "token",
+    apiSecret: env.IMAGEBED_API_SECRET,
+    uploadChannel: parseChannel(env.IMAGEBED_UPLOAD_CHANNEL),
+    channelName: env.IMAGEBED_CHANNEL_NAME ?? "",
+    uploadFolder: env.IMAGEBED_UPLOAD_FOLDER ?? "",
+  };
+}
+
+export function createImagebedService(db: AppDatabase) {
+  function ensureRow() {
+    let row = db
+      .select()
+      .from(imagebedSetting)
+      .where(eq(imagebedSetting.id, 1))
+      .get();
+    if (!row) {
+      row = db
+        .insert(imagebedSetting)
+        .values({
+          id: 1,
+          enabled: false,
+          baseUrl: "",
+          authMode: "token",
+          apiSecretEnc: "",
+          uploadChannel: "default",
+          channelName: "",
+          uploadFolder: "",
+        })
+        .returning()
+        .get();
+    }
+    if (!row) throw errors.internal("无法初始化图床配置");
+    return row;
+  }
+
+  function toView(row: typeof imagebedSetting.$inferSelect): ImagebedSettingsView {
+    const envFallback = loadEnvFallbackConfig();
+    if (row.enabled && row.baseUrl && row.apiSecretEnc) {
+      return {
+        enabled: true,
+        baseUrl: row.baseUrl,
+        authMode: row.authMode,
+        uploadChannel: parseChannel(row.uploadChannel),
+        channelName: row.channelName,
+        uploadFolder: row.uploadFolder,
+        secretConfigured: true,
+        source: "database",
+      };
+    }
+
+    if (!row.enabled && !row.baseUrl && envFallback) {
+      return {
+        enabled: true,
+        baseUrl: envFallback.baseUrl,
+        authMode: envFallback.authMode,
+        uploadChannel: envFallback.uploadChannel,
+        channelName: envFallback.channelName,
+        uploadFolder: envFallback.uploadFolder,
+        secretConfigured: true,
+        source: "env",
+      };
+    }
+
+    return {
+      enabled: row.enabled,
+      baseUrl: row.baseUrl,
+      authMode: row.authMode,
+      uploadChannel: parseChannel(row.uploadChannel),
+      channelName: row.channelName,
+      uploadFolder: row.uploadFolder,
+      secretConfigured: row.apiSecretEnc.length > 0,
+      source: row.baseUrl || row.apiSecretEnc ? "database" : "unconfigured",
+    };
+  }
+
+  return {
+    getSettings(): ImagebedSettingsView {
+      return toView(ensureRow());
+    },
+
+    saveSettings(input: ImagebedSettingsInput): ImagebedSettingsView {
+      const current = ensureRow();
+      if (input.clearApiSecret && input.apiSecret) {
+        throw errors.validation("清除密钥时不能同时提交新密钥");
+      }
+
+      const apiSecretEnc = input.clearApiSecret
+        ? ""
+        : input.apiSecret
+          ? encryptImagebedSecret(input.apiSecret)
+          : current.apiSecretEnc;
+
+      const enabled = input.clearApiSecret ? false : input.enabled;
+      const baseUrl = normalizeImagebedBaseUrl(input.baseUrl);
+
+      if (enabled) {
+        if (!env.AUTH_SECRET || env.AUTH_SECRET.length < 32) {
+          throw errors.validation(
+            "请先配置至少 32 个字符的 AUTH_SECRET，再启用图床",
+          );
+        }
+        if (!baseUrl || !apiSecretEnc) {
+          throw errors.validation("启用图床前必须填写服务地址和 API 密钥");
+        }
+      }
+
+      const updated = db
+        .update(imagebedSetting)
+        .set({
+          enabled,
+          baseUrl,
+          authMode: input.authMode,
+          apiSecretEnc,
+          uploadChannel: input.uploadChannel,
+          channelName: input.channelName,
+          uploadFolder: input.uploadFolder,
+          updatedAt: new Date(),
+        })
+        .where(eq(imagebedSetting.id, 1))
+        .returning()
+        .get();
+
+      if (!updated) throw errors.internal("保存图床配置失败");
+      return toView(updated);
+    },
+
+    getRuntimeConfig(): ImagebedRuntimeConfig {
+      const row = ensureRow();
+      if (row.enabled) {
+        if (!row.baseUrl || !row.apiSecretEnc) {
+          throw errors.conflict("图床已启用，但地址或密钥尚未配置完整");
+        }
+        return {
+          baseUrl: normalizeImagebedBaseUrl(row.baseUrl),
+          authMode: row.authMode,
+          apiSecret: decryptImagebedSecret(row.apiSecretEnc),
+          uploadChannel: parseChannel(row.uploadChannel),
+          channelName: row.channelName,
+          uploadFolder: row.uploadFolder,
+        };
+      }
+
+      const envFallback = loadEnvFallbackConfig();
+      if (envFallback) {
+        return envFallback;
+      }
+
+      throw errors.conflict(
+        "尚未配置自建图床，请先在管理后台或环境变量中配置 CloudFlare-ImgBed",
+      );
+    },
+  };
+}
