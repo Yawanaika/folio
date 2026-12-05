@@ -52,4 +52,38 @@ describe("search service (FTS5 trigram + LIKE fallback)", () => {
       sqlite.close();
     }
   });
+
+  it("strips markdown/wikilinks, escapes HTML, and wraps matches in <mark>", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const posts = createPostsService(createDb(sqlite));
+      const search = createSearchService(sqlite);
+
+      posts.create({
+        kind: "post",
+        maturity: null,
+        title: "SQLite 摘录清洗测试",
+        summary: "",
+        content:
+          "## 小节标题\n\n参考 [[sqlite-wal-notes|SQLite WAL 模式]] 与 <script>alert(1)</script> 安全说明。",
+        cover: "",
+        slug: "snippet-clean-test",
+        tags: [],
+        status: "published",
+        isPinned: false,
+      });
+
+      const res = search.search({ q: "SQLite", limit: 10 });
+      const snippet = res.items[0]?.snippet ?? "";
+      expect(snippet).toContain("<mark>SQLite</mark>");
+      expect(snippet).not.toContain("[[");
+      expect(snippet).not.toContain("sqlite-wal-notes|");
+      expect(snippet).not.toContain("##");
+      expect(snippet).not.toContain("<script>");
+      expect(snippet).toContain("&lt;script&gt;");
+    } finally {
+      sqlite.close();
+    }
+  });
 });

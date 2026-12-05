@@ -1,0 +1,39 @@
+services:
+  folio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${FOLIO_IMAGE:-folio:latest}
+    container_name: folio-app
+    restart: unless-stopped
+    ports:
+      - "${FOLIO_BIND_PORT:-127.0.0.1:3000}:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_PATH: /data/folio.db
+      BACKUP_DIR: /backups
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      SITE_URL: ${SITE_URL:-}
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set (at least 32 chars)}
+      VISITOR_SALT: ${VISITOR_SALT:-}
+      SITE_READ_ONLY: ${SITE_READ_ONLY:-0}
+      IMAGEBED_BASE_URL: ${IMAGEBED_BASE_URL:-}
+      IMAGEBED_AUTH_MODE: ${IMAGEBED_AUTH_MODE:-token}
+      IMAGEBED_API_SECRET: ${IMAGEBED_API_SECRET:-}
+      IMAGEBED_UPLOAD_CHANNEL: ${IMAGEBED_UPLOAD_CHANNEL:-default}
+      IMAGEBED_CHANNEL_NAME: ${IMAGEBED_CHANNEL_NAME:-}
+      IMAGEBED_UPLOAD_FOLDER: ${IMAGEBED_UPLOAD_FOLDER:-}
+    volumes:
+      - ${FOLIO_DATA_DIR:-./data}:/data
+      - ${FOLIO_BACKUP_DIR:-./backups}:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "${FOLIO_LOG_MAX_SIZE:-10m}"
+        max-file: "${FOLIO_LOG_MAX_FILE:-3}"

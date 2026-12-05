@@ -10,8 +10,95 @@ interface RawSearchRow {
   title: string;
   slug: string;
   summary: string;
-  snippet: string;
+  content: string;
   published_at: number | null;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripMarkdownToPlainText(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, "$1")
+    .replace(/\[\[([^\]]+)\]\]/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/^\s*\d+\.\s+/gm, "")
+    .replace(/^\s*>\s?/gm, "")
+    .replace(/[*_`~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Extracts a clean plain-text excerpt around the first matched term and wraps
+ * matched terms in `<mark>` after full HTML escaping (XSS-safe).
+ */
+function buildHighlightedSnippet(
+  summary: string,
+  content: string,
+  query: string,
+): string {
+  const plainContent = stripMarkdownToPlainText(content);
+  const plainSummary = stripMarkdownToPlainText(summary);
+  const source = plainContent || plainSummary;
+  if (!source) return "";
+
+  const terms = [
+    ...new Set(
+      query
+        .trim()
+        .split(/\s+/)
+        .filter((t) => t.length > 0),
+    ),
+  ];
+
+  const lowerSource = source.toLowerCase();
+  let firstMatchIndex = -1;
+  let firstMatchLen = 0;
+
+  for (const term of terms) {
+    const idx = lowerSource.indexOf(term.toLowerCase());
+    if (idx >= 0 && (firstMatchIndex === -1 || idx < firstMatchIndex)) {
+      firstMatchIndex = idx;
+      firstMatchLen = term.length;
+    }
+  }
+
+  let excerpt: string;
+  if (firstMatchIndex < 0) {
+    excerpt = (plainSummary || source).slice(0, 140);
+    if ((plainSummary || source).length > 140) excerpt += "…";
+  } else {
+    const start = Math.max(0, firstMatchIndex - 42);
+    const end = Math.min(source.length, firstMatchIndex + firstMatchLen + 96);
+    const prefix = start > 0 ? "…" : "";
+    const suffix = end < source.length ? "…" : "";
+    excerpt = `${prefix}${source.slice(start, end)}${suffix}`;
+  }
+
+  const escapedExcerpt = escapeHtml(excerpt);
+  if (terms.length === 0) return escapedExcerpt;
+
+  const escapedPattern = terms
+    .sort((a, b) => b.length - a.length)
+    .map((t) => escapeRegExp(escapeHtml(t)))
+    .join("|");
+  const highlightRegex = new RegExp(`(${escapedPattern})`, "gi");
+  return escapedExcerpt.replace(highlightRegex, "<mark>$1</mark>");
 }
 
 function escapeLikePattern(value: string): string {
@@ -28,24 +115,10 @@ function buildFtsMatchQuery(query: string): string | null {
     .split(/\s+/)
     .filter((token) => token.length > 0);
   if (tokens.length === 0) return null;
-  // SQLite FTS5 trigram requires every token to be at least 3 code points.
   if (tokens.some((token) => [...token].length < 3)) return null;
   return tokens
     .map((token) => `"${token.replace(/"/g, '""')}"`)
     .join(" AND ");
-}
-
-function makePlainSnippet(summary: string, content: string, query: string): string {
-  const source = summary || content;
-  if (!source) return "";
-  const lower = source.toLowerCase();
-  const idx = lower.indexOf(query.toLowerCase());
-  if (idx < 0) return source.slice(0, 140);
-  const start = Math.max(0, idx - 40);
-  const end = Math.min(source.length, idx + query.length + 80);
-  const prefix = start > 0 ? "…" : "";
-  const suffix = end < source.length ? "…" : "";
-  return `${prefix}${source.slice(start, end)}${suffix}`;
 }
 
 export function createSearchService(sqlite: DatabaseConnection) {
@@ -65,7 +138,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
             p."title",
             p."slug",
             p."summary",
-            snippet("post_search", 2, '<mark>', '</mark>', '…', 20) AS "snippet",
+            p."content",
             p."published_at"
           FROM "post_search"
           INNER JOIN "post" AS p ON p."id" = "post_search"."rowid"
@@ -87,7 +160,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
           title: row.title,
           slug: row.slug,
           summary: row.summary,
-          snippet: row.snippet || row.summary,
+          snippet: buildHighlightedSnippet(row.summary, row.content, params.q),
           publishedAt:
             row.published_at === null
               ? null
@@ -102,7 +175,6 @@ export function createSearchService(sqlite: DatabaseConnection) {
         };
       }
 
-      // Short queries (< 3 chars, e.g. 2 Chinese characters) fall back to parameterized LIKE.
       const pattern = `%${escapeLikePattern(params.q)}%`;
       const sql = `
         SELECT
@@ -112,7 +184,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
           p."title",
           p."slug",
           p."summary",
-          p."content" AS "snippet",
+          p."content",
           p."published_at"
         FROM "post" AS p
         WHERE p."status" = 'published'
@@ -139,7 +211,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
         title: row.title,
         slug: row.slug,
         summary: row.summary,
-        snippet: makePlainSnippet(row.summary, row.snippet, params.q),
+        snippet: buildHighlightedSnippet(row.summary, row.content, params.q),
         publishedAt:
           row.published_at === null
             ? null
