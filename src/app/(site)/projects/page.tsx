@@ -1,0 +1,27 @@
+import type { Metadata } from "next";
+import { getProjectsService } from "@/server/modules/projects";
+import { ProjectsShowcaseClient } from "./ProjectsShowcaseClient";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "项目",
+  description: "个人作品、开源项目与工具实验目录",
+};
+
+export default function ProjectsPage() {
+  const items = getProjectsService().listPublic();
+
+  return (
+    <div className="sheet-enter">
+      <header className="page-head">
+        <h1 className="page-title">项目展示</h1>
+        <p className="page-desc">
+          亲手打磨的工具、开源作品与阶段性实验，共陈列 {items.length} 件项目。
+        </p>
+      </header>
+
+      <ProjectsShowcaseClient items={items} />
+    </div>
+  );
+}

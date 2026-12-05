@@ -1,0 +1,107 @@
+import "server-only";
+import { asc, desc, eq } from "drizzle-orm";
+import type { AppDatabase } from "@/server/db/client";
+import { friendLink } from "@/server/db/schema";
+import { errors } from "@/server/http/errors";
+import type {
+  CreateFriendInput,
+  FriendLinkDto,
+  UpdateFriendInput,
+} from "./contracts";
+
+function toDto(row: typeof friendLink.$inferSelect): FriendLinkDto {
+  return {
+    id: row.id,
+    name: row.name,
+    url: row.url,
+    avatar: row.avatar,
+    description: row.description,
+    category: row.category,
+    sortOrder: row.sortOrder,
+    isVisible: row.isVisible,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function createFriendsService(db: AppDatabase) {
+  return {
+    listPublic(): FriendLinkDto[] {
+      return db
+        .select()
+        .from(friendLink)
+        .where(eq(friendLink.isVisible, true))
+        .orderBy(asc(friendLink.sortOrder), asc(friendLink.id))
+        .all()
+        .map(toDto);
+    },
+
+    listAdmin(): FriendLinkDto[] {
+      return db
+        .select()
+        .from(friendLink)
+        .orderBy(asc(friendLink.sortOrder), desc(friendLink.createdAt))
+        .all()
+        .map(toDto);
+    },
+
+    create(input: CreateFriendInput): FriendLinkDto {
+      const now = new Date();
+      const created = db
+        .insert(friendLink)
+        .values({
+          name: input.name,
+          url: input.url,
+          avatar: input.avatar,
+          description: input.description,
+          category: input.category,
+          sortOrder: input.sortOrder,
+          isVisible: input.isVisible,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+        .get();
+      if (!created) throw errors.internal("创建友链失败");
+      return toDto(created);
+    },
+
+    update(id: number, input: UpdateFriendInput): FriendLinkDto {
+      const existing = db
+        .select()
+        .from(friendLink)
+        .where(eq(friendLink.id, id))
+        .get();
+      if (!existing) throw errors.notFound("友链不存在");
+
+      const updated = db
+        .update(friendLink)
+        .set({
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.url !== undefined ? { url: input.url } : {}),
+          ...(input.avatar !== undefined ? { avatar: input.avatar } : {}),
+          ...(input.description !== undefined
+            ? { description: input.description }
+            : {}),
+          ...(input.category !== undefined ? { category: input.category } : {}),
+          ...(input.sortOrder !== undefined
+            ? { sortOrder: input.sortOrder }
+            : {}),
+          ...(input.isVisible !== undefined
+            ? { isVisible: input.isVisible }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(friendLink.id, id))
+        .returning()
+        .get();
+      if (!updated) throw errors.notFound("友链不存在");
+      return toDto(updated);
+    },
+
+    delete(id: number): void {
+      const res = db.delete(friendLink).where(eq(friendLink.id, id)).run();
+      if (res.changes === 0) throw errors.notFound("友链不存在");
+    },
+  };
+}

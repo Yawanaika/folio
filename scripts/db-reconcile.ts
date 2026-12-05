@@ -77,12 +77,31 @@ function main() {
         )
         .run();
 
+      const albumsResult = db
+        .prepare(
+          `
+          UPDATE "album"
+          SET "photo_count" = (
+            SELECT count(*)
+            FROM "photo"
+            WHERE "photo"."album_id" = "album"."id"
+          )
+          WHERE "photo_count" != (
+            SELECT count(*)
+            FROM "photo"
+            WHERE "photo"."album_id" = "album"."id"
+          )
+          `,
+        )
+        .run();
+
       db.exec(`INSERT INTO "post_search" ("post_search") VALUES ('rebuild');`);
 
       return {
         categoriesFixed: catResult.changes,
         tagsFixed: tagResult.changes,
         postLikesFixed: likesResult.changes,
+        albumsFixed: albumsResult.changes,
       };
     });
 
@@ -91,6 +110,7 @@ function main() {
     console.log(`categories updated: ${summary.categoriesFixed}`);
     console.log(`tags updated: ${summary.tagsFixed}`);
     console.log(`post likes updated: ${summary.postLikesFixed}`);
+    console.log(`albums updated: ${summary.albumsFixed}`);
     console.log("post_search FTS5 index rebuilt: ok");
   } finally {
     db.close();

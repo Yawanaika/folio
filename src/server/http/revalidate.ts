@@ -35,3 +35,20 @@ export function revalidateSiteSettings(): void {
   safeRevalidatePath("/", "layout");
   safeRevalidatePath("/rss.xml");
 }
+
+export function revalidatePhotos(): void {
+  safeRevalidatePath("/photos");
+}
+
+export function revalidateFriends(): void {
+  safeRevalidatePath("/friends");
+}
+
+export function revalidateMusic(): void {
+  safeRevalidatePath("/music");
+}
+
+export function revalidateProjects(): void {
+  safeRevalidatePath("/projects");
+  safeRevalidatePath("/sitemap.xml");
+}

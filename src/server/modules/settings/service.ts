@@ -2,11 +2,47 @@ import "server-only";
 import { asc } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { siteSetting } from "@/server/db/schema";
-import type {
-  PublicSiteSettings,
-  SiteSettingItem,
-  UpsertSettingsInput,
+import { errors } from "@/server/http/errors";
+import {
+  DEFAULT_NAV_TABS,
+  navTabsSchema,
+  type NavTabItem,
+  type PublicSiteSettings,
+  type SiteSettingItem,
+  type UpsertSettingsInput,
 } from "./contracts";
+
+const CORE_KEYS = new Set([
+  "site.title",
+  "site.tabTitle",
+  "site.favicon",
+  "site.subtitle",
+  "site.author",
+  "site.language",
+  "site.navTabs",
+]);
+
+function normalizeFaviconUrl(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://")
+  ) {
+    return trimmed.slice(0, 2048);
+  }
+  return "";
+}
+
+function parseNavTabs(value: unknown): NavTabItem[] {
+  const parsed = navTabsSchema.safeParse(value);
+  if (parsed.success && parsed.data.length > 0) {
+    return parsed.data;
+  }
+  return DEFAULT_NAV_TABS;
+}
 
 export function createSettingsService(db: AppDatabase) {
   return {
@@ -34,37 +70,73 @@ export function createSettingsService(db: AppDatabase) {
 
       const str = (key: string, fallback: string) => {
         const val = map.get(key);
-        return typeof val === "string" && val.trim() ? val : fallback;
+        return typeof val === "string" && val.trim() ? val.trim() : fallback;
       };
+
+      const title = str("site.title", "Folio");
+      const tabTitle = str("site.tabTitle", title);
+      const favicon = normalizeFaviconUrl(map.get("site.favicon"));
+      const navTabs = parseNavTabs(map.get("site.navTabs"));
 
       const extra: Record<string, unknown> = {};
       for (const [k, v] of map.entries()) {
-        if (
-          k !== "site.title" &&
-          k !== "site.subtitle" &&
-          k !== "site.author" &&
-          k !== "site.language"
-        ) {
+        if (!CORE_KEYS.has(k)) {
           extra[k] = v;
         }
       }
 
       return {
-        title: str("site.title", "Folio"),
+        title,
+        tabTitle,
+        favicon,
         subtitle: str(
           "site.subtitle",
           "A minimal, fast personal blog and digital garden.",
         ),
         author: str("site.author", "Owner"),
         language: str("site.language", "zh-CN"),
+        navTabs,
         extra,
       };
     },
 
     upsertMany(input: UpsertSettingsInput): SiteSettingItem[] {
+      const validatedEntries: Array<[string, unknown]> = [];
+      for (const [key, value] of Object.entries(input.settings)) {
+        if (key === "site.navTabs") {
+          const parsed = navTabsSchema.safeParse(value);
+          if (!parsed.success) {
+            throw errors.validation(
+              parsed.error.issues[0]?.message ?? "导航 Tab 配置格式无效",
+            );
+          }
+          validatedEntries.push([key, parsed.data]);
+          continue;
+        }
+        if (key === "site.favicon") {
+          if (typeof value !== "string") {
+            throw errors.validation("网站图标地址必须是字符串");
+          }
+          const trimmed = value.trim();
+          if (
+            trimmed &&
+            !trimmed.startsWith("/") &&
+            !trimmed.startsWith("https://") &&
+            !trimmed.startsWith("http://")
+          ) {
+            throw errors.validation(
+              "网站图标地址必须以 / 或 http(s):// 开头",
+            );
+          }
+          validatedEntries.push([key, trimmed]);
+          continue;
+        }
+        validatedEntries.push([key, value]);
+      }
+
       const now = new Date();
       db.transaction((tx) => {
-        for (const [key, value] of Object.entries(input.settings)) {
+        for (const [key, value] of validatedEntries) {
           tx.insert(siteSetting)
             .values({ key, valueJson: value, updatedAt: now })
             .onConflictDoUpdate({

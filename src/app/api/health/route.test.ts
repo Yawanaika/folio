@@ -22,7 +22,7 @@ describe("GET /api/health", () => {
     const dbFile = path.join(dir, "folio.db");
 
     const sqlite = openDatabase(dbFile);
-    runMigrations(sqlite);
+    const { applied } = runMigrations(sqlite);
 
     vi.doMock("@/server/db/client", () => ({
       getSqlite: () => sqlite,
@@ -38,7 +38,7 @@ describe("GET /api/health", () => {
       const body = (await response.json()) as Record<string, unknown>;
       expect(body.ok).toBe(true);
       expect(body.db).toBe("ok");
-      expect(body.migration).toBe("0000_initial.sql");
+      expect(body.migration).toBe(applied[applied.length - 1]);
       expect(body.auth).toBe("ok");
     } finally {
       sqlite.close();

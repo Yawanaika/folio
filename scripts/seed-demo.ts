@@ -4,6 +4,7 @@ import { createDb } from "../src/server/db/client";
 import { runMigrations } from "../src/server/db/migrate";
 import { openDatabase } from "../src/server/db/open";
 import { createPostsService } from "../src/server/modules/posts/service";
+import { createProjectsService } from "../src/server/modules/projects/service";
 import { createSettingsService } from "../src/server/modules/settings/service";
 import { createTaxonomyService } from "../src/server/modules/taxonomy/service";
 
@@ -18,6 +19,7 @@ function main() {
     const settings = createSettingsService(db);
     const taxonomy = createTaxonomyService(db);
     const posts = createPostsService(db);
+    const projects = createProjectsService(db);
 
     settings.upsertMany({
       settings: {
@@ -218,6 +220,42 @@ function main() {
       isPinned: false,
       publishedAt: "2026-11-10T08:00:00.000Z",
     });
+
+    if (projects.listAdmin().length === 0) {
+      projects.create({
+        title: "Folio 纸感书房",
+        slug: "folio-study",
+        tagline: "基于 Next.js 与 SQLite 的单进程个人博客与数字花园",
+        description:
+          "以杂志排版与纸感书房为设计核心，内置 FTS5 中文全文检索、双链笔记、照片墙、书房音乐与自建图床代理。",
+        cover: "",
+        repoUrl: "https://github.com/example/folio",
+        demoUrl: "https://folio.example.com",
+        techStack: "TypeScript, Next.js, SQLite, Drizzle ORM",
+        status: "active",
+        period: "2026",
+        isFeatured: true,
+        sortOrder: 1,
+        isVisible: true,
+      });
+
+      projects.create({
+        title: "SQLite WAL Snapshot",
+        slug: "sqlite-wal-snapshot",
+        tagline: "零停机 SQLite 在线热备与 SHA-256 校验小工具",
+        description:
+          "基于 better-sqlite3 在线备份 API，支持按保留份数自动修剪与恢复前完整性校验。",
+        cover: "",
+        repoUrl: "https://github.com/example/sqlite-wal-snapshot",
+        demoUrl: "",
+        techStack: "TypeScript, Node.js, SQLite",
+        status: "maintaining",
+        period: "2025 — 2026",
+        isFeatured: false,
+        sortOrder: 2,
+        isVisible: true,
+      });
+    }
 
     console.log(`Seeded editorial demo content into ${dbPath}`);
   } finally {

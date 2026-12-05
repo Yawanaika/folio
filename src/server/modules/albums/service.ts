@@ -1,0 +1,288 @@
+import "server-only";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
+import type { AppDatabase } from "@/server/db/client";
+import { album, photo } from "@/server/db/schema";
+import { errors } from "@/server/http/errors";
+import type {
+  AlbumDto,
+  CreateAlbumInput,
+  CreatePhotoInput,
+  PhotoDto,
+  UpdateAlbumInput,
+  UpdatePhotoInput,
+} from "./contracts";
+
+function isUniqueError(error: unknown): boolean {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code ?? "")
+      : "";
+  return code === "SQLITE_CONSTRAINT_UNIQUE" || code === "SQLITE_CONSTRAINT";
+}
+
+function toAlbumDto(row: typeof album.$inferSelect): AlbumDto {
+  return {
+    id: row.id,
+    title: row.title,
+    slug: row.slug,
+    description: row.description,
+    cover: row.cover,
+    photoCount: row.photoCount,
+    sortOrder: row.sortOrder,
+    isPublic: row.isPublic,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toPhotoDto(
+  row: typeof photo.$inferSelect,
+  albumInfo?: { title: string; slug: string },
+): PhotoDto {
+  return {
+    id: row.id,
+    albumId: row.albumId,
+    ...(albumInfo
+      ? { albumTitle: albumInfo.title, albumSlug: albumInfo.slug }
+      : {}),
+    title: row.title,
+    caption: row.caption,
+    url: row.url,
+    remotePath: row.remotePath,
+    width: row.width,
+    height: row.height,
+    sizeBytes: row.sizeBytes,
+    mime: row.mime,
+    location: row.location,
+    camera: row.camera,
+    takenAt: row.takenAt,
+    sortOrder: row.sortOrder,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function createAlbumsService(db: AppDatabase) {
+  function syncAlbumCount(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+    albumId: number,
+  ) {
+    const row = tx
+      .select({ count: sql<number>`count(*)` })
+      .from(photo)
+      .where(eq(photo.albumId, albumId))
+      .get();
+    tx.update(album)
+      .set({ photoCount: Number(row?.count ?? 0), updatedAt: new Date() })
+      .where(eq(album.id, albumId))
+      .run();
+  }
+
+  return {
+    listPublicAlbums(): AlbumDto[] {
+      return db
+        .select()
+        .from(album)
+        .where(eq(album.isPublic, true))
+        .orderBy(asc(album.sortOrder), desc(album.createdAt))
+        .all()
+        .map(toAlbumDto);
+    },
+
+    listPublicPhotos(albumSlug?: string): PhotoDto[] {
+      const conditions = [eq(album.isPublic, true)];
+      if (albumSlug) {
+        conditions.push(eq(album.slug, albumSlug));
+      }
+      const rows = db
+        .select({
+          photo,
+          albumTitle: album.title,
+          albumSlug: album.slug,
+        })
+        .from(photo)
+        .innerJoin(album, eq(photo.albumId, album.id))
+        .where(and(...conditions))
+        .orderBy(asc(photo.sortOrder), desc(photo.createdAt), desc(photo.id))
+        .all();
+
+      return rows.map((r) =>
+        toPhotoDto(r.photo, { title: r.albumTitle, slug: r.albumSlug }),
+      );
+    },
+
+    listAdminAlbums(): AlbumDto[] {
+      return db
+        .select()
+        .from(album)
+        .orderBy(asc(album.sortOrder), desc(album.createdAt))
+        .all()
+        .map(toAlbumDto);
+    },
+
+    getAdminAlbumById(id: number): { album: AlbumDto; photos: PhotoDto[] } {
+      const found = db.select().from(album).where(eq(album.id, id)).get();
+      if (!found) throw errors.notFound("相册不存在");
+
+      const photos = db
+        .select()
+        .from(photo)
+        .where(eq(photo.albumId, id))
+        .orderBy(asc(photo.sortOrder), desc(photo.createdAt), desc(photo.id))
+        .all()
+        .map((p) => toPhotoDto(p, { title: found.title, slug: found.slug }));
+
+      return { album: toAlbumDto(found), photos };
+    },
+
+    createAlbum(input: CreateAlbumInput): AlbumDto {
+      const now = new Date();
+      try {
+        const created = db
+          .insert(album)
+          .values({
+            title: input.title,
+            slug: input.slug,
+            description: input.description,
+            cover: input.cover,
+            sortOrder: input.sortOrder,
+            isPublic: input.isPublic,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning()
+          .get();
+        if (!created) throw errors.internal("创建相册失败");
+        return toAlbumDto(created);
+      } catch (error) {
+        if (isUniqueError(error)) {
+          throw errors.conflict(`相册 Slug "${input.slug}" 已存在`);
+        }
+        throw error;
+      }
+    },
+
+    updateAlbum(id: number, input: UpdateAlbumInput): AlbumDto {
+      const existing = db.select().from(album).where(eq(album.id, id)).get();
+      if (!existing) throw errors.notFound("相册不存在");
+
+      try {
+        const updated = db
+          .update(album)
+          .set({
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.slug !== undefined ? { slug: input.slug } : {}),
+            ...(input.description !== undefined
+              ? { description: input.description }
+              : {}),
+            ...(input.cover !== undefined ? { cover: input.cover } : {}),
+            ...(input.sortOrder !== undefined
+              ? { sortOrder: input.sortOrder }
+              : {}),
+            ...(input.isPublic !== undefined
+              ? { isPublic: input.isPublic }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(album.id, id))
+          .returning()
+          .get();
+        if (!updated) throw errors.notFound("相册不存在");
+        return toAlbumDto(updated);
+      } catch (error) {
+        if (isUniqueError(error)) {
+          throw errors.conflict(`相册 Slug "${input.slug}" 已存在`);
+        }
+        throw error;
+      }
+    },
+
+    deleteAlbum(id: number): void {
+      const result = db.delete(album).where(eq(album.id, id)).run();
+      if (result.changes === 0) throw errors.notFound("相册不存在");
+    },
+
+    addPhoto(input: CreatePhotoInput): PhotoDto {
+      return db.transaction((tx) => {
+        const targetAlbum = tx
+          .select()
+          .from(album)
+          .where(eq(album.id, input.albumId))
+          .get();
+        if (!targetAlbum) throw errors.notFound("目标相册不存在");
+
+        const created = tx
+          .insert(photo)
+          .values({
+            albumId: input.albumId,
+            title: input.title,
+            caption: input.caption,
+            url: input.url,
+            remotePath: input.remotePath,
+            width: input.width,
+            height: input.height,
+            sizeBytes: input.sizeBytes,
+            mime: input.mime,
+            location: input.location,
+            camera: input.camera,
+            takenAt: input.takenAt,
+            sortOrder: input.sortOrder,
+          })
+          .returning()
+          .get();
+
+        if (!created) throw errors.internal("保存照片失败");
+
+        if (!targetAlbum.cover) {
+          tx.update(album)
+            .set({ cover: created.url, updatedAt: new Date() })
+            .where(eq(album.id, targetAlbum.id))
+            .run();
+        }
+        syncAlbumCount(tx, targetAlbum.id);
+
+        return toPhotoDto(created, {
+          title: targetAlbum.title,
+          slug: targetAlbum.slug,
+        });
+      });
+    },
+
+    updatePhoto(id: number, input: UpdatePhotoInput): PhotoDto {
+      const existing = db.select().from(photo).where(eq(photo.id, id)).get();
+      if (!existing) throw errors.notFound("照片不存在");
+
+      const updated = db
+        .update(photo)
+        .set({
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.caption !== undefined ? { caption: input.caption } : {}),
+          ...(input.location !== undefined ? { location: input.location } : {}),
+          ...(input.camera !== undefined ? { camera: input.camera } : {}),
+          ...(input.takenAt !== undefined ? { takenAt: input.takenAt } : {}),
+          ...(input.sortOrder !== undefined
+            ? { sortOrder: input.sortOrder }
+            : {}),
+        })
+        .where(eq(photo.id, id))
+        .returning()
+        .get();
+      if (!updated) throw errors.notFound("照片不存在");
+      return toPhotoDto(updated);
+    },
+
+    deletePhoto(id: number): { id: number; albumId: number } {
+      return db.transaction((tx) => {
+        const existing = tx
+          .select({ id: photo.id, albumId: photo.albumId })
+          .from(photo)
+          .where(eq(photo.id, id))
+          .get();
+        if (!existing) throw errors.notFound("照片不存在");
+
+        tx.delete(photo).where(eq(photo.id, id)).run();
+        syncAlbumCount(tx, existing.albumId);
+        return existing;
+      });
+    },
+  };
+}

@@ -23,6 +23,7 @@
     "node": ">=22.0.0"
   },
   "dependencies": {
+    "@meting/core": "^1.6.1",
     "better-sqlite3": "^13.0.3",
     "drizzle-orm": "^0.45.4",
     "jose": "^6.2.12",

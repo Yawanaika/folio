@@ -1,0 +1,330 @@
+import { describe, expect, it } from "vitest";
+import { createDb } from "@/server/db/client";
+import { runMigrations } from "@/server/db/migrate";
+import { openDatabase } from "@/server/db/open";
+import { createAlbumsService } from "./albums";
+import {
+  createExternalLinkInput,
+  createExternalLinksService,
+} from "./external-links";
+import { createFriendsService } from "./friends";
+import { createMusicService } from "./music";
+import { createProjectInput, createProjectsService } from "./projects";
+import { createSettingsService, upsertSettingsInput } from "./settings";
+
+describe("albums, friends, music, and nav-tab settings modules", () => {
+  it("manages albums/photos with automatic cover & photoCount sync", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const service = createAlbumsService(createDb(sqlite));
+
+      const alb = service.createAlbum({
+        title: "Autumn Kyoto",
+        slug: "autumn-kyoto",
+        description: "Walks in Kyoto",
+        cover: "",
+        sortOrder: 1,
+        isPublic: true,
+      });
+
+      const p1 = service.addPhoto({
+        albumId: alb.id,
+        title: "Kamo River",
+        caption: "Dusk reflection",
+        url: "https://img.example.com/file/kyoto-1.jpg",
+        remotePath: "kyoto-1.jpg",
+        width: 1600,
+        height: 1067,
+        sizeBytes: 240000,
+        mime: "image/jpeg",
+        location: "Kyoto",
+        camera: "GR IIIx",
+        takenAt: "2026.11",
+        sortOrder: 0,
+      });
+
+      const detail = service.getAdminAlbumById(alb.id);
+      expect(detail.album.photoCount).toBe(1);
+      expect(detail.album.cover).toBe(p1.url);
+      expect(service.listPublicPhotos("autumn-kyoto")).toHaveLength(1);
+
+      service.updateAlbum(alb.id, { isPublic: false });
+      expect(service.listPublicAlbums()).toEqual([]);
+      expect(service.listPublicPhotos()).toEqual([]);
+
+      service.deletePhoto(p1.id);
+      expect(service.getAdminAlbumById(alb.id).album.photoCount).toBe(0);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("manages friend links with visibility filtering", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const service = createFriendsService(createDb(sqlite));
+
+      const f1 = service.create({
+        name: "Paper Desk",
+        url: "https://paper.example.com",
+        avatar: "",
+        description: "Editorial blog",
+        category: "友邻",
+        sortOrder: 1,
+        isVisible: true,
+      });
+      service.create({
+        name: "Hidden Blog",
+        url: "https://hidden.example.com",
+        avatar: "",
+        description: "",
+        category: "友邻",
+        sortOrder: 2,
+        isVisible: false,
+      });
+
+      expect(service.listAdmin()).toHaveLength(2);
+      expect(service.listPublic().map((f) => f.id)).toEqual([f1.id]);
+
+      service.delete(f1.id);
+      expect(service.listPublic()).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("combines custom tracks and NetEase songs according to music config", async () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const service = createMusicService(createDb(sqlite));
+
+      service.createTrack({
+        title: "Nocturne",
+        artist: "Study Piano",
+        album: "Evening",
+        cover: "",
+        audioUrl: "https://cdn.example.com/nocturne.mp3",
+        durationSeconds: 180,
+        sortOrder: 0,
+        isVisible: true,
+      });
+
+      service.saveConfig({
+        mode: "both",
+        neteasePlaylistId: "3778678",
+        neteaseSongIds: "",
+      });
+
+      const playlist = await service.getPlayablePlaylist(async () => ({
+        songs: [
+          {
+            id: "netease:1001",
+            title: "Cloud Track",
+            artist: "Cloud Artist",
+            album: "",
+            cover: "",
+            src: "https://music.example.com/1001.mp3",
+            source: "netease",
+          },
+        ],
+        total: 1,
+        skipped: 0,
+        message: "",
+      }));
+
+      expect(playlist.songs).toHaveLength(2);
+      expect(playlist.songs[0]?.source).toBe("custom");
+      expect(playlist.songs[1]?.source).toBe("netease");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("persists custom browser favicon, tabTitle, and navTabs", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const service = createSettingsService(createDb(sqlite));
+
+      const payload = upsertSettingsInput.parse({
+        settings: {
+          "site.title": "Folio",
+          "site.tabTitle": "我的纸感书房",
+          "site.favicon": "https://img.example.com/file/favicon.png",
+          "site.navTabs": [
+            {
+              id: "posts",
+              label: "随笔",
+              href: "/posts",
+              icon: "book",
+              enabled: true,
+            },
+            {
+              id: "photos",
+              label: "光影",
+              href: "/photos",
+              icon: "camera",
+              enabled: true,
+            },
+          ],
+        },
+      });
+      service.upsertMany(payload);
+
+      const pub = service.getPublic();
+      expect(pub.tabTitle).toBe("我的纸感书房");
+      expect(pub.favicon).toBe("https://img.example.com/file/favicon.png");
+      expect(pub.navTabs).toHaveLength(2);
+      expect(pub.navTabs[0]?.label).toBe("随笔");
+      expect(pub.navTabs[0]?.icon).toBe("book");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("manages external links dropdown config and visible links", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const service = createExternalLinksService(createDb(sqlite));
+
+      expect(service.getMenuConfig()).toEqual({
+        enabled: true,
+        label: "外链",
+        icon: "none",
+      });
+
+      service.saveMenuConfig({
+        enabled: true,
+        label: "传送门",
+        icon: "compass",
+      });
+
+      const first = service.create(
+        createExternalLinkInput.parse({
+          title: "GitHub",
+          url: "https://github.com/example",
+          description: "开源项目与代码仓库",
+          icon: "code",
+          groupName: "常用",
+          openInNewTab: true,
+          sortOrder: 1,
+          isVisible: true,
+        }),
+      );
+      service.create(
+        createExternalLinkInput.parse({
+          title: "Hidden Tool",
+          url: "https://hidden.example.com",
+          isVisible: false,
+          sortOrder: 0,
+        }),
+      );
+
+      const menu = service.getPublicMenu();
+      expect(menu.config.label).toBe("传送门");
+      expect(menu.config.icon).toBe("compass");
+      expect(menu.items.map((item) => item.id)).toEqual([first.id]);
+
+      const updated = service.update(first.id, {
+        title: "GitHub 主页",
+        openInNewTab: false,
+      });
+      expect(updated.title).toBe("GitHub 主页");
+      expect(updated.openInNewTab).toBe(false);
+
+      expect(() =>
+        createExternalLinkInput.parse({
+          title: "Bad Scheme",
+          url: "javascript:alert(1)",
+        }),
+      ).toThrow();
+
+      service.delete(first.id);
+      expect(service.listPublic()).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("manages projects with featured ordering, slug resolution, and visibility filtering", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const service = createProjectsService(createDb(sqlite));
+
+      const p1 = service.create(
+        createProjectInput.parse({
+          title: "Folio Paper Study",
+          tagline: "Minimal editorial blog & digital garden",
+          description: "Next.js + SQLite single-process monolith.",
+          repoUrl: "https://github.com/example/folio",
+          demoUrl: "https://folio.example.com",
+          techStack: "TypeScript, Next.js, SQLite",
+          status: "active",
+          period: "2026",
+          isFeatured: true,
+          sortOrder: 2,
+          isVisible: true,
+        }),
+      );
+      expect(p1.slug).toBe("folio-paper-study");
+      expect(p1.techTags).toEqual(["TypeScript", "Next.js", "SQLite"]);
+
+      const p2 = service.create(
+        createProjectInput.parse({
+          title: "SQLite Backup CLI",
+          slug: "sqlite-backup-cli",
+          status: "maintaining",
+          period: "2025",
+          isFeatured: false,
+          sortOrder: 1,
+          isVisible: true,
+        }),
+      );
+
+      service.create(
+        createProjectInput.parse({
+          title: "Hidden Draft Project",
+          isVisible: false,
+          sortOrder: 0,
+        }),
+      );
+
+      const pub = service.listPublic();
+      expect(pub.map((p) => p.id)).toEqual([p1.id, p2.id]);
+      expect(service.listAdmin()).toHaveLength(3);
+
+      expect(() =>
+        service.create(
+          createProjectInput.parse({
+            title: "Duplicate Slug",
+            slug: "sqlite-backup-cli",
+          }),
+        ),
+      ).toThrow();
+
+      expect(() =>
+        createProjectInput.parse({
+          title: "Unsafe Demo",
+          demoUrl: "javascript:alert(1)",
+        }),
+      ).toThrow();
+
+      const updated = service.update(p2.id, {
+        status: "archived",
+        isFeatured: true,
+      });
+      expect(updated.status).toBe("archived");
+      expect(updated.isFeatured).toBe(true);
+
+      service.delete(p1.id);
+      expect(service.listPublic().map((p) => p.id)).toEqual([p2.id]);
+    } finally {
+      sqlite.close();
+    }
+  });
+});

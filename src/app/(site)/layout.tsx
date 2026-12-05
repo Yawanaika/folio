@@ -1,7 +1,14 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { getPublicSiteUrl } from "@/server/env";
+import { getExternalLinksService } from "@/server/modules/external-links";
+import {
+  DEFAULT_EXTERNAL_LINKS_MENU_CONFIG,
+  type PublicExternalLinksView,
+} from "@/server/modules/external-links/contracts";
 import { getSettingsService } from "@/server/modules/settings";
+import { DEFAULT_NAV_TABS } from "@/server/modules/settings/contracts";
+import { MusicPlayerProvider } from "./_components/MusicPlayerContext";
 import { SiteFooter } from "./_components/SiteFooter";
 import { SiteHeader } from "./_components/SiteHeader";
 import "./site.css";
@@ -12,10 +19,24 @@ function loadSiteInfo() {
   } catch {
     return {
       title: "Folio",
+      tabTitle: "Folio",
+      favicon: "",
       subtitle: "A minimal, fast personal blog and digital garden.",
       author: "Owner",
       language: "zh-CN",
+      navTabs: DEFAULT_NAV_TABS,
       extra: {},
+    };
+  }
+}
+
+function loadExternalLinks(): PublicExternalLinksView {
+  try {
+    return getExternalLinksService().getPublicMenu();
+  } catch {
+    return {
+      config: DEFAULT_EXTERNAL_LINKS_MENU_CONFIG,
+      items: [],
     };
   }
 }
@@ -24,10 +45,6 @@ export async function generateMetadata(): Promise<Metadata> {
   const settings = loadSiteInfo();
   const siteUrl = getPublicSiteUrl();
   return {
-    title: {
-      default: settings.title,
-      template: `%s · ${settings.title}`,
-    },
     description: settings.subtitle,
     alternates: {
       types: {
@@ -39,14 +56,21 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default function SiteLayout({ children }: { children: ReactNode }) {
   const settings = loadSiteInfo();
+  const externalLinks = loadExternalLinks();
 
   return (
     <div className="site-root">
-      <SiteHeader title={settings.title} />
-      <main className="site-main">
-        <div className="site-container">{children}</div>
-      </main>
-      <SiteFooter title={settings.title} author={settings.author} />
+      <MusicPlayerProvider>
+        <SiteHeader
+          title={settings.title}
+          navTabs={settings.navTabs}
+          externalLinks={externalLinks}
+        />
+        <main className="site-main">
+          <div className="site-container">{children}</div>
+        </main>
+        <SiteFooter title={settings.title} author={settings.author} />
+      </MusicPlayerProvider>
     </div>
   );
 }

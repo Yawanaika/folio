@@ -1,7 +1,21 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { KeyRound, PlugZap, Save } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ImagePlus,
+  KeyRound,
+  PlugZap,
+  Plus,
+  RotateCcw,
+  Save,
+  Trash2,
+} from "lucide-react";
+import {
+  NAV_TAB_ICON_LABELS,
+  NavTabIconSvg,
+} from "@/components/NavTabIconSvg";
 import { adminApi, ApiClientError } from "@/lib/admin-api";
 import type { ImagebedAuthMode } from "@/server/db/schema";
 import {
@@ -9,7 +23,14 @@ import {
   type ImagebedSettingsView,
   type ImagebedUploadChannel,
 } from "@/server/modules/imagebed/contracts";
-import type { PublicSiteSettings } from "@/server/modules/settings";
+import type { MediaDto } from "@/server/modules/media/contracts";
+import {
+  DEFAULT_NAV_TABS,
+  NAV_TAB_ICONS,
+  type NavTabIcon,
+  type NavTabItem,
+  type PublicSiteSettings,
+} from "@/server/modules/settings/contracts";
 
 interface SettingsClientProps {
   initialSite: PublicSiteSettings;
@@ -20,12 +41,21 @@ export function SettingsClient({
   initialSite,
   initialImagebed,
 }: SettingsClientProps) {
-  // Site settings
+  const faviconInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Site & Browser Tab settings
   const [siteTitle, setSiteTitle] = useState(initialSite.title);
+  const [tabTitle, setTabTitle] = useState(initialSite.tabTitle);
+  const [favicon, setFavicon] = useState(initialSite.favicon);
   const [siteSubtitle, setSiteSubtitle] = useState(initialSite.subtitle);
   const [siteAuthor, setSiteAuthor] = useState(initialSite.author);
   const [siteLang, setSiteLang] = useState(initialSite.language);
   const [siteBusy, setSiteBusy] = useState(false);
+  const [uploadingFavicon, setUploadingFavicon] = useState(false);
+
+  // Top Navigation Tabs settings
+  const [navTabs, setNavTabs] = useState<NavTabItem[]>(initialSite.navTabs);
+  const [navBusy, setNavBusy] = useState(false);
 
   // Imagebed settings
   const [ib, setIb] = useState<ImagebedSettingsView>(initialImagebed);
@@ -57,6 +87,26 @@ export function SettingsClient({
     text: string;
   } | null>(null);
 
+  async function onUploadFavicon(file: File) {
+    setUploadingFavicon(true);
+    setNotice(null);
+    try {
+      const uploaded = await adminApi.upload<MediaDto>(
+        "/api/admin/media/upload",
+        file,
+      );
+      setFavicon(uploaded.url);
+      setNotice({ type: "ok", text: "网站图标已上传至图床，请点击下方保存生效" });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof ApiClientError ? err.message : "图标上传失败",
+      });
+    } finally {
+      setUploadingFavicon(false);
+    }
+  }
+
   async function onSaveSite(e: FormEvent) {
     e.preventDefault();
     setNotice(null);
@@ -65,12 +115,14 @@ export function SettingsClient({
       await adminApi.put("/api/admin/settings", {
         settings: {
           "site.title": siteTitle.trim(),
+          "site.tabTitle": tabTitle.trim() || siteTitle.trim(),
+          "site.favicon": favicon.trim(),
           "site.subtitle": siteSubtitle.trim(),
           "site.author": siteAuthor.trim(),
           "site.language": siteLang.trim() || "zh-CN",
         },
       });
-      setNotice({ type: "ok", text: "站点基本设置已保存" });
+      setNotice({ type: "ok", text: "站点信息与浏览器标签页设置已保存" });
     } catch (err) {
       setNotice({
         type: "error",
@@ -78,6 +130,61 @@ export function SettingsClient({
       });
     } finally {
       setSiteBusy(false);
+    }
+  }
+
+  function updateTab(index: number, patch: Partial<NavTabItem>) {
+    setNavTabs((prev) =>
+      prev.map((tab, i) => (i === index ? { ...tab, ...patch } : tab)),
+    );
+  }
+
+  function moveTab(index: number, delta: -1 | 1) {
+    setNavTabs((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const current = copy[index]!;
+      copy[index] = copy[target]!;
+      copy[target] = current;
+      return copy;
+    });
+  }
+
+  function addCustomTab() {
+    setNavTabs((prev) => [
+      ...prev,
+      {
+        id: `custom-${Date.now().toString(36)}`,
+        label: "新栏目",
+        href: "/",
+        icon: "none",
+        enabled: true,
+      },
+    ]);
+  }
+
+  function removeTab(index: number) {
+    setNavTabs((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  async function onSaveNavTabs() {
+    setNotice(null);
+    setNavBusy(true);
+    try {
+      await adminApi.put("/api/admin/settings", {
+        settings: {
+          "site.navTabs": navTabs,
+        },
+      });
+      setNotice({ type: "ok", text: "顶部导航 Tab 配置已保存并生效" });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof ApiClientError ? err.message : "保存导航配置失败",
+      });
+    } finally {
+      setNavBusy(false);
     }
   }
 
@@ -171,7 +278,7 @@ export function SettingsClient({
         <div>
           <h1 className="admin-title">站点与图床设置</h1>
           <p className="admin-subtitle">
-            配置站点基础信息、自建 CloudFlare-ImgBed 图床及管理员账号安全
+            自定义网站浏览器标签页图标与名称、顶部导航栏 Tab、自建图床及管理员密码
           </p>
         </div>
       </header>
@@ -184,7 +291,335 @@ export function SettingsClient({
         </div>
       ) : null}
 
-      <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+        {/* Top Navigation Tabs Customization */}
+        <section className="admin-card">
+          <h2 className="admin-card-title">
+            <span>顶部导航 Tab 配置（名称 / 图标 / 排序 / 显隐）</span>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button
+                type="button"
+                className="admin-btn admin-btn-sm"
+                onClick={() => setNavTabs(DEFAULT_NAV_TABS)}
+              >
+                <RotateCcw size={12} />
+                <span>恢复默认</span>
+              </button>
+              <button
+                type="button"
+                className="admin-btn admin-btn-sm"
+                onClick={addCustomTab}
+              >
+                <Plus size={12} />
+                <span>新增 Tab</span>
+              </button>
+            </div>
+          </h2>
+
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>显示</th>
+                  <th>名称</th>
+                  <th>图标</th>
+                  <th>跳转路径</th>
+                  <th style={{ textAlign: "right" }}>排序 / 删除</th>
+                </tr>
+              </thead>
+              <tbody>
+                {navTabs.map((tab, idx) => (
+                  <tr key={tab.id}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={tab.enabled}
+                        onChange={(e) =>
+                          updateTab(idx, { enabled: e.target.checked })
+                        }
+                        aria-label={`启用 ${tab.label}`}
+                      />
+                    </td>
+                    <td style={{ minWidth: 120 }}>
+                      <input
+                        className="admin-input"
+                        value={tab.label}
+                        onChange={(e) =>
+                          updateTab(idx, { label: e.target.value })
+                        }
+                      />
+                    </td>
+                    <td style={{ minWidth: 170 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 24,
+                            height: 24,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            border: "1px solid var(--border)",
+                            borderRadius: 3,
+                            background: "var(--paper)",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <NavTabIconSvg icon={tab.icon} size={14} />
+                        </span>
+                        <select
+                          className="admin-select"
+                          value={tab.icon}
+                          onChange={(e) =>
+                            updateTab(idx, {
+                              icon: e.target.value as NavTabIcon,
+                            })
+                          }
+                        >
+                          {NAV_TAB_ICONS.map((iconKey) => (
+                            <option key={iconKey} value={iconKey}>
+                              {NAV_TAB_ICON_LABELS[iconKey]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </td>
+                    <td style={{ minWidth: 160 }}>
+                      <input
+                        className="admin-input admin-mono"
+                        value={tab.href}
+                        onChange={(e) =>
+                          updateTab(idx, { href: e.target.value })
+                        }
+                      />
+                    </td>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      <div style={{ display: "inline-flex", gap: 4 }}>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm"
+                          disabled={idx === 0}
+                          onClick={() => moveTab(idx, -1)}
+                          aria-label="上移"
+                        >
+                          <ArrowUp size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm"
+                          disabled={idx === navTabs.length - 1}
+                          onClick={() => moveTab(idx, 1)}
+                          aria-label="下移"
+                        >
+                          <ArrowDown size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-danger"
+                          onClick={() => removeTab(idx)}
+                          aria-label="删除"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div style={{ marginTop: 14 }}>
+            <button
+              type="button"
+              className="admin-btn admin-btn-primary"
+              disabled={navBusy}
+              onClick={() => void onSaveNavTabs()}
+            >
+              <Save size={14} />
+              <span>{navBusy ? "保存中…" : "保存导航 Tab 设置"}</span>
+            </button>
+          </div>
+        </section>
+
+        {/* Browser Tab + Site Identity & Password */}
+        <div className="admin-two-col">
+          <section className="admin-card">
+            <h2 className="admin-card-title">站点信息与浏览器标签页（Favicon）</h2>
+            <form
+              onSubmit={onSaveSite}
+              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+            >
+              {/* Simulated browser tab preview */}
+              <div className="admin-browser-tab-preview">
+                <span className="admin-browser-tab-pill">
+                  {favicon ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={favicon}
+                      alt="Favicon 预览"
+                      width={16}
+                      height={16}
+                      style={{ objectFit: "contain", borderRadius: 2 }}
+                    />
+                  ) : (
+                    <span className="admin-brand-dot" />
+                  )}
+                  <span>{tabTitle || siteTitle || "Folio"}</span>
+                </span>
+                <span className="admin-help">浏览器标签页预览</span>
+              </div>
+
+              <div className="admin-field">
+                <label className="admin-label">页面报头标题（Masthead）</label>
+                <input
+                  className="admin-input"
+                  required
+                  value={siteTitle}
+                  onChange={(e) => setSiteTitle(e.target.value)}
+                />
+              </div>
+
+              <div className="admin-field">
+                <label className="admin-label">浏览器标签页名称（Tab Title）</label>
+                <input
+                  className="admin-input"
+                  placeholder="留空则与页面报头标题一致"
+                  value={tabTitle}
+                  onChange={(e) => setTabTitle(e.target.value)}
+                />
+              </div>
+
+              <div className="admin-field">
+                <label className="admin-label">浏览器标签页图标（Favicon）</label>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    className="admin-input admin-mono"
+                    placeholder="https://... 或上传 PNG/WebP 图标"
+                    value={favicon}
+                    onChange={(e) => setFavicon(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="admin-btn"
+                    disabled={uploadingFavicon}
+                    onClick={() => faviconInputRef.current?.click()}
+                  >
+                    <ImagePlus size={14} />
+                    <span>{uploadingFavicon ? "上传中…" : "上传"}</span>
+                  </button>
+                  <input
+                    ref={faviconInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void onUploadFavicon(f);
+                      e.target.value = "";
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="admin-field">
+                <label className="admin-label">副标题 / 简介</label>
+                <input
+                  className="admin-input"
+                  value={siteSubtitle}
+                  onChange={(e) => setSiteSubtitle(e.target.value)}
+                />
+              </div>
+
+              <div className="admin-form-grid-2">
+                <div className="admin-field">
+                  <label className="admin-label">作者名</label>
+                  <input
+                    className="admin-input"
+                    value={siteAuthor}
+                    onChange={(e) => setSiteAuthor(e.target.value)}
+                  />
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label">站点语言</label>
+                  <input
+                    className="admin-input admin-mono"
+                    value={siteLang}
+                    onChange={(e) => setSiteLang(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  className="admin-btn admin-btn-primary"
+                  disabled={siteBusy}
+                >
+                  <Save size={14} />
+                  <span>{siteBusy ? "保存中…" : "保存站点与标签页设置"}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section className="admin-card">
+            <h2 className="admin-card-title">修改管理员密码</h2>
+            <form
+              onSubmit={onChangePassword}
+              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+            >
+              <div className="admin-field">
+                <label className="admin-label">当前密码</label>
+                <input
+                  type="password"
+                  className="admin-input"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">新密码（至少 12 个字符）</label>
+                <input
+                  type="password"
+                  className="admin-input"
+                  required
+                  minLength={12}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">确认新密码</label>
+                <input
+                  type="password"
+                  className="admin-input"
+                  required
+                  minLength={12}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+              </div>
+              <div>
+                <button
+                  type="submit"
+                  className="admin-btn admin-btn-primary"
+                  disabled={pwdBusy}
+                >
+                  <KeyRound size={14} />
+                  <span>{pwdBusy ? "更新中…" : "更新密码"}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+
         {/* CloudFlare-ImgBed Config */}
         <section className="admin-card">
           <h2 className="admin-card-title">
@@ -347,113 +782,6 @@ export function SettingsClient({
             </div>
           </form>
         </section>
-
-        <div className="admin-two-col">
-          {/* Site General Settings */}
-          <section className="admin-card">
-            <h2 className="admin-card-title">站点基础信息</h2>
-            <form
-              onSubmit={onSaveSite}
-              style={{ display: "flex", flexDirection: "column", gap: 12 }}
-            >
-              <div className="admin-field">
-                <label className="admin-label">站点标题</label>
-                <input
-                  className="admin-input"
-                  required
-                  value={siteTitle}
-                  onChange={(e) => setSiteTitle(e.target.value)}
-                />
-              </div>
-              <div className="admin-field">
-                <label className="admin-label">副标题 / 简介</label>
-                <input
-                  className="admin-input"
-                  value={siteSubtitle}
-                  onChange={(e) => setSiteSubtitle(e.target.value)}
-                />
-              </div>
-              <div className="admin-field">
-                <label className="admin-label">作者名</label>
-                <input
-                  className="admin-input"
-                  value={siteAuthor}
-                  onChange={(e) => setSiteAuthor(e.target.value)}
-                />
-              </div>
-              <div className="admin-field">
-                <label className="admin-label">站点语言</label>
-                <input
-                  className="admin-input admin-mono"
-                  value={siteLang}
-                  onChange={(e) => setSiteLang(e.target.value)}
-                />
-              </div>
-              <div>
-                <button
-                  type="submit"
-                  className="admin-btn admin-btn-primary"
-                  disabled={siteBusy}
-                >
-                  <Save size={14} />
-                  <span>{siteBusy ? "保存中…" : "保存站点信息"}</span>
-                </button>
-              </div>
-            </form>
-          </section>
-
-          {/* Change Admin Password */}
-          <section className="admin-card">
-            <h2 className="admin-card-title">修改管理员密码</h2>
-            <form
-              onSubmit={onChangePassword}
-              style={{ display: "flex", flexDirection: "column", gap: 12 }}
-            >
-              <div className="admin-field">
-                <label className="admin-label">当前密码</label>
-                <input
-                  type="password"
-                  className="admin-input"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                />
-              </div>
-              <div className="admin-field">
-                <label className="admin-label">新密码（至少 12 个字符）</label>
-                <input
-                  type="password"
-                  className="admin-input"
-                  required
-                  minLength={12}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                />
-              </div>
-              <div className="admin-field">
-                <label className="admin-label">确认新密码</label>
-                <input
-                  type="password"
-                  className="admin-input"
-                  required
-                  minLength={12}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
-              </div>
-              <div>
-                <button
-                  type="submit"
-                  className="admin-btn admin-btn-primary"
-                  disabled={pwdBusy}
-                >
-                  <KeyRound size={14} />
-                  <span>{pwdBusy ? "更新中…" : "更新密码"}</span>
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
       </div>
     </div>
   );

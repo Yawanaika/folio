@@ -1,0 +1,214 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { AlbumDto, PhotoDto } from "@/server/modules/albums/contracts";
+
+interface PhotoGalleryClientProps {
+  albums: AlbumDto[];
+  photos: PhotoDto[];
+  initialAlbumSlug?: string;
+}
+
+export function PhotoGalleryClient({
+  albums,
+  photos,
+  initialAlbumSlug = "",
+}: PhotoGalleryClientProps) {
+  const [activeSlug, setActiveSlug] = useState(initialAlbumSlug);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  const visiblePhotos = activeSlug
+    ? photos.filter((p) => p.albumSlug === activeSlug)
+    : photos;
+
+  const activePhoto =
+    lightboxIndex !== null ? visiblePhotos[lightboxIndex] ?? null : null;
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setLightboxIndex(null);
+      } else if (event.key === "ArrowRight") {
+        setLightboxIndex((prev) =>
+          prev === null ? null : (prev + 1) % visiblePhotos.length,
+        );
+      } else if (event.key === "ArrowLeft") {
+        setLightboxIndex((prev) =>
+          prev === null
+            ? null
+            : (prev - 1 + visiblePhotos.length) % visiblePhotos.length,
+        );
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxIndex, visiblePhotos.length]);
+
+  return (
+    <div>
+      {albums.length > 0 ? (
+        <nav className="filter-tabs" aria-label="相册筛选">
+          <button
+            type="button"
+            className={`filter-tab filter-tab-btn${activeSlug === "" ? " active" : ""}`}
+            onClick={() => {
+              setActiveSlug("");
+              setLightboxIndex(null);
+            }}
+          >
+            全部影像 ({photos.length})
+          </button>
+          {albums.map((alb) => (
+            <button
+              key={alb.id}
+              type="button"
+              className={`filter-tab filter-tab-btn${activeSlug === alb.slug ? " active" : ""}`}
+              onClick={() => {
+                setActiveSlug(alb.slug);
+                setLightboxIndex(null);
+              }}
+            >
+              {alb.title} ({alb.photoCount})
+            </button>
+          ))}
+        </nav>
+      ) : null}
+
+      {visiblePhotos.length === 0 ? (
+        <div className="empty-sheet">
+          影集尚在整理中，暂无公开照片。你可以在后台「照片墙」创建相册并上传作品。
+        </div>
+      ) : (
+        <div className="photo-masonry">
+          {visiblePhotos.map((item, idx) => (
+            <figure
+              key={item.id}
+              className="photo-frame"
+              onClick={() => setLightboxIndex(idx)}
+            >
+              <div className="photo-img-box">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={item.url}
+                  alt={item.title || item.caption || "摄影作品"}
+                  loading="lazy"
+                  width={item.width || undefined}
+                  height={item.height || undefined}
+                />
+              </div>
+              <figcaption className="photo-caption-bar">
+                <div className="photo-title">
+                  {item.title || item.albumTitle || "无题"}
+                </div>
+                <div className="photo-meta">
+                  {[item.location, item.takenAt || item.albumTitle]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+
+      {activePhoto && lightboxIndex !== null ? (
+        <div
+          className="lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={activePhoto.title || "照片大图预览"}
+          onClick={() => setLightboxIndex(null)}
+        >
+          <div
+            className="lightbox-sheet"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="lightbox-stage">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={activePhoto.url}
+                alt={activePhoto.title || activePhoto.caption || "摄影作品"}
+                className="lightbox-img"
+              />
+            </div>
+
+            <div className="lightbox-info">
+              <div>
+                <h2 className="lightbox-title">
+                  {activePhoto.title || "无题"}
+                </h2>
+                {activePhoto.caption ? (
+                  <p className="lightbox-caption">{activePhoto.caption}</p>
+                ) : null}
+                <div className="meta-line">
+                  {activePhoto.albumTitle ? (
+                    <span>{activePhoto.albumTitle}</span>
+                  ) : null}
+                  {activePhoto.location ? (
+                    <>
+                      <span className="meta-sep">/</span>
+                      <span>{activePhoto.location}</span>
+                    </>
+                  ) : null}
+                  {activePhoto.camera ? (
+                    <>
+                      <span className="meta-sep">/</span>
+                      <span>{activePhoto.camera}</span>
+                    </>
+                  ) : null}
+                  {activePhoto.takenAt ? (
+                    <>
+                      <span className="meta-sep">/</span>
+                      <span>{activePhoto.takenAt}</span>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="lightbox-nav">
+                <span className="meta-line">
+                  {lightboxIndex + 1} / {visiblePhotos.length}
+                </span>
+                {visiblePhotos.length > 1 ? (
+                  <>
+                    <button
+                      type="button"
+                      className="like-button"
+                      onClick={() =>
+                        setLightboxIndex(
+                          (lightboxIndex - 1 + visiblePhotos.length) %
+                            visiblePhotos.length,
+                        )
+                      }
+                    >
+                      上一张
+                    </button>
+                    <button
+                      type="button"
+                      className="like-button"
+                      onClick={() =>
+                        setLightboxIndex(
+                          (lightboxIndex + 1) % visiblePhotos.length,
+                        )
+                      }
+                    >
+                      下一张
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  className="like-button"
+                  onClick={() => setLightboxIndex(null)}
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

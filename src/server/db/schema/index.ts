@@ -4,3 +4,8 @@ export * from "./post";
 export * from "./reaction";
 export * from "./media";
 export * from "./system";
+export * from "./album";
+export * from "./friend";
+export * from "./music";
+export * from "./external-link";
+export * from "./project";
