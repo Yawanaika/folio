@@ -114,7 +114,7 @@ export function ProjectsShowcaseClient({ items }: { items: ProjectDto[] }) {
           </h2>
 
           <div className="projects-featured-list">
-            {featured.map((item, idx) => (
+            {featured.map((item) => (
               <article key={item.id} className="project-featured-card">
                 <div className="project-featured-media">
                   {item.cover ? (
@@ -127,8 +127,8 @@ export function ProjectsShowcaseClient({ items }: { items: ProjectDto[] }) {
                     />
                   ) : (
                     <div className="project-plate" aria-hidden="true">
-                      <span className="project-plate-index">
-                        {String(idx + 1).padStart(2, "0")}
+                      <span className="project-plate-monogram">
+                        {item.title.slice(0, 1)}
                       </span>
                       <span className="project-plate-slug">{item.slug}</span>
                       {item.period ? (

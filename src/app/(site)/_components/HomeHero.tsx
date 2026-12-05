@@ -115,7 +115,8 @@ export function HomeHero({
   }
 
   function scrollToContent() {
-    const target = rangeRef.current > 1 ? rangeRef.current : window.innerHeight * 0.75;
+    const target =
+      rangeRef.current > 1 ? rangeRef.current : window.innerHeight * 0.75;
     window.scrollTo({
       top: Math.ceil(target),
       behavior: "smooth",
@@ -131,42 +132,24 @@ export function HomeHero({
     >
       <div ref={stageRef} className="home-hero-stage">
         {/* Expanded Fullscreen Personal Showcase */}
-        <div
-          className="home-hero-expanded"
-          aria-hidden={collapsed}
-        >
-          <div className="home-hero-topline">
-            <span className="home-hero-kicker">
-              {hero.kicker || "PERSONAL STUDY · 纸感书房"}
-            </span>
-            <span className="home-hero-edition">
-              {stats.posts + stats.notes > 0
-                ? `ARCHIVE · ${stats.posts + stats.notes} ENTRIES`
-                : "EDITION · FOLIO"}
-            </span>
-          </div>
-
+        <div className="home-hero-expanded" aria-hidden={collapsed}>
           <div className="home-hero-grid">
             <div className="home-hero-primary">
-              {hero.role ? (
-                <p className="home-hero-role">{hero.role}</p>
-              ) : null}
-
               <h1 className="home-hero-title">
                 <span>{title}</span>
                 <span className="home-hero-title-dot" aria-hidden="true" />
               </h1>
 
+              {hero.role ? (
+                <p className="home-hero-role">{hero.role}</p>
+              ) : null}
+
               <p className="home-hero-bio">{bioText}</p>
 
               {focusTags.length > 0 ? (
-                <div className="home-hero-tags" aria-label="关注方向">
-                  {focusTags.map((tag) => (
-                    <span key={tag} className="home-hero-tag">
-                      {tag}
-                    </span>
-                  ))}
-                </div>
+                <p className="home-hero-tags" aria-label="关注方向">
+                  {focusTags.join(" · ")}
+                </p>
               ) : null}
 
               <div className="home-hero-actions">
@@ -179,96 +162,70 @@ export function HomeHero({
                   <span aria-hidden="true">↓</span>
                 </button>
 
-                <Link href="/about" className="home-hero-link">
-                  关于我 →
-                </Link>
-
-                <Link href="/projects" className="home-hero-link">
-                  项目展示 →
-                </Link>
-
-                {hero.email ? (
-                  <a
-                    href={`mailto:${hero.email}`}
-                    className="home-hero-link"
-                  >
-                    联系邮箱 ↗
-                  </a>
-                ) : null}
+                <nav className="home-hero-links" aria-label="快捷入口">
+                  <Link href="/about" className="home-hero-link">
+                    关于我 →
+                  </Link>
+                  <Link href="/projects" className="home-hero-link">
+                    项目展示 →
+                  </Link>
+                  {hero.email ? (
+                    <a href={`mailto:${hero.email}`} className="home-hero-link">
+                      联系邮箱 ↗
+                    </a>
+                  ) : null}
+                </nav>
               </div>
             </div>
 
-            <aside className="home-hero-card" aria-label="个人信息名片">
-              <div className="home-hero-card-head">
-                <div className="home-hero-avatar-box">
-                  {hero.avatar ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={hero.avatar}
-                      alt={author || title}
-                      className="home-hero-avatar-img"
-                    />
-                  ) : (
-                    <span className="home-hero-monogram" aria-hidden="true">
-                      {monogram}
-                    </span>
-                  )}
-                </div>
-                <div className="home-hero-card-ident">
-                  <div className="home-hero-card-name">{author || title}</div>
-                  <div className="home-hero-card-sub">
-                    {hero.role || "书房主理人"}
+            <aside className="home-hero-card-wrap" aria-label="个人信息名片">
+              <div className="home-hero-card">
+                <div className="home-hero-card-head">
+                  <div className="home-hero-avatar-box">
+                    {hero.avatar ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={hero.avatar}
+                        alt={author || title}
+                        className="home-hero-avatar-img"
+                      />
+                    ) : (
+                      <span className="home-hero-monogram" aria-hidden="true">
+                        {monogram}
+                      </span>
+                    )}
+                  </div>
+                  <div className="home-hero-card-ident">
+                    <div className="home-hero-card-name">{author || title}</div>
+                    <div className="home-hero-card-sub">
+                      {hero.role || "书房主理人"}
+                    </div>
                   </div>
                 </div>
+
+                <dl className="home-hero-ledger">
+                  {hero.location ? (
+                    <div className="home-hero-ledger-row">
+                      <dt>坐标</dt>
+                      <dd>{hero.location}</dd>
+                    </div>
+                  ) : null}
+                  {hero.status ? (
+                    <div className="home-hero-ledger-row">
+                      <dt>近况</dt>
+                      <dd>{hero.status}</dd>
+                    </div>
+                  ) : null}
+                  <div className="home-hero-ledger-row">
+                    <dt>馆藏</dt>
+                    <dd className="home-hero-ledger-nums">
+                      {stats.posts} 篇长文 · {stats.notes} 篇花园
+                      {stats.projects > 0 ? ` · ${stats.projects} 个项目` : ""}
+                    </dd>
+                  </div>
+                </dl>
               </div>
-
-              <dl className="home-hero-ledger">
-                {hero.location ? (
-                  <div className="home-hero-ledger-row">
-                    <dt>坐标</dt>
-                    <dd>{hero.location}</dd>
-                  </div>
-                ) : null}
-                {hero.status ? (
-                  <div className="home-hero-ledger-row">
-                    <dt>近况</dt>
-                    <dd>{hero.status}</dd>
-                  </div>
-                ) : null}
-                <div className="home-hero-ledger-row">
-                  <dt>馆藏</dt>
-                  <dd className="home-hero-ledger-nums">
-                    {stats.posts} 篇长文 · {stats.notes} 篇花园
-                    {stats.projects > 0 ? ` · ${stats.projects} 个项目` : ""}
-                  </dd>
-                </div>
-              </dl>
             </aside>
-          </div>
-
-          <div className="home-hero-scroll-bar">
-            <button
-              type="button"
-              className="home-hero-scroll-cue"
-              onClick={scrollToContent}
-            >
-              <span>向下滑动收起封面，浏览最新文章</span>
-              <svg
-                className="home-hero-scroll-arrow"
-                width={14}
-                height={14}
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={1.75}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 5v14" />
-                <path d="m19 12-7 7-7-7" />
-              </svg>
-            </button>
           </div>
         </div>
 
