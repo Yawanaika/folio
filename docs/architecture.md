@@ -145,8 +145,12 @@ folio/
 │   └── folio.db
 ├── drizzle.config.ts
 ├── Dockerfile
-├── docker-compose.yml
-└── Caddyfile
+├── compose.yaml
+├── compose.caddy.yaml
+├── Caddyfile
+├── deploy.sh
+└── deploy/
+    └── auto-update.sh
 ```
 
 ---

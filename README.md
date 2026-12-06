@@ -51,19 +51,29 @@ pnpm db:restore <file>  # 校验 SHA-256 与外键完整性后安全恢复（停
 pnpm db:reconcile       # 对账修复分类/标签/点赞计数并重建 FTS5 索引
 ```
 
-## 生产部署（Docker + Caddy）
+## Docker Compose 与 CI/CD 部署
+
+### 本地 Docker 验证
 
 ```bash
-# 仅启动应用容器（挂在已有反代之后）
-AUTH_SECRET='your-at-least-32-char-secret' \
-FRONTEND_ORIGIN='https://blog.example.com' \
-docker compose up -d --build
-
-# 或启用内置 Caddy 自动签发 HTTPS 证书
-AUTH_SECRET='your-at-least-32-char-secret' \
-SITE_DOMAIN='blog.example.com' \
-FRONTEND_ORIGIN='https://blog.example.com' \
-docker compose -f docker-compose.yml -f docker-compose.caddy.yml up -d --build
+./deploy.sh init     # 从 .env.example 生成 .env（需填写至少 32 字符的 AUTH_SECRET）
+./deploy.sh up       # 校验配置、构建镜像并后台启动
+./deploy.sh logs     # 查看并跟踪日志
+./deploy.sh status   # 查看容器状态
+./deploy.sh down     # 停止并移除容器
 ```
 
-每日维护建议通过宿主机 `cron` 或 `systemd timer` 运行 [`scripts/maintenance.sh`](./scripts/maintenance.sh)。
+### 生产部署（GHCR + Docker Compose）
+
+`main` 上的每次提交由 GitHub Actions 自动执行 `typecheck / lint / test / build`，并将双架构镜像（`ghcr.io/yawanaika/folio`，标签 `latest` / `sha-<7位>`）推送到 GHCR。CI 不接触服务器，服务器只需拉取镜像：
+
+```bash
+# 服务器上，服务目录（~/services/folio）里
+docker compose pull && docker compose up -d
+```
+
+服务器目录只放 `compose.yaml`（本地与服务器共用）、`.env`、`data/`、`backups/`；如需内置 Caddy 自动签发 HTTPS，可叠加 `compose.caddy.yaml` 与 `Caddyfile`。回滚只需在 `.env` 里固定 `FOLIO_IMAGE=ghcr.io/yawanaika/folio:sha-<7位提交>` 后重新 `pull && up -d`。
+
+想在服务器上装一次、之后自动跟随 `latest`，使用 [`deploy/auto-update.sh`](./deploy/auto-update.sh)：`sudo ./auto-update.sh install` 会安装每 5 分钟检查一次的 systemd timer，镜像 ID 变化时自动更新并校验 `/api/health`。
+
+完整的首次部署、管理员初始化、在线热备与每日维护（[`scripts/maintenance.sh`](./scripts/maintenance.sh)）、回滚及排障见 [`docs/deployment.md`](./docs/deployment.md)。

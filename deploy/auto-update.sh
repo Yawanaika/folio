@@ -1,0 +1,269 @@
+#!/usr/bin/env bash
+# folio 自动更新脚本
+#
+# 在服务器上手动部署过一次之后（见 docs/deployment.md），运行本脚本安装一个
+# systemd timer：每隔 INTERVAL 分钟 pull 一次镜像，镜像 ID 变了才 up -d，
+# 没有变化就什么都不做。之后不需要 CI、也不需要 SSH，服务器自己跟着 GHCR 走。
+#
+# 用法（脚本和 compose.yaml 放在同一目录）：
+#   sudo ./auto-update.sh install     # 安装并启动定时器，默认每 5 分钟
+#   sudo INTERVAL=10 ./auto-update.sh install
+#   sudo ./auto-update.sh uninstall   # 卸载定时器
+#   ./auto-update.sh run              # 手动跑一轮检查（timer 实际调用的命令）
+#   ./auto-update.sh status           # 看定时器状态和最近日志
+#   ./auto-update.sh logs             # 跟踪服务日志
+#   ./auto-update.sh daemon           # 不用 systemd，直接后台常驻
+#   ./auto-update.sh stop             # 停掉 daemon 模式
+#
+# 可用环境变量：
+#   COMPOSE_DIR   compose.yaml 所在目录（默认脚本自身目录）
+#   COMPOSE_FILE  默认 compose.yaml（可用冒号拼接叠加文件，如 compose.yaml:compose.caddy.yaml）
+#   INTERVAL      检查间隔，单位分钟，默认 5
+#   LOG_FILE      日志文件，默认 <COMPOSE_DIR>/auto-update.log
+set -Eeuo pipefail
+
+SELF="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/$(basename -- "${BASH_SOURCE[0]}")"
+COMPOSE_DIR="${COMPOSE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)}"
+COMPOSE_FILE="${COMPOSE_FILE:-compose.yaml}"
+INTERVAL="${INTERVAL:-5}"
+LOG_FILE="${LOG_FILE:-$COMPOSE_DIR/auto-update.log}"
+PID_FILE="${PID_FILE:-$COMPOSE_DIR/auto-update.pid}"
+UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
+SERVICE_NAME="folio-update"
+APP_SERVICE="folio"
+
+log() {
+    local msg
+    msg="$(date '+%Y-%m-%d %H:%M:%S') $*"
+    if [[ -n "${LOG_FILE:-}" ]]; then
+        printf '%s\n' "$msg" >> "$LOG_FILE"
+    fi
+    printf '%s\n' "$msg"
+}
+
+die() {
+    log "error: $*"
+    exit 1
+}
+
+require_compose() {
+    local -a files=()
+    local f
+    IFS=':' read -r -a files <<< "$COMPOSE_FILE"
+    for f in "${files[@]}"; do
+        [[ -f "$COMPOSE_DIR/$f" ]] || die "compose file not found: $COMPOSE_DIR/$f"
+    done
+    cd "$COMPOSE_DIR"
+}
+
+compose() {
+    local -a files=()
+    local -a args=()
+    local f
+    IFS=':' read -r -a files <<< "$COMPOSE_FILE"
+    for f in "${files[@]}"; do
+        args+=(-f "$f")
+    done
+    docker compose "${args[@]}" "$@"
+}
+
+# 从 compose 配置里读出 folio 服务实际使用的镜像名（会跟着 .env 的 FOLIO_IMAGE 变）。
+resolve_image() {
+    local image
+    image="$(compose config --images "$APP_SERVICE" 2>/dev/null | head -n1)"
+    [[ -n "$image" ]] || die "cannot resolve image name for $APP_SERVICE from $COMPOSE_FILE"
+    printf '%s' "$image"
+}
+
+image_id() {
+    docker image inspect "$1" --format '{{.Id}}' 2>/dev/null || true
+}
+
+wait_healthy() {
+    local deadline=$((SECONDS + 30))
+    while (( SECONDS < deadline )); do
+        if ! compose ps --status running --services 2>/dev/null | grep -qx "$APP_SERVICE"; then
+            return 1
+        fi
+        if compose exec -T "$APP_SERVICE" node -e \
+            "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" \
+            >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+cmd_run() {
+    require_compose
+    # util-linux 的 flock 在 Ubuntu 自带；缺了也不影响主流程，只是少了并发保护。
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>"/tmp/folio-auto-update.lock"
+        flock -n 9 || { log "another run is in progress, skipping"; exit 0; }
+    fi
+
+    local image old_id new_id
+    image="$(resolve_image)"
+    old_id="$(image_id "$image")"
+
+    if ! compose pull --quiet "$APP_SERVICE"; then
+        die "pull failed for $image"
+    fi
+
+    new_id="$(image_id "$image")"
+    [[ -n "$new_id" ]] || die "image $image not present after pull"
+
+    if [[ "$new_id" == "$old_id" ]]; then
+        log "no update: $image $new_id"
+        exit 0
+    fi
+
+    log "updating $image: ${old_id:-<absent>} -> $new_id"
+    compose up -d || die "docker compose up failed"
+
+    # 启动时会自动执行 SQLite 迁移，轮询 /api/health 确认服务就绪。
+    sleep 3
+    if ! wait_healthy; then
+        log "container is not healthy after update, last logs:"
+        compose logs --tail=30 "$APP_SERVICE" 2>&1 | while IFS= read -r line; do log "  $line"; done
+        die "$APP_SERVICE failed healthcheck after update"
+    fi
+
+    log "update done: $image"
+    # 只清理 7 天以上的悬空层；带标签的镜像全部保留，随时能回滚。
+    docker image prune -f --filter until=168h >/dev/null 2>&1 || true
+}
+
+write_units() {
+    local dir="$1" interval="$2" self="$3" compose_dir="$4" compose_file="$5" log_file="$6"
+    cat > "$dir/$SERVICE_NAME.service" <<EOF
+[Unit]
+Description=folio image auto update
+Documentation=file://$compose_dir/compose.yaml
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=$compose_dir
+Environment=COMPOSE_DIR=$compose_dir
+Environment=COMPOSE_FILE=$compose_file
+Environment=LOG_FILE=$log_file
+ExecStart=$self run
+TimeoutStartSec=15min
+EOF
+    cat > "$dir/$SERVICE_NAME.timer" <<EOF
+[Unit]
+Description=Check folio image every ${interval} minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=${interval}min
+AccuracySec=30s
+Unit=$SERVICE_NAME.service
+
+[Install]
+WantedBy=timers.target
+EOF
+}
+
+cmd_install() {
+    require_compose
+    [[ "$(id -u)" -eq 0 ]] || die "install needs root: sudo $SELF install"
+    write_units "$UNIT_DIR" "$INTERVAL" "$SELF" "$COMPOSE_DIR" "$COMPOSE_FILE" "$LOG_FILE"
+    systemctl daemon-reload
+    systemctl enable --now "$SERVICE_NAME.timer" >/dev/null
+
+    # 立刻先跑一轮，不用等第一个 5 分钟。
+    systemctl start "$SERVICE_NAME.service" \
+        || log "warning: first check failed, see: journalctl -u $SERVICE_NAME.service -n 50"
+
+    # 服务以 root 运行，日志文件会变成 root 所有；交回给执行 sudo 的用户，
+    # 这样之后普通用户手动 ./auto-update.sh run 也能写。
+    if [[ -n "${SUDO_USER:-}" && -f "$LOG_FILE" ]]; then
+        chown "$SUDO_USER": "$LOG_FILE" 2>/dev/null || true
+    fi
+
+    log "installed $SERVICE_NAME.timer (every ${INTERVAL}m) for $COMPOSE_DIR/$COMPOSE_FILE"
+    log "check now: systemctl list-timers $SERVICE_NAME.timer"
+}
+
+cmd_uninstall() {
+    [[ "$(id -u)" -eq 0 ]] || die "uninstall needs root: sudo $SELF uninstall"
+    systemctl disable --now "$SERVICE_NAME.timer" >/dev/null 2>&1 || true
+    rm -f "$UNIT_DIR/$SERVICE_NAME.timer" "$UNIT_DIR/$SERVICE_NAME.service"
+    systemctl daemon-reload
+    log "removed $SERVICE_NAME.timer"
+}
+
+cmd_status() {
+    require_compose
+    local image
+    image="$(resolve_image)"
+    printf 'compose:  %s (%s)\n' "$COMPOSE_DIR" "$COMPOSE_FILE"
+    printf 'image:    %s\n' "$image"
+    printf 'image id: %s\n' "$(image_id "$image" || true)"
+    printf 'log file: %s\n\n' "$LOG_FILE"
+    if systemctl list-timers "$SERVICE_NAME.timer" >/dev/null 2>&1; then
+        systemctl list-timers "$SERVICE_NAME.timer" --no-pager 2>/dev/null || true
+    else
+        echo "timer: not installed (run: sudo $SELF install)"
+    fi
+    if [[ -f "$LOG_FILE" ]]; then
+        echo
+        echo "--- last log lines ---"
+        tail -n 15 "$LOG_FILE"
+    fi
+}
+
+cmd_logs() {
+    if systemctl list-timers "$SERVICE_NAME.timer" >/dev/null 2>&1; then
+        journalctl -u "$SERVICE_NAME.service" -f -n 50 --no-pager
+    else
+        tail -f "$LOG_FILE"
+    fi
+}
+
+cmd_daemon() {
+    require_compose
+    if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+        die "daemon already running (pid $(cat "$PID_FILE"))"
+    fi
+    log "starting daemon (every ${INTERVAL}m), pid file $PID_FILE"
+    setsid bash -c '
+        echo $$ > "$1"
+        while true; do
+            "$2" run || true
+            sleep $(( $3 * 60 ))
+        done
+    ' _ "$PID_FILE" "$SELF" "$INTERVAL" >>"$LOG_FILE" 2>&1 < /dev/null &
+    sleep 1
+    log "daemon started (pid $(cat "$PID_FILE" 2>/dev/null || echo unknown))"
+}
+
+cmd_stop() {
+    if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+        kill "$(cat "$PID_FILE")" && rm -f "$PID_FILE"
+        log "daemon stopped"
+    else
+        log "daemon not running"
+    fi
+}
+
+usage() {
+    sed -n '2,22p' "$SELF" | sed 's/^# \{0,1\}//'
+}
+
+case "${1:-run}" in
+    run)       cmd_run ;;
+    install)   cmd_install ;;
+    uninstall) cmd_uninstall ;;
+    status)    cmd_status ;;
+    logs)      cmd_logs ;;
+    daemon)    cmd_daemon ;;
+    stop)      cmd_stop ;;
+    help|-h|--help) usage ;;
+    *) echo "unknown command: $1" >&2; usage >&2; exit 2 ;;
+esac

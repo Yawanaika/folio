@@ -1,3 +1,9 @@
+# 可选叠加文件：内置 Caddy 自动签发 HTTPS 证书并反代到 folio:3000。
+# 用法：
+#   docker compose -f compose.yaml -f compose.caddy.yaml pull
+#   docker compose -f compose.yaml -f compose.caddy.yaml up -d
+# 需在 .env 中设置 SITE_DOMAIN（如 SITE_DOMAIN=blog.example.com）。
+
 services:
   caddy:
     image: caddy:2-alpine
@@ -15,6 +21,11 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "${FOLIO_LOG_MAX_SIZE:-10m}"
+        max-file: "${FOLIO_LOG_MAX_FILE:-3}"
 
 volumes:
   caddy_data:

@@ -28,3 +28,7 @@ next-env.d.ts
 .idea/
 
 .codegraph
+
+# deploy/auto-update.sh 在服务器上产生的本地文件
+auto-update.log
+auto-update.pid

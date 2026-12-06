@@ -1,13 +1,29 @@
+# folio 的核心 Compose 文件：本地开发与服务器部署共用这一份。
+#
+# 服务器不构建镜像，只拉 GHCR 上 CI 推好的镜像：
+#   docker compose pull && docker compose up -d
+# 本地开发走 ./deploy.sh up，会执行 build。
+#
+# 回滚：在 .env 里写 FOLIO_IMAGE=ghcr.io/yawanaika/folio:sha-<7位提交>。
+# 需要内置 Caddy 自动签发 HTTPS 时，追加 compose.caddy.yaml：
+#   docker compose -f compose.yaml -f compose.caddy.yaml up -d
+
+name: folio
+
 services:
   folio:
+    # 默认跟随 latest；本地 build 会覆盖同名 tag，不影响服务器。
+    image: ${FOLIO_IMAGE:-ghcr.io/yawanaika/folio:latest}
     build:
       context: .
       dockerfile: Dockerfile
-    image: ${FOLIO_IMAGE:-folio:latest}
-    container_name: folio-app
+    container_name: folio
     restart: unless-stopped
+    init: true
     ports:
       - "${FOLIO_BIND_PORT:-127.0.0.1:3000}:3000"
+    env_file:
+      - .env
     environment:
       NODE_ENV: production
       DATABASE_PATH: /data/folio.db
@@ -17,6 +33,7 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set (at least 32 chars)}
       VISITOR_SALT: ${VISITOR_SALT:-}
       SITE_READ_ONLY: ${SITE_READ_ONLY:-0}
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-1}
       IMAGEBED_BASE_URL: ${IMAGEBED_BASE_URL:-}
       IMAGEBED_AUTH_MODE: ${IMAGEBED_AUTH_MODE:-token}
       IMAGEBED_API_SECRET: ${IMAGEBED_API_SECRET:-}
@@ -24,8 +41,13 @@ services:
       IMAGEBED_CHANNEL_NAME: ${IMAGEBED_CHANNEL_NAME:-}
       IMAGEBED_UPLOAD_FOLDER: ${IMAGEBED_UPLOAD_FOLDER:-}
     volumes:
+      # 持久化 SQLite 数据与在线热备留在宿主目录，便于备份与迁移。
+      # 镜像以 node (uid 1000, gid 1000) 运行，首次 up 前确保目录可写，见 docs/deployment.md。
       - ${FOLIO_DATA_DIR:-./data}:/data
       - ${FOLIO_BACKUP_DIR:-./backups}:/backups
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 30s
@@ -37,3 +59,12 @@ services:
       options:
         max-size: "${FOLIO_LOG_MAX_SIZE:-10m}"
         max-file: "${FOLIO_LOG_MAX_FILE:-3}"
+
+    # --- 可选：接入宿主机已有反代所在的外部 Docker 网络 -------------------------
+    # 宿主机已在外部 web 网络运行 Caddy / Nginx 时，取消注释即可通过 folio:3000 反代。
+    # networks:
+    #   - web
+
+# networks:
+#   web:
+#     external: true
