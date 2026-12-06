@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { buildStandaloneSignatureSvg } from "@/components/HeroSignatureSvg";
+import { generateSignatureFromTitle } from "@/components/signature-engine";
 import { createDb } from "@/server/db/client";
 import { runMigrations } from "@/server/db/migrate";
 import { openDatabase } from "@/server/db/open";
@@ -323,6 +325,36 @@ describe("albums, friends, music, and nav-tab settings modules", () => {
       expect(split.primaryTabs.map((t) => t.href)).toEqual(["/posts", "/notes"]);
       expect(split.moreTabs.map((t) => t.href)).toEqual(["/books"]);
       expect(split.searchTab?.href).toBe("/search");
+
+      // Dynamic signature engine reflects live Masthead title & keeps monogram stroke identical to first full stroke
+      const ySig = generateSignatureFromTitle("Yawanaika", "A", "dot");
+      expect(ySig.viewWidth).toBe(430);
+      expect(ySig.monogramStrokes[0]?.d).toBe(ySig.strokes[0]?.d);
+
+      const folioSig = generateSignatureFromTitle("Folio", "B", "seal");
+      expect(folioSig.viewWidth).toBeGreaterThan(150);
+      expect(folioSig.viewWidth).not.toBe(430);
+      expect(folioSig.sealInitial).toBe("F");
+      expect(folioSig.monogramStrokes[0]?.d).toBe(folioSig.strokes[0]?.d);
+
+      const cjkSig = generateSignatureFromTitle("纸感书房", "A", "dot");
+      expect(cjkSig.fallbackText?.text).toBe("纸感书房");
+      expect(cjkSig.monogramFallbackText?.text).toBe("纸");
+
+      const svgCode = buildStandaloneSignatureSvg(
+        {
+          enabled: true,
+          style: "A",
+          accent: "dot",
+          strokeWidth: 2.8,
+          heightScale: 1.35,
+          animate: false,
+        },
+        "Aurora",
+        false,
+      );
+      expect(svgCode).toContain('aria-label="Aurora"');
+      expect(svgCode).toContain('stroke="currentColor"');
 
       // Rejects out-of-range heightScale (> 1.5)
       expect(() =>

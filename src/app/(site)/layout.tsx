@@ -70,7 +70,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
           navTabs={settings.navTabs}
           externalLinks={externalLinks}
           heroEnabled={settings.hero.enabled}
-          signatureStyle={settings.hero.signature.style}
+          signature={settings.hero.signature}
         />
         <main className="site-main">
           <div className="site-container">{children}</div>

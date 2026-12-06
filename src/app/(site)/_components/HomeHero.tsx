@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
+import { getSignatureAspectRatio } from "@/components/signature-engine";
 import { HERO_SOCIAL_META, SocialIconSvg } from "@/components/SocialIconSvg";
 import type {
   HeroSocialItem,
@@ -90,6 +91,16 @@ export function HomeHero({
   const focusTags = useMemo(() => splitTags(hero.tags), [hero.tags]);
   const bioText = hero.bio.trim() || subtitle;
   const monogram = (author.trim() || title.trim() || "F").slice(0, 1);
+  const sigAspectRatio = useMemo(
+    () => getSignatureAspectRatio(title, hero.signature),
+    [title, hero.signature],
+  );
+  const lastSyncRef = useRef<{
+    y: number;
+    shellHeight: number;
+    compactHeight: number;
+    headerHeight: number;
+  } | null>(null);
 
   const visibleSocials = useMemo(
     () =>
@@ -166,14 +177,28 @@ export function HomeHero({
       const headerHeight = headerEl
         ? Math.round(headerEl.getBoundingClientRect().height)
         : 66;
-      shell.style.setProperty("--site-header-h", `${headerHeight}px`);
-
       const shellHeight = shell.offsetHeight;
       const compactHeight = compact.offsetHeight;
       const range = Math.max(1, shellHeight - compactHeight);
       rangeRef.current = range;
 
       const y = Math.max(0, Math.min(window.scrollY, range));
+      const prev = lastSyncRef.current;
+      if (
+        prev &&
+        prev.y === y &&
+        prev.shellHeight === shellHeight &&
+        prev.compactHeight === compactHeight &&
+        prev.headerHeight === headerHeight
+      ) {
+        return;
+      }
+      lastSyncRef.current = { y, shellHeight, compactHeight, headerHeight };
+
+      if (!prev || prev.headerHeight !== headerHeight) {
+        shell.style.setProperty("--site-header-h", `${headerHeight}px`);
+      }
+
       const p = y / range;
       const stageHeight = Math.max(compactHeight, shellHeight - y);
 
@@ -181,7 +206,9 @@ export function HomeHero({
       stage.style.setProperty("--hero-stage-h", `${stageHeight}px`);
 
       const nextCollapsed = p > 0.52;
-      setCollapsed((prev) => (prev === nextCollapsed ? prev : nextCollapsed));
+      setCollapsed((prevCollapsed) =>
+        prevCollapsed === nextCollapsed ? prevCollapsed : nextCollapsed,
+      );
     };
 
     const onScroll = () => {
@@ -253,11 +280,13 @@ export function HomeHero({
                     style={
                       {
                         "--hero-sig-scale": hero.signature.heightScale,
+                        "--hero-sig-aspect": sigAspectRatio.toFixed(4),
                       } as CSSProperties
                     }
                   >
                     <span className="sr-only">{title}</span>
                     <HeroSignatureSvg
+                      text={title}
                       config={hero.signature}
                       className="home-hero-signature-svg"
                       replayKey={sigReplayKey}
@@ -507,14 +536,27 @@ export function HomeHero({
             </div>
           </div>
 
-          {/* Compact Collapsed Masthead (Matches exact .spread-intro layout) */}
+          {/* Compact Collapsed Index Bar (Eliminates duplication with top-left brand) */}
           <div
             ref={compactRef}
             className="home-hero-compact"
             aria-hidden={!collapsed}
           >
-            <div className="spread-title">{title}</div>
-            <p className="spread-colophon">{subtitle}</p>
+            <div className="home-hero-compact-index">INDEX</div>
+            <p className="home-hero-compact-status">
+              <span className="home-hero-compact-dot" aria-hidden="true" />
+              {stats.posts + stats.notes > 0 ? (
+                <span>
+                  持续更新 · 共{" "}
+                  <strong className="home-hero-compact-count">
+                    {stats.posts + stats.notes}
+                  </strong>{" "}
+                  篇记录
+                </span>
+              ) : (
+                <span>书房整理中 · 持续更新</span>
+              )}
+            </p>
           </div>
         </div>
       </section>

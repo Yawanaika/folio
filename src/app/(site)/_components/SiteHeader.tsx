@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { NavTabIconSvg } from "@/components/NavTabIconSvg";
 import type {
   ExternalLinkDto,
@@ -10,7 +11,7 @@ import type {
 } from "@/server/modules/external-links/contracts";
 import {
   splitSiteNavTabs,
-  type HeroSignatureStyle,
+  type HeroSignatureConfig,
   type NavTabItem,
 } from "@/server/modules/settings/contracts";
 
@@ -20,75 +21,6 @@ interface ExternalLinkGroup {
 }
 
 type DropdownKey = "more" | "external";
-
-function SignatureMonogramMark({
-  title,
-  style,
-}: {
-  title: string;
-  style: HeroSignatureStyle;
-}) {
-  const initial = (title.trim().slice(0, 1) || "Y").toUpperCase();
-
-  if (initial === "Y") {
-    if (style === "B") {
-      return (
-        <svg
-          className="site-wordmark-monogram-svg"
-          viewBox="16 8 70 90"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M 26 20 C 33 34, 40 44, 46 50 C 54 37, 62 24, 70 14 C 58 40, 46 68, 36 92"
-            stroke="currentColor"
-            strokeWidth="4.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <circle
-            className="site-wordmark-monogram-dot"
-            cx="74"
-            cy="74"
-            r="5.2"
-            fill="#C23B2B"
-          />
-        </svg>
-      );
-    }
-
-    return (
-      <svg
-        className="site-wordmark-monogram-svg"
-        viewBox="16 14 74 92"
-        fill="none"
-        aria-hidden="true"
-      >
-        <path
-          d="M 24 34 C 30 22, 36 22, 36 32 C 36 46, 38 56, 46 56 C 54 56, 62 40, 68 22 C 62 46, 54 74, 46 92 C 42 100, 32 100, 32 91 C 32 82, 46 74, 72 66"
-          stroke="currentColor"
-          strokeWidth="4.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle
-          className="site-wordmark-monogram-dot"
-          cx="80"
-          cy="72"
-          r="5.2"
-          fill="#C23B2B"
-        />
-      </svg>
-    );
-  }
-
-  return (
-    <span className="site-wordmark-monogram-letter" aria-hidden="true">
-      <span>{initial}</span>
-      <span className="site-wordmark-dot" />
-    </span>
-  );
-}
 
 function isTabActive(pathname: string, href: string): boolean {
   if (href.startsWith("http://") || href.startsWith("https://")) return false;
@@ -129,13 +61,13 @@ export function SiteHeader({
   navTabs,
   externalLinks,
   heroEnabled,
-  signatureStyle,
+  signature,
 }: {
   title: string;
   navTabs: NavTabItem[];
   externalLinks: PublicExternalLinksView;
   heroEnabled: boolean;
-  signatureStyle: HeroSignatureStyle;
+  signature: HeroSignatureConfig;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -146,7 +78,7 @@ export function SiteHeader({
     [navTabs],
   );
 
-  // On homepage with fullscreen hero, start as monogram (Y.) and reveal full wordmark after scrolling past main signature
+  // On homepage with fullscreen hero, keep Y. monogram until the main hero signature completely leaves the viewport
   const [heroRevealed, setHeroRevealed] = useState(false);
 
   useEffect(() => {
@@ -155,23 +87,27 @@ export function SiteHeader({
     let rafId = 0;
 
     const syncReveal = () => {
-      const headerEl = document.querySelector<HTMLElement>(".site-header");
-      const headerHeight = headerEl
-        ? headerEl.getBoundingClientRect().height
-        : 64;
+      // Short-circuit at or above page top (prevents macOS rubber-band overscroll thrashing)
+      if (window.scrollY <= 0) {
+        setHeroRevealed((prev) => (prev ? false : prev));
+        return;
+      }
+
       const heroShell = document.querySelector<HTMLElement>(".home-hero-shell");
       const heroHeading = heroShell?.querySelector<HTMLElement>(
         ".home-hero-title",
       );
 
       let shouldReveal = false;
-      if (heroShell?.getAttribute("data-collapsed") === "true") {
-        shouldReveal = true;
-      } else if (heroHeading) {
-        const rect = heroHeading.getBoundingClientRect();
-        shouldReveal = rect.bottom <= headerHeight + 12;
+      if (heroShell) {
+        if (heroShell.getAttribute("data-collapsed") === "true") {
+          shouldReveal = true;
+        } else if (heroHeading) {
+          const rect = heroHeading.getBoundingClientRect();
+          shouldReveal = rect.bottom <= 0;
+        }
       } else {
-        shouldReveal = window.scrollY > 260;
+        shouldReveal = window.scrollY > 360;
       }
 
       setHeroRevealed((prev) => (prev === shouldReveal ? prev : shouldReveal));
@@ -210,6 +146,11 @@ export function SiteHeader({
   }, [isHomeHeroPage]);
 
   const showMonogram = isHomeHeroPage && !heroRevealed;
+  // Use the exact same stroke weight on both monogram and expanded signature at navbar height
+  const headerStrokeWidth = Number(
+    Math.max(signature.strokeWidth, 3.6).toFixed(2),
+  );
+  const titleInitial = title.trim().slice(0, 1) || "F";
 
   const showExternalMenu =
     externalLinks.config.enabled && externalLinks.items.length > 0;
@@ -344,11 +285,38 @@ export function SiteHeader({
           aria-label={`${title} — 返回首页`}
         >
           <span className="site-wordmark-full" aria-hidden={showMonogram}>
-            <span>{title}</span>
-            <span className="site-wordmark-dot" aria-hidden="true" />
+            {signature.enabled ? (
+              <HeroSignatureSvg
+                text={title}
+                config={signature}
+                mode="full"
+                strokeWidthOverride={headerStrokeWidth}
+                animateOverride={false}
+                decorative
+                className="site-wordmark-sig-svg"
+              />
+            ) : (
+              <>
+                <span>{title}</span>
+                <span className="site-wordmark-dot" aria-hidden="true" />
+              </>
+            )}
           </span>
           <span className="site-wordmark-monogram" aria-hidden={!showMonogram}>
-            <SignatureMonogramMark title={title} style={signatureStyle} />
+            {signature.enabled ? (
+              <HeroSignatureSvg
+                text={title}
+                config={signature}
+                mode="monogram"
+                strokeWidthOverride={headerStrokeWidth}
+                className="site-wordmark-sig-svg"
+              />
+            ) : (
+              <span className="site-wordmark-monogram-letter">
+                <span>{titleInitial}</span>
+                <span className="site-wordmark-dot" aria-hidden="true" />
+              </span>
+            )}
           </span>
         </Link>
 
@@ -368,6 +336,7 @@ export function SiteHeader({
                   rel="noopener noreferrer"
                   className="site-nav-link"
                 >
+                  <NavTabIconSvg icon={item.icon} size={14} />
                   <span>{item.label}</span>
                 </a>
               );
@@ -379,6 +348,7 @@ export function SiteHeader({
                 href={item.href}
                 className={`site-nav-link${active ? " active" : ""}`}
               >
+                <NavTabIconSvg icon={item.icon} size={14} />
                 <span>{item.label}</span>
               </Link>
             );
@@ -445,7 +415,10 @@ export function SiteHeader({
                               className="site-nav-more-item"
                               onClick={closeMenu}
                             >
-                              <span>{item.label}</span>
+                              <span className="site-nav-more-item-main">
+                                <NavTabIconSvg icon={item.icon} size={14} />
+                                <span>{item.label}</span>
+                              </span>
                             </a>
                           );
                         }
@@ -458,7 +431,10 @@ export function SiteHeader({
                             className={`site-nav-more-item${active ? " active" : ""}`}
                             onClick={closeMenu}
                           >
-                            <span>{item.label}</span>
+                            <span className="site-nav-more-item-main">
+                              <NavTabIconSvg icon={item.icon} size={14} />
+                              <span>{item.label}</span>
+                            </span>
                             {active ? (
                               <span
                                 className="site-nav-more-dot"
@@ -494,6 +470,7 @@ export function SiteHeader({
                 aria-haspopup="menu"
                 onClick={() => toggleDropdown("external")}
               >
+                <NavTabIconSvg icon={externalLinks.config.icon} size={14} />
                 <span>{externalLinks.config.label}</span>
                 <svg
                   className="site-nav-dropdown-chevron"

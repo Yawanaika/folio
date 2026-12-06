@@ -4,9 +4,10 @@ import { useState } from "react";
 import { Check, Copy, Download, RotateCcw } from "lucide-react";
 import {
   buildStandaloneSignatureSvg,
-  HERO_SIGNATURE_DEFINITIONS,
+  HERO_SIGNATURE_STYLE_META,
   HeroSignatureSvg,
 } from "@/components/HeroSignatureSvg";
+import { getSignatureAspectRatio } from "@/components/signature-engine";
 import {
   HERO_SIGNATURE_ACCENTS,
   HERO_SIGNATURE_STYLES,
@@ -47,8 +48,10 @@ export function HeroSignatureWorkshop({
     }
   }
 
+  const effectiveTitle = title.trim() || "Folio";
+
   async function onCopySvg() {
-    const code = buildStandaloneSignatureSvg(value, title || "Yawanaika.", value.animate);
+    const code = buildStandaloneSignatureSvg(value, effectiveTitle, value.animate);
     let ok = false;
     try {
       if (navigator.clipboard && window.isSecureContext) {
@@ -80,20 +83,25 @@ export function HeroSignatureWorkshop({
   }
 
   function onDownloadSvg() {
-    const code = buildStandaloneSignatureSvg(value, title || "Yawanaika.", value.animate);
+    const code = buildStandaloneSignatureSvg(value, effectiveTitle, value.animate);
     const blob = new Blob([code], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `signature-${value.style.toLowerCase()}-${value.accent}.svg`;
+    const safeSlug = effectiveTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "signature";
+    a.download = `${safeSlug}-signature-${value.style.toLowerCase()}-${value.accent}.svg`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }
 
-  // Approximate desktop preview width matching 1.2–1.5x of 60px–72px serif title
-  const previewWidthPx = Math.round(58 * value.heightScale * 3.8393);
+  // Dynamic preview width matching 1.2–1.5x of serif title using the live Masthead aspect ratio
+  const aspectRatio = getSignatureAspectRatio(effectiveTitle, value);
+  const previewWidthPx = Math.round(58 * value.heightScale * aspectRatio);
 
   return (
     <div className="admin-sig-workshop">
@@ -117,7 +125,7 @@ export function HeroSignatureWorkshop({
             <span>首页艺术签名 SVG（替代首屏衬线文字标题，保留语义化 h1）</span>
           </label>
           <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 3 }}>
-            采用 <code className="admin-mono">stroke=&quot;currentColor&quot;</code>，自动控制视觉高度为衬线标题的 1.2–1.5 倍，并在 DOM 中保留 <code className="admin-mono">sr-only</code> 标题文本保障 SEO 与无障碍阅读。
+            签名文本实时取自下方「页面报头标题（Masthead）」（当前：<strong style={{ color: "var(--ink)" }}>{effectiveTitle}</strong>），使用 <code className="admin-mono">stroke=&quot;currentColor&quot;</code>，视觉高度自动约束为衬线标题的 1.2–1.5 倍。
           </div>
         </div>
         <span className="admin-badge">
@@ -148,10 +156,10 @@ export function HeroSignatureWorkshop({
             title="点击重播书写动画"
           >
             <HeroSignatureSvg
+              text={effectiveTitle}
               config={value}
               replayKey={replayKey}
               decorative={false}
-              label={title || "Yawanaika."}
               className="admin-sig-svg"
             />
           </div>
@@ -172,7 +180,7 @@ export function HeroSignatureWorkshop({
                 className={`admin-sig-seg-btn${value.style === styleKey ? " active" : ""}`}
                 onClick={() => patch({ style: styleKey }, true)}
               >
-                {HERO_SIGNATURE_DEFINITIONS[styleKey].name}
+                {HERO_SIGNATURE_STYLE_META[styleKey].name}
               </button>
             ))}
           </div>
