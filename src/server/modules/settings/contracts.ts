@@ -61,6 +61,7 @@ export const HERO_SOCIAL_PLATFORMS = [
   "telegram",
   "wechat",
   "github",
+  "linuxdo",
   "email",
   "rss",
   "bilibili",
@@ -159,6 +160,15 @@ export const DEFAULT_HERO_SOCIALS: HeroSocialItem[] = [
     enabled: true,
   },
   {
+    id: "linuxdo",
+    platform: "linuxdo",
+    label: "LinuxDo",
+    url: "",
+    qrImage: "",
+    qrNote: "",
+    enabled: true,
+  },
+  {
     id: "email",
     platform: "email",
     label: "邮箱",
@@ -178,6 +188,32 @@ export const DEFAULT_HERO_SOCIALS: HeroSocialItem[] = [
   },
 ];
 
+export const HERO_SIGNATURE_STYLES = ["A", "B"] as const;
+export type HeroSignatureStyle = (typeof HERO_SIGNATURE_STYLES)[number];
+
+export const HERO_SIGNATURE_ACCENTS = ["dot", "seal", "none"] as const;
+export type HeroSignatureAccent = (typeof HERO_SIGNATURE_ACCENTS)[number];
+
+export const heroSignatureSchema = z.object({
+  enabled: z.boolean().default(false),
+  style: z.enum(HERO_SIGNATURE_STYLES).default("A"),
+  accent: z.enum(HERO_SIGNATURE_ACCENTS).default("dot"),
+  strokeWidth: z.number().min(1.8).max(4.2).default(2.8),
+  heightScale: z.number().min(1.2).max(1.5).default(1.35),
+  animate: z.boolean().default(true),
+});
+
+export type HeroSignatureConfig = z.infer<typeof heroSignatureSchema>;
+
+export const DEFAULT_HERO_SIGNATURE: HeroSignatureConfig = {
+  enabled: false,
+  style: "A",
+  accent: "dot",
+  strokeWidth: 2.8,
+  heightScale: 1.35,
+  animate: true,
+};
+
 export const homeHeroSchema = z
   .object({
     enabled: z.boolean().default(true),
@@ -190,6 +226,7 @@ export const homeHeroSchema = z
     email: z.string().trim().max(120).default(""),
     tags: z.string().trim().max(200).default(""),
     socials: z.array(heroSocialItemSchema).max(16).optional(),
+    signature: heroSignatureSchema.optional(),
   })
   .transform((data) => {
     const socials =
@@ -203,6 +240,7 @@ export const homeHeroSchema = z
     return {
       ...data,
       socials,
+      signature: data.signature ?? DEFAULT_HERO_SIGNATURE,
     };
   });
 
@@ -219,6 +257,7 @@ export const DEFAULT_HOME_HERO: HomeHeroConfig = {
   email: "",
   tags: "",
   socials: DEFAULT_HERO_SOCIALS,
+  signature: DEFAULT_HERO_SIGNATURE,
 };
 
 export const DEFAULT_NAV_TABS: NavTabItem[] = [
@@ -232,6 +271,27 @@ export const DEFAULT_NAV_TABS: NavTabItem[] = [
   { id: "search", label: "搜索", href: "/search", icon: "none", enabled: true },
   { id: "about", label: "关于", href: "/about", icon: "none", enabled: true },
 ];
+
+export const PRIMARY_NAV_HREFS = new Set([
+  "/posts",
+  "/notes",
+  "/projects",
+  "/about",
+]);
+
+export function splitSiteNavTabs(navTabs: NavTabItem[]): {
+  primaryTabs: NavTabItem[];
+  moreTabs: NavTabItem[];
+  searchTab: NavTabItem | null;
+} {
+  const enabledTabs = navTabs.filter((tab) => tab.enabled);
+  const searchTab =
+    enabledTabs.find((t) => t.href === "/search" || t.id === "search") ?? null;
+  const rest = enabledTabs.filter((t) => t !== searchTab);
+  const primaryTabs = rest.filter((t) => PRIMARY_NAV_HREFS.has(t.href));
+  const moreTabs = rest.filter((t) => !PRIMARY_NAV_HREFS.has(t.href));
+  return { primaryTabs, moreTabs, searchTab };
+}
 
 const settingKeySchema = z
   .string()

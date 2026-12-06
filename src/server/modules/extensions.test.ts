@@ -10,7 +10,11 @@ import {
 import { createFriendsService } from "./friends";
 import { createMusicService } from "./music";
 import { createProjectInput, createProjectsService } from "./projects";
-import { createSettingsService, upsertSettingsInput } from "./settings";
+import {
+  createSettingsService,
+  splitSiteNavTabs,
+  upsertSettingsInput,
+} from "./settings";
 
 describe("albums, friends, music, and nav-tab settings modules", () => {
   it("manages albums/photos with automatic cover & photoCount sync", () => {
@@ -274,6 +278,72 @@ describe("albums, friends, music, and nav-tab settings modules", () => {
         pubWithSocials.hero.socials.find((s) => s.platform === "wechat")
           ?.qrImage,
       ).toBe("https://img.example.com/file/wechat-qr.png");
+      // Default signature config is present and disabled until enabled
+      expect(pubWithSocials.hero.signature.enabled).toBe(false);
+      expect(pubWithSocials.hero.signature.heightScale).toBe(1.35);
+
+      // Explicit artistic SVG signature config
+      service.upsertMany(
+        upsertSettingsInput.parse({
+          settings: {
+            "site.hero": {
+              enabled: true,
+              signature: {
+                enabled: true,
+                style: "B",
+                accent: "seal",
+                strokeWidth: 3.1,
+                heightScale: 1.4,
+                animate: true,
+              },
+            },
+          },
+        }),
+      );
+
+      const pubWithSig = service.getPublic();
+      expect(pubWithSig.hero.signature).toEqual({
+        enabled: true,
+        style: "B",
+        accent: "seal",
+        strokeWidth: 3.1,
+        heightScale: 1.4,
+        animate: true,
+      });
+
+      // Nav tab splitting keeps only /posts, /notes, /projects, /about in primary bar
+      // and folds all other/custom tabs into moreTabs (also synced to footer)
+      const split = splitSiteNavTabs([
+        { id: "posts", label: "文章", href: "/posts", icon: "none", enabled: true },
+        { id: "notes", label: "花园", href: "/notes", icon: "none", enabled: true },
+        { id: "custom-books", label: "书单", href: "/books", icon: "none", enabled: true },
+        { id: "search", label: "搜索", href: "/search", icon: "none", enabled: true },
+        { id: "hidden-tab", label: "隐藏", href: "/hidden", icon: "none", enabled: false },
+      ]);
+      expect(split.primaryTabs.map((t) => t.href)).toEqual(["/posts", "/notes"]);
+      expect(split.moreTabs.map((t) => t.href)).toEqual(["/books"]);
+      expect(split.searchTab?.href).toBe("/search");
+
+      // Rejects out-of-range heightScale (> 1.5)
+      expect(() =>
+        service.upsertMany(
+          upsertSettingsInput.parse({
+            settings: {
+              "site.hero": {
+                enabled: true,
+                signature: {
+                  enabled: true,
+                  style: "A",
+                  accent: "dot",
+                  strokeWidth: 2.8,
+                  heightScale: 2.2,
+                  animate: true,
+                },
+              },
+            },
+          }),
+        ),
+      ).toThrow();
 
       // Rejects unsafe social URLs
       expect(() =>

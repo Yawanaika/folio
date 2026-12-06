@@ -69,11 +69,17 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
           title={settings.title}
           navTabs={settings.navTabs}
           externalLinks={externalLinks}
+          heroEnabled={settings.hero.enabled}
+          signatureStyle={settings.hero.signature.style}
         />
         <main className="site-main">
           <div className="site-container">{children}</div>
         </main>
-        <SiteFooter title={settings.title} author={settings.author} />
+        <SiteFooter
+          title={settings.title}
+          author={settings.author}
+          navTabs={settings.navTabs}
+        />
       </MusicPlayerProvider>
     </div>
   );

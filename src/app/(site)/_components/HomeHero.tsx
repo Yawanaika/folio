@@ -1,8 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { createPortal } from "react-dom";
+import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { HERO_SOCIAL_META, SocialIconSvg } from "@/components/SocialIconSvg";
 import type {
   HeroSocialItem,
@@ -19,6 +26,11 @@ export interface HomeHeroProps {
     notes: number;
     projects: number;
   };
+  latestUpdate?: {
+    title: string;
+    href: string;
+    date: string;
+  } | null;
 }
 
 function splitTags(raw: string): string[] {
@@ -61,6 +73,7 @@ export function HomeHero({
   author,
   hero,
   stats,
+  latestUpdate,
 }: HomeHeroProps) {
   const shellRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -72,6 +85,7 @@ export function HomeHero({
   const [qrModal, setQrModal] = useState<HeroSocialItem | null>(null);
   const [copiedQrNote, setCopiedQrNote] = useState(false);
   const [copiedSocialId, setCopiedSocialId] = useState<string | null>(null);
+  const [sigReplayKey, setSigReplayKey] = useState(0);
 
   const focusTags = useMemo(() => splitTags(hero.tags), [hero.tags]);
   const bioText = hero.bio.trim() || subtitle;
@@ -232,10 +246,32 @@ export function HomeHero({
           <div className="home-hero-expanded" aria-hidden={collapsed}>
             <div className="home-hero-grid">
               <div className="home-hero-primary">
-                <h1 className="home-hero-title">
-                  <span>{title}</span>
-                  <span className="home-hero-title-dot" aria-hidden="true" />
-                </h1>
+                {hero.signature.enabled ? (
+                  <h1
+                    className="home-hero-title home-hero-title-signature"
+                    aria-label={title}
+                    style={
+                      {
+                        "--hero-sig-scale": hero.signature.heightScale,
+                      } as CSSProperties
+                    }
+                  >
+                    <span className="sr-only">{title}</span>
+                    <HeroSignatureSvg
+                      config={hero.signature}
+                      className="home-hero-signature-svg"
+                      replayKey={sigReplayKey}
+                      decorative
+                      onClick={() => setSigReplayKey((k) => k + 1)}
+                      title="点击重播书写动画"
+                    />
+                  </h1>
+                ) : (
+                  <h1 className="home-hero-title">
+                    <span>{title}</span>
+                    <span className="home-hero-title-dot" aria-hidden="true" />
+                  </h1>
+                )}
 
                 {hero.role ? (
                   <p className="home-hero-role">{hero.role}</p>
@@ -256,15 +292,23 @@ export function HomeHero({
                     onClick={scrollToContent}
                   >
                     <span>进入书房阅读</span>
-                    <span aria-hidden="true">↓</span>
+                    <span className="home-hero-btn-arrow" aria-hidden="true">
+                      ↓
+                    </span>
                   </button>
 
                   <nav className="home-hero-links" aria-label="快捷入口">
                     <Link href="/about" className="home-hero-link">
-                      关于我 →
+                      <span>关于我</span>
+                      <span className="home-hero-link-arrow" aria-hidden="true">
+                        →
+                      </span>
                     </Link>
                     <Link href="/projects" className="home-hero-link">
-                      项目展示 →
+                      <span>项目展示</span>
+                      <span className="home-hero-link-arrow" aria-hidden="true">
+                        →
+                      </span>
                     </Link>
                   </nav>
                 </div>
@@ -314,8 +358,24 @@ export function HomeHero({
                       <div className="home-hero-ledger-row">
                         <dt>馆藏</dt>
                         <dd className="home-hero-ledger-nums">
-                          {stats.posts} 篇长文 · {stats.notes} 篇花园
-                          {stats.projects > 0 ? ` · ${stats.projects} 个项目` : ""}
+                          <strong className="home-hero-stat-num">
+                            {stats.posts}
+                          </strong>{" "}
+                          篇长文 ·{" "}
+                          <strong className="home-hero-stat-num">
+                            {stats.notes}
+                          </strong>{" "}
+                          篇花园
+                          {stats.projects > 0 ? (
+                            <>
+                              {" "}
+                              ·{" "}
+                              <strong className="home-hero-stat-num">
+                                {stats.projects}
+                              </strong>{" "}
+                              个项目
+                            </>
+                          ) : null}
                         </dd>
                       </div>
                     </dl>
@@ -340,7 +400,7 @@ export function HomeHero({
                                 title={`${displayLabel}（点击查看二维码）`}
                                 data-tip={displayLabel}
                               >
-                                <SocialIconSvg platform={item.platform} size={16} />
+                                <SocialIconSvg platform={item.platform} size={17} />
                               </button>
                             );
                           }
@@ -364,6 +424,7 @@ export function HomeHero({
                                 key={item.id}
                                 type="button"
                                 className="home-hero-social-btn"
+                                data-accent={isEmail ? undefined : "vermilion"}
                                 data-copied={isCopied ? "true" : undefined}
                                 onClick={() => void onCopySocialValue(item)}
                                 aria-label={`${displayLabel}：${displayTarget}（点击复制）`}
@@ -372,12 +433,12 @@ export function HomeHero({
                               >
                                 {isCopied ? (
                                   <svg
-                                    width={15}
-                                    height={15}
+                                    width={16}
+                                    height={16}
                                     viewBox="0 0 24 24"
                                     fill="none"
                                     stroke="currentColor"
-                                    strokeWidth={2.2}
+                                    strokeWidth={1.75}
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
                                     aria-hidden="true"
@@ -387,7 +448,7 @@ export function HomeHero({
                                 ) : (
                                   <SocialIconSvg
                                     platform={item.platform}
-                                    size={16}
+                                    size={17}
                                   />
                                 )}
                               </button>
@@ -405,7 +466,7 @@ export function HomeHero({
                               title={displayLabel}
                               data-tip={displayLabel}
                             >
-                              <SocialIconSvg platform={item.platform} size={16} />
+                              <SocialIconSvg platform={item.platform} size={17} />
                             </a>
                           );
                         })}
@@ -414,6 +475,35 @@ export function HomeHero({
                   </div>
                 </div>
               </aside>
+            </div>
+
+            <div className="home-hero-bottom-bar">
+              {latestUpdate ? (
+                <Link
+                  href={latestUpdate.href}
+                  className="home-hero-latest-link"
+                >
+                  <span className="home-hero-latest-dot" aria-hidden="true" />
+                  <span className="home-hero-latest-meta">
+                    最新 · {latestUpdate.date} ·
+                  </span>
+                  <span className="home-hero-latest-title">
+                    《{latestUpdate.title}》
+                  </span>
+                  <span className="home-hero-latest-arrow" aria-hidden="true">
+                    →
+                  </span>
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  className="home-hero-scroll-cue"
+                  onClick={scrollToContent}
+                  aria-label="向下浏览书房内容"
+                >
+                  <span className="home-hero-scroll-line" aria-hidden="true" />
+                </button>
+              )}
             </div>
           </div>
 

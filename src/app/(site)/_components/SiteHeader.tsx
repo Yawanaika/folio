@@ -1,18 +1,98 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavTabIconSvg } from "@/components/NavTabIconSvg";
 import type {
   ExternalLinkDto,
   PublicExternalLinksView,
 } from "@/server/modules/external-links/contracts";
-import type { NavTabItem } from "@/server/modules/settings/contracts";
+import {
+  splitSiteNavTabs,
+  type HeroSignatureStyle,
+  type NavTabItem,
+} from "@/server/modules/settings/contracts";
 
 interface ExternalLinkGroup {
   name: string;
   items: ExternalLinkDto[];
+}
+
+type DropdownKey = "more" | "external";
+
+function SignatureMonogramMark({
+  title,
+  style,
+}: {
+  title: string;
+  style: HeroSignatureStyle;
+}) {
+  const initial = (title.trim().slice(0, 1) || "Y").toUpperCase();
+
+  if (initial === "Y") {
+    if (style === "B") {
+      return (
+        <svg
+          className="site-wordmark-monogram-svg"
+          viewBox="16 8 70 90"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M 26 20 C 33 34, 40 44, 46 50 C 54 37, 62 24, 70 14 C 58 40, 46 68, 36 92"
+            stroke="currentColor"
+            strokeWidth="4.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle
+            className="site-wordmark-monogram-dot"
+            cx="74"
+            cy="74"
+            r="5.2"
+            fill="#C23B2B"
+          />
+        </svg>
+      );
+    }
+
+    return (
+      <svg
+        className="site-wordmark-monogram-svg"
+        viewBox="16 14 74 92"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M 24 34 C 30 22, 36 22, 36 32 C 36 46, 38 56, 46 56 C 54 56, 62 40, 68 22 C 62 46, 54 74, 46 92 C 42 100, 32 100, 32 91 C 32 82, 46 74, 72 66"
+          stroke="currentColor"
+          strokeWidth="4.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <circle
+          className="site-wordmark-monogram-dot"
+          cx="80"
+          cy="72"
+          r="5.2"
+          fill="#C23B2B"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <span className="site-wordmark-monogram-letter" aria-hidden="true">
+      <span>{initial}</span>
+      <span className="site-wordmark-dot" />
+    </span>
+  );
+}
+
+function isTabActive(pathname: string, href: string): boolean {
+  if (href.startsWith("http://") || href.startsWith("https://")) return false;
+  return pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
 }
 
 function groupExternalLinks(items: ExternalLinkDto[]): {
@@ -48,46 +128,168 @@ export function SiteHeader({
   title,
   navTabs,
   externalLinks,
+  heroEnabled,
+  signatureStyle,
 }: {
   title: string;
   navTabs: NavTabItem[];
   externalLinks: PublicExternalLinksView;
+  heroEnabled: boolean;
+  signatureStyle: HeroSignatureStyle;
 }) {
   const pathname = usePathname();
-  const visibleTabs = navTabs.filter((tab) => tab.enabled);
+  const router = useRouter();
+  const isHomeHeroPage = pathname === "/" && heroEnabled;
+
+  const { primaryTabs, moreTabs, searchTab } = useMemo(
+    () => splitSiteNavTabs(navTabs),
+    [navTabs],
+  );
+
+  // On homepage with fullscreen hero, start as monogram (Y.) and reveal full wordmark after scrolling past main signature
+  const [heroRevealed, setHeroRevealed] = useState(false);
+
+  useEffect(() => {
+    if (!isHomeHeroPage) return;
+
+    let rafId = 0;
+
+    const syncReveal = () => {
+      const headerEl = document.querySelector<HTMLElement>(".site-header");
+      const headerHeight = headerEl
+        ? headerEl.getBoundingClientRect().height
+        : 64;
+      const heroShell = document.querySelector<HTMLElement>(".home-hero-shell");
+      const heroHeading = heroShell?.querySelector<HTMLElement>(
+        ".home-hero-title",
+      );
+
+      let shouldReveal = false;
+      if (heroShell?.getAttribute("data-collapsed") === "true") {
+        shouldReveal = true;
+      } else if (heroHeading) {
+        const rect = heroHeading.getBoundingClientRect();
+        shouldReveal = rect.bottom <= headerHeight + 12;
+      } else {
+        shouldReveal = window.scrollY > 260;
+      }
+
+      setHeroRevealed((prev) => (prev === shouldReveal ? prev : shouldReveal));
+    };
+
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        syncReveal();
+      });
+    };
+
+    syncReveal();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", syncReveal);
+
+    const heroShell = document.querySelector<HTMLElement>(".home-hero-shell");
+    const mo =
+      heroShell && typeof MutationObserver !== "undefined"
+        ? new MutationObserver(syncReveal)
+        : null;
+    if (mo && heroShell) {
+      mo.observe(heroShell, {
+        attributes: true,
+        attributeFilter: ["data-collapsed"],
+      });
+    }
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", syncReveal);
+      mo?.disconnect();
+    };
+  }, [isHomeHeroPage]);
+
+  const showMonogram = isHomeHeroPage && !heroRevealed;
+
   const showExternalMenu =
     externalLinks.config.enabled && externalLinks.items.length > 0;
 
-  const [openPath, setOpenPath] = useState<string | null>(null);
-  const [menuPinned, setMenuPinned] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuOpen = openPath === pathname;
+  const [openState, setOpenState] = useState<{
+    key: DropdownKey;
+    path: string;
+    pinned: boolean;
+  } | null>(null);
+
+  const moreDropdownRef = useRef<HTMLDivElement | null>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const extDropdownRef = useRef<HTMLDivElement | null>(null);
+  const extTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const activeDropdown: DropdownKey | null =
+    openState && openState.path === pathname ? openState.key : null;
+  const moreOpen = activeDropdown === "more";
+  const extOpen = activeDropdown === "external";
+  const moreHasActive = moreTabs.some((tab) => isTabActive(pathname, tab.href));
+  const searchActive = searchTab ? isTabActive(pathname, searchTab.href) : false;
 
   const groupedLinks = useMemo(
     () => groupExternalLinks(externalLinks.items),
     [externalLinks.items],
   );
 
-  // Close menu on outside pointerdown or Escape key
+  // Global Cmd+K / Ctrl+K shortcut -> /search
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!searchTab) return;
+    const targetHref = searchTab.href;
+
+    function onGlobalKeyDown(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (pathname === targetHref) {
+        const input = document.querySelector<HTMLInputElement>(
+          'main input[type="search"], main input[type="text"]',
+        );
+        input?.focus();
+      } else {
+        router.push(targetHref);
+      }
+    }
+
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, [pathname, router, searchTab]);
+
+  // Close active dropdown on outside pointerdown or Escape key
+  useEffect(() => {
+    if (!activeDropdown) return;
 
     function onPointerDown(e: PointerEvent) {
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(e.target as Node)
-      ) {
-        setOpenPath(null);
-        setMenuPinned(false);
+      const container =
+        activeDropdown === "more"
+          ? moreDropdownRef.current
+          : extDropdownRef.current;
+      if (container && !container.contains(e.target as Node)) {
+        setOpenState(null);
       }
     }
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setOpenPath(null);
-        setMenuPinned(false);
-        triggerRef.current?.focus();
+        const trigger =
+          activeDropdown === "more"
+            ? moreTriggerRef.current
+            : extTriggerRef.current;
+        setOpenState(null);
+        trigger?.focus();
       }
     }
 
@@ -97,40 +299,65 @@ export function SiteHeader({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [menuOpen]);
+  }, [activeDropdown]);
 
-  function closeMenu() {
-    setOpenPath(null);
-    setMenuPinned(false);
+  function openHover(key: DropdownKey) {
+    setOpenState((prev) => {
+      if (prev && prev.key === key && prev.path === pathname && prev.pinned) {
+        return prev;
+      }
+      return { key, path: pathname, pinned: false };
+    });
   }
 
-  function onTriggerClick() {
-    if (menuOpen && !menuPinned) {
-      setMenuPinned(true);
-      return;
-    }
-    const next = !menuOpen;
-    setOpenPath(next ? pathname : null);
-    setMenuPinned(next);
+  function leaveHover(key: DropdownKey) {
+    setOpenState((prev) => {
+      if (!prev || prev.key !== key || prev.pinned) return prev;
+      return null;
+    });
+  }
+
+  function toggleDropdown(key: DropdownKey) {
+    setOpenState((prev) => {
+      const isCurrentlyOpen = prev && prev.key === key && prev.path === pathname;
+      if (isCurrentlyOpen && !prev.pinned) {
+        return { key, path: pathname, pinned: true };
+      }
+      if (isCurrentlyOpen && prev.pinned) {
+        return null;
+      }
+      return { key, path: pathname, pinned: true };
+    });
+  }
+
+  function closeMenu() {
+    setOpenState(null);
   }
 
   return (
     <header className="site-header">
       <div className="site-header-inner">
-        <Link href="/" className="site-wordmark">
-          <span>{title}</span>
-          <span className="site-wordmark-dot" aria-hidden="true" />
+        <Link
+          href="/"
+          className="site-wordmark"
+          data-brand-mode={showMonogram ? "monogram" : "full"}
+          aria-label={`${title} — 返回首页`}
+        >
+          <span className="site-wordmark-full" aria-hidden={showMonogram}>
+            <span>{title}</span>
+            <span className="site-wordmark-dot" aria-hidden="true" />
+          </span>
+          <span className="site-wordmark-monogram" aria-hidden={!showMonogram}>
+            <SignatureMonogramMark title={title} style={signatureStyle} />
+          </span>
         </Link>
 
         <nav className="site-nav" aria-label="主导航">
-          {visibleTabs.map((item) => {
+          {primaryTabs.map((item) => {
             const isExternal =
               item.href.startsWith("http://") ||
               item.href.startsWith("https://");
-            const active =
-              !isExternal &&
-              (pathname === item.href ||
-                (item.href !== "/" && pathname.startsWith(`${item.href}/`)));
+            const active = isTabActive(pathname, item.href);
 
             if (isExternal) {
               return (
@@ -141,7 +368,6 @@ export function SiteHeader({
                   rel="noopener noreferrer"
                   className="site-nav-link"
                 >
-                  <NavTabIconSvg icon={item.icon} size={14} />
                   <span>{item.label}</span>
                 </a>
               );
@@ -153,45 +379,39 @@ export function SiteHeader({
                 href={item.href}
                 className={`site-nav-link${active ? " active" : ""}`}
               >
-                <NavTabIconSvg icon={item.icon} size={14} />
                 <span>{item.label}</span>
               </Link>
             );
           })}
 
-          {showExternalMenu ? (
+          {moreTabs.length > 0 ? (
             <div
-              ref={dropdownRef}
-              className={`site-nav-dropdown${menuOpen ? " open" : ""}`}
+              ref={moreDropdownRef}
+              className={`site-nav-dropdown${moreOpen ? " open" : ""}`}
               onPointerEnter={(e) => {
-                if (e.pointerType === "mouse") {
-                  setOpenPath(pathname);
-                }
+                if (e.pointerType === "mouse") openHover("more");
               }}
               onPointerLeave={(e) => {
-                if (e.pointerType === "mouse" && !menuPinned) {
-                  setOpenPath(null);
-                }
+                if (e.pointerType === "mouse") leaveHover("more");
               }}
             >
               <button
-                ref={triggerRef}
+                ref={moreTriggerRef}
                 type="button"
-                className={`site-nav-link site-nav-dropdown-trigger${menuOpen ? " active" : ""}`}
-                aria-expanded={menuOpen}
+                className={`site-nav-link site-nav-dropdown-trigger${moreHasActive || moreOpen ? " active" : ""}`}
+                aria-expanded={moreOpen}
                 aria-haspopup="menu"
-                onClick={onTriggerClick}
+                onClick={() => toggleDropdown("more")}
               >
-                <NavTabIconSvg icon={externalLinks.config.icon} size={14} />
-                <span>{externalLinks.config.label}</span>
+                <span>更多</span>
                 <svg
                   className="site-nav-dropdown-chevron"
-                  width={12}
-                  height={12}
+                  width={11}
+                  height={11}
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth={2}
+                  strokeWidth={1.75}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
@@ -200,7 +420,98 @@ export function SiteHeader({
                 </svg>
               </button>
 
-              {menuOpen ? (
+              {moreOpen ? (
+                <div className="site-nav-dropdown-menu-wrap">
+                  <div
+                    className="site-nav-dropdown-panel site-nav-more-panel"
+                    role="menu"
+                    aria-label="更多栏目"
+                  >
+                    <div className="site-nav-dropdown-list">
+                      {moreTabs.map((item) => {
+                        const isExternal =
+                          item.href.startsWith("http://") ||
+                          item.href.startsWith("https://");
+                        const active = isTabActive(pathname, item.href);
+
+                        if (isExternal) {
+                          return (
+                            <a
+                              key={item.id}
+                              role="menuitem"
+                              href={item.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="site-nav-more-item"
+                              onClick={closeMenu}
+                            >
+                              <span>{item.label}</span>
+                            </a>
+                          );
+                        }
+
+                        return (
+                          <Link
+                            key={item.id}
+                            role="menuitem"
+                            href={item.href}
+                            className={`site-nav-more-item${active ? " active" : ""}`}
+                            onClick={closeMenu}
+                          >
+                            <span>{item.label}</span>
+                            {active ? (
+                              <span
+                                className="site-nav-more-dot"
+                                aria-hidden="true"
+                              />
+                            ) : null}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {showExternalMenu ? (
+            <div
+              ref={extDropdownRef}
+              className={`site-nav-dropdown${extOpen ? " open" : ""}`}
+              onPointerEnter={(e) => {
+                if (e.pointerType === "mouse") openHover("external");
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType === "mouse") leaveHover("external");
+              }}
+            >
+              <button
+                ref={extTriggerRef}
+                type="button"
+                className={`site-nav-link site-nav-dropdown-trigger${extOpen ? " active" : ""}`}
+                aria-expanded={extOpen}
+                aria-haspopup="menu"
+                onClick={() => toggleDropdown("external")}
+              >
+                <span>{externalLinks.config.label}</span>
+                <svg
+                  className="site-nav-dropdown-chevron"
+                  width={11}
+                  height={11}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.75}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+
+              {extOpen ? (
                 <div className="site-nav-dropdown-menu-wrap">
                   <div
                     className="site-nav-dropdown-panel"
@@ -274,6 +585,31 @@ export function SiteHeader({
                 </div>
               ) : null}
             </div>
+          ) : null}
+
+          {searchTab ? (
+            <Link
+              href={searchTab.href}
+              className={`site-nav-search-btn${searchActive ? " active" : ""}`}
+              aria-label="搜索（⌘K）"
+              title="搜索（⌘K）"
+            >
+              <svg
+                width={15}
+                height={15}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.8-3.8" />
+              </svg>
+              <kbd className="site-nav-kbd">⌘K</kbd>
+            </Link>
           ) : null}
         </nav>
       </div>

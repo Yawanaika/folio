@@ -899,6 +899,177 @@ a.admin-btn-primary:hover:not(:disabled) {
   background: var(--surface-muted);
 }
 
+/* Hero Artistic SVG Signature Workshop */
+.admin-sig-workshop {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.admin-sig-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-sig-stage {
+  background: #f7f4ee;
+  color: #1c1b19;
+  border: 1px solid rgba(28, 27, 25, 0.08);
+  border-radius: 8px;
+  padding: 16px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: background-color 220ms ease, color 220ms ease, border-color 220ms ease;
+}
+
+.admin-sig-stage.is-dark {
+  background: #141413;
+  color: #eae6df;
+  border-color: rgba(234, 230, 223, 0.12);
+}
+
+.admin-sig-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-sig-stage-label {
+  font-size: 11px;
+  opacity: 0.52;
+  letter-spacing: 0.03em;
+}
+
+.admin-sig-theme-btn {
+  appearance: none;
+  border: 1px solid currentColor;
+  border-color: rgba(128, 122, 114, 0.35);
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0.78;
+}
+
+.admin-sig-theme-btn:hover {
+  opacity: 1;
+}
+
+.admin-sig-preview-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.admin-sig-svg-wrap {
+  cursor: pointer;
+  margin-left: -3px;
+}
+
+.admin-sig-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.admin-sig-preview-role {
+  margin: 6px 0 0;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 15px;
+  opacity: 0.72;
+}
+
+.admin-sig-preview-bio {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  max-width: 380px;
+  opacity: 0.76;
+}
+
+.admin-sig-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+}
+
+.admin-sig-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.admin-sig-segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.admin-sig-seg-btn {
+  flex: 1 1 0;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.admin-sig-seg-btn:hover {
+  color: var(--ink);
+}
+
+.admin-sig-seg-btn.active {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.admin-sig-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-sig-slider {
+  width: 100%;
+  accent-color: #c23b2b;
+  cursor: pointer;
+  margin-top: 4px;
+}
+
+.admin-sig-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
 /* Drawer */
 .admin-drawer-backdrop {
   position: fixed;
@@ -980,7 +1151,8 @@ a.admin-btn-primary:hover:not(:disabled) {
 }
 
 @media (max-width: 680px) {
-  .admin-form-grid-2 {
+  .admin-form-grid-2,
+  .admin-sig-controls {
     grid-template-columns: 1fr;
   }
 

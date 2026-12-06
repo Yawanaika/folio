@@ -35,6 +35,18 @@ export default function HomePage() {
     .slice(0, 18);
 
   const [leadPost, ...restPosts] = recentPosts;
+  const latestEntry = leadPost ?? recentNotes[0] ?? null;
+  const latestUpdate = latestEntry
+    ? {
+        title: latestEntry.title,
+        href: postHref(latestEntry.kind, latestEntry.slug),
+        date: formatEditorialDate(
+          latestEntry.publishedAt ?? latestEntry.updatedAt,
+        )
+          .slice(0, 7)
+          .replace(".", "-"),
+      }
+    : null;
 
   return (
     <div className="sheet-enter">
@@ -48,6 +60,7 @@ export default function HomePage() {
           notes: recentNotesRes.total,
           projects: projectCount,
         }}
+        latestUpdate={latestUpdate}
       />
 
       <div className="spread-grid">

@@ -30,12 +30,14 @@ import {
   DEFAULT_NAV_TABS,
   HERO_SOCIAL_PLATFORMS,
   NAV_TAB_ICONS,
+  type HeroSignatureConfig,
   type HeroSocialItem,
   type HeroSocialPlatform,
   type NavTabIcon,
   type NavTabItem,
   type PublicSiteSettings,
 } from "@/server/modules/settings/contracts";
+import { HeroSignatureWorkshop } from "./HeroSignatureWorkshop";
 
 interface SettingsClientProps {
   initialSite: PublicSiteSettings;
@@ -72,6 +74,9 @@ export function SettingsClient({
   const [heroTags, setHeroTags] = useState(initialSite.hero.tags);
   const [heroSocials, setHeroSocials] = useState<HeroSocialItem[]>(
     initialSite.hero.socials,
+  );
+  const [heroSignature, setHeroSignature] = useState<HeroSignatureConfig>(
+    initialSite.hero.signature,
   );
   const [heroBusy, setHeroBusy] = useState(false);
   const [uploadingHeroAvatar, setUploadingHeroAvatar] = useState(false);
@@ -299,11 +304,12 @@ export function SettingsClient({
             email: primaryEmail,
             tags: heroTags.trim(),
             socials: cleanedSocials,
+            signature: heroSignature,
           },
         },
       });
       setHeroSocials(cleanedSocials);
-      setNotice({ type: "ok", text: "首页全屏个人名片与社交地址已保存并生效" });
+      setNotice({ type: "ok", text: "首页全屏个人名片、艺术签名与社交地址已保存并生效" });
     } catch (err) {
       setNotice({
         type: "error",
@@ -592,6 +598,17 @@ export function SettingsClient({
               />
             </div>
 
+            {/* Artistic SVG Signature Workshop */}
+            <div className="admin-field admin-form-span-2">
+              <HeroSignatureWorkshop
+                title={siteTitle}
+                role={heroRole}
+                bio={heroBio || siteSubtitle}
+                value={heroSignature}
+                onChange={setHeroSignature}
+              />
+            </div>
+
             {/* Personal Card Social Icons Config */}
             <div className="admin-field admin-form-span-2">
               <div
@@ -606,7 +623,7 @@ export function SettingsClient({
               >
                 <div>
                   <label className="admin-label" style={{ marginBottom: 2 }}>
-                    名片社交地址（图标展示：X / TG / 微信二维码 / GitHub / 邮箱 / RSS 等）
+                    名片社交地址（图标展示：X / TG / 微信二维码 / GitHub / LinuxDo / 邮箱 / RSS 等）
                   </label>
                   <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
                     填写链接或上传微信二维码后将自动展示在首页右侧个人名片底部，留空项不会显示；微信点击弹窗展示二维码，邮箱与 RSS 点击自动复制地址。
