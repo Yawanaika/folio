@@ -38,7 +38,7 @@ export default function FriendsPage() {
 
       {items.length === 0 ? (
         <div className="empty-sheet">
-          友链名录尚在整理中，可在管理后台「友链」页面添加常去的站点。
+          友链名录尚在整理中。
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 40 }}>
