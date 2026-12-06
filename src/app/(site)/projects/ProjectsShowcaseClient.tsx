@@ -77,7 +77,7 @@ export function ProjectsShowcaseClient({ items }: { items: ProjectDto[] }) {
   if (items.length === 0) {
     return (
       <div className="empty-sheet">
-        项目目录尚在整理中，可在管理后台「项目展示」页面添加你的个人作品与开源仓库。
+        项目目录尚在整理中
       </div>
     );
   }

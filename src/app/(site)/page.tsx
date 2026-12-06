@@ -76,12 +76,6 @@ export default function HomePage() {
           {!leadPost ? (
             <div className="empty-sheet">
               <p style={{ margin: "0 0 8px" }}>书桌尚空，还未发布第一篇长文。</p>
-              <Link
-                href="/admin/posts/new"
-                style={{ color: "var(--vermilion)", textDecoration: "underline" }}
-              >
-                前往后台开始写作
-              </Link>
             </div>
           ) : (
             <>
