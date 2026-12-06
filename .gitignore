@@ -26,3 +26,5 @@ next-env.d.ts
 *.tsbuildinfo
 
 .idea/
+
+.codegraph

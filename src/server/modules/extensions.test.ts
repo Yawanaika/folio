@@ -203,6 +203,98 @@ describe("albums, friends, music, and nav-tab settings modules", () => {
       expect(pubWithHero.hero.enabled).toBe(true);
       expect(pubWithHero.hero.role).toBe("全栈工程师");
       expect(pubWithHero.hero.location).toBe("Shanghai");
+      // Legacy hero without explicit socials migrates email & defaults RSS
+      expect(
+        pubWithHero.hero.socials.find((s) => s.platform === "email")?.url,
+      ).toBe("hi@example.com");
+      expect(
+        pubWithHero.hero.socials.find((s) => s.platform === "rss")?.url,
+      ).toBe("/rss.xml");
+
+      // Explicit socials configuration with WeChat QR and custom links
+      service.upsertMany(
+        upsertSettingsInput.parse({
+          settings: {
+            "site.hero": {
+              enabled: true,
+              role: "全栈工程师",
+              socials: [
+                {
+                  id: "x",
+                  platform: "x",
+                  label: "X",
+                  url: "https://x.com/folio_demo",
+                  enabled: true,
+                },
+                {
+                  id: "tg",
+                  platform: "telegram",
+                  label: "TG",
+                  url: "https://t.me/folio_demo",
+                  enabled: true,
+                },
+                {
+                  id: "wx",
+                  platform: "wechat",
+                  label: "微信",
+                  qrImage: "https://img.example.com/file/wechat-qr.png",
+                  qrNote: "微信号：folio_demo",
+                  enabled: true,
+                },
+                {
+                  id: "gh",
+                  platform: "github",
+                  label: "GitHub",
+                  url: "https://github.com/folio-demo",
+                  enabled: true,
+                },
+                {
+                  id: "mail",
+                  platform: "email",
+                  label: "邮箱",
+                  url: "hi@example.com",
+                  enabled: true,
+                },
+                {
+                  id: "rss",
+                  platform: "rss",
+                  label: "RSS 订阅",
+                  url: "/rss.xml",
+                  enabled: true,
+                },
+              ],
+            },
+          },
+        }),
+      );
+
+      const pubWithSocials = service.getPublic();
+      expect(pubWithSocials.hero.socials).toHaveLength(6);
+      expect(
+        pubWithSocials.hero.socials.find((s) => s.platform === "wechat")
+          ?.qrImage,
+      ).toBe("https://img.example.com/file/wechat-qr.png");
+
+      // Rejects unsafe social URLs
+      expect(() =>
+        service.upsertMany(
+          upsertSettingsInput.parse({
+            settings: {
+              "site.hero": {
+                enabled: true,
+                socials: [
+                  {
+                    id: "bad",
+                    platform: "github",
+                    url: "javascript:alert(1)",
+                    enabled: true,
+                  },
+                ],
+              },
+            },
+          }),
+        ),
+      ).toThrow();
     } finally {
       sqlite.close();
     }

@@ -16,6 +16,7 @@ import {
   NAV_TAB_ICON_LABELS,
   NavTabIconSvg,
 } from "@/components/NavTabIconSvg";
+import { HERO_SOCIAL_META, SocialIconSvg } from "@/components/SocialIconSvg";
 import { adminApi, ApiClientError } from "@/lib/admin-api";
 import type { ImagebedAuthMode } from "@/server/db/schema";
 import {
@@ -25,8 +26,12 @@ import {
 } from "@/server/modules/imagebed/contracts";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import {
+  DEFAULT_HERO_SOCIALS,
   DEFAULT_NAV_TABS,
+  HERO_SOCIAL_PLATFORMS,
   NAV_TAB_ICONS,
+  type HeroSocialItem,
+  type HeroSocialPlatform,
   type NavTabIcon,
   type NavTabItem,
   type PublicSiteSettings,
@@ -43,6 +48,8 @@ export function SettingsClient({
 }: SettingsClientProps) {
   const faviconInputRef = useRef<HTMLInputElement | null>(null);
   const heroAvatarInputRef = useRef<HTMLInputElement | null>(null);
+  const socialQrInputRef = useRef<HTMLInputElement | null>(null);
+  const socialQrTargetIdRef = useRef<string | null>(null);
 
   // Site & Browser Tab settings
   const [siteTitle, setSiteTitle] = useState(initialSite.title);
@@ -56,16 +63,19 @@ export function SettingsClient({
 
   // Homepage Fullscreen Personal Hero settings
   const [heroEnabled, setHeroEnabled] = useState(initialSite.hero.enabled);
-  const [heroKicker, setHeroKicker] = useState(initialSite.hero.kicker);
+  const [heroKicker] = useState(initialSite.hero.kicker);
   const [heroRole, setHeroRole] = useState(initialSite.hero.role);
   const [heroBio, setHeroBio] = useState(initialSite.hero.bio);
   const [heroAvatar, setHeroAvatar] = useState(initialSite.hero.avatar);
   const [heroLocation, setHeroLocation] = useState(initialSite.hero.location);
   const [heroStatus, setHeroStatus] = useState(initialSite.hero.status);
-  const [heroEmail, setHeroEmail] = useState(initialSite.hero.email);
   const [heroTags, setHeroTags] = useState(initialSite.hero.tags);
+  const [heroSocials, setHeroSocials] = useState<HeroSocialItem[]>(
+    initialSite.hero.socials,
+  );
   const [heroBusy, setHeroBusy] = useState(false);
   const [uploadingHeroAvatar, setUploadingHeroAvatar] = useState(false);
+  const [uploadingQrId, setUploadingQrId] = useState<string | null>(null);
 
   // Top Navigation Tabs settings
   const [navTabs, setNavTabs] = useState<NavTabItem[]>(initialSite.navTabs);
@@ -167,11 +177,115 @@ export function SettingsClient({
     }
   }
 
+  async function onUploadSocialQr(socialId: string, file: File) {
+    setUploadingQrId(socialId);
+    setNotice(null);
+    try {
+      const uploaded = await adminApi.upload<MediaDto>(
+        "/api/admin/media/upload",
+        file,
+      );
+      setHeroSocials((prev) =>
+        prev.map((item) =>
+          item.id === socialId ? { ...item, qrImage: uploaded.url } : item,
+        ),
+      );
+      setNotice({
+        type: "ok",
+        text: "二维码已上传至图床，请点击下方保存首页封面生效",
+      });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof ApiClientError ? err.message : "二维码上传失败",
+      });
+    } finally {
+      setUploadingQrId(null);
+    }
+  }
+
+  function updateSocial(index: number, patch: Partial<HeroSocialItem>) {
+    setHeroSocials((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+    );
+  }
+
+  function changeSocialPlatform(index: number, nextPlatform: HeroSocialPlatform) {
+    setHeroSocials((prev) =>
+      prev.map((item, i) => {
+        if (i !== index) return item;
+        const prevDefaultLabel = HERO_SOCIAL_META[item.platform].label;
+        const nextDefaultLabel = HERO_SOCIAL_META[nextPlatform].label;
+        const nextLabel =
+          !item.label.trim() || item.label.trim() === prevDefaultLabel
+            ? nextDefaultLabel
+            : item.label;
+        const nextUrl =
+          nextPlatform === "rss" && !item.url.trim() ? "/rss.xml" : item.url;
+        return {
+          ...item,
+          platform: nextPlatform,
+          label: nextLabel,
+          url: nextUrl,
+        };
+      }),
+    );
+  }
+
+  function moveSocial(index: number, delta: -1 | 1) {
+    setHeroSocials((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const current = copy[index]!;
+      copy[index] = copy[target]!;
+      copy[target] = current;
+      return copy;
+    });
+  }
+
+  function addSocial() {
+    setHeroSocials((prev) => {
+      const used = new Set(prev.map((s) => s.platform));
+      const nextPlatform =
+        HERO_SOCIAL_PLATFORMS.find((p) => !used.has(p)) ?? "website";
+      return [
+        ...prev,
+        {
+          id: `social-${Date.now().toString(36)}`,
+          platform: nextPlatform,
+          label: HERO_SOCIAL_META[nextPlatform].label,
+          url: nextPlatform === "rss" ? "/rss.xml" : "",
+          qrImage: "",
+          qrNote: "",
+          enabled: true,
+        },
+      ];
+    });
+  }
+
+  function removeSocial(index: number) {
+    setHeroSocials((prev) => prev.filter((_, i) => i !== index));
+  }
+
   async function onSaveHero(e: FormEvent) {
     e.preventDefault();
     setNotice(null);
     setHeroBusy(true);
     try {
+      const cleanedSocials = heroSocials.map((item) => ({
+        ...item,
+        label: item.label.trim(),
+        url: item.url.trim(),
+        qrImage: item.qrImage.trim(),
+        qrNote: item.qrNote.trim(),
+      }));
+      const primaryEmail =
+        cleanedSocials
+          .find((s) => s.enabled && s.platform === "email" && s.url)
+          ?.url.replace(/^mailto:/i, "")
+          .trim() ?? "";
+
       await adminApi.put("/api/admin/settings", {
         settings: {
           "site.hero": {
@@ -182,12 +296,14 @@ export function SettingsClient({
             avatar: heroAvatar.trim(),
             location: heroLocation.trim(),
             status: heroStatus.trim(),
-            email: heroEmail.trim(),
+            email: primaryEmail,
             tags: heroTags.trim(),
+            socials: cleanedSocials,
           },
         },
       });
-      setNotice({ type: "ok", text: "首页全屏个人名片设置已保存并生效" });
+      setHeroSocials(cleanedSocials);
+      setNotice({ type: "ok", text: "首页全屏个人名片与社交地址已保存并生效" });
     } catch (err) {
       setNotice({
         type: "error",
@@ -389,17 +505,6 @@ export function SettingsClient({
             </div>
 
             <div className="admin-field">
-              <label className="admin-label">封面顶部眉标（Kicker）</label>
-              <input
-                className="admin-input admin-mono"
-                maxLength={60}
-                placeholder="PERSONAL STUDY · 纸感书房"
-                value={heroKicker}
-                onChange={(e) => setHeroKicker(e.target.value)}
-              />
-            </div>
-
-            <div className="admin-field">
               <label className="admin-label">身份 / 职业头衔</label>
               <input
                 className="admin-input"
@@ -440,17 +545,6 @@ export function SettingsClient({
                 placeholder="如：TypeScript, 系统架构, 排版美学, 摄影"
                 value={heroTags}
                 onChange={(e) => setHeroTags(e.target.value)}
-              />
-            </div>
-
-            <div className="admin-field">
-              <label className="admin-label">联系邮箱（可选）</label>
-              <input
-                className="admin-input admin-mono"
-                maxLength={120}
-                placeholder="hello@example.com"
-                value={heroEmail}
-                onChange={(e) => setHeroEmail(e.target.value)}
               />
             </div>
 
@@ -496,6 +590,269 @@ export function SettingsClient({
                 value={heroBio}
                 onChange={(e) => setHeroBio(e.target.value)}
               />
+            </div>
+
+            {/* Personal Card Social Icons Config */}
+            <div className="admin-field admin-form-span-2">
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  flexWrap: "wrap",
+                  marginBottom: 8,
+                }}
+              >
+                <div>
+                  <label className="admin-label" style={{ marginBottom: 2 }}>
+                    名片社交地址（图标展示：X / TG / 微信二维码 / GitHub / 邮箱 / RSS 等）
+                  </label>
+                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                    填写链接或上传微信二维码后将自动展示在首页右侧个人名片底部，留空项不会显示；微信点击弹窗展示二维码，邮箱与 RSS 点击自动复制地址。
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-sm"
+                    onClick={() => setHeroSocials(DEFAULT_HERO_SOCIALS)}
+                  >
+                    <RotateCcw size={12} />
+                    <span>恢复默认</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-sm"
+                    disabled={heroSocials.length >= 16}
+                    onClick={addSocial}
+                  >
+                    <Plus size={12} />
+                    <span>新增社交</span>
+                  </button>
+                </div>
+              </div>
+
+              <input
+                ref={socialQrInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  const targetId = socialQrTargetIdRef.current;
+                  if (f && targetId) {
+                    void onUploadSocialQr(targetId, f);
+                  }
+                  socialQrTargetIdRef.current = null;
+                  e.target.value = "";
+                }}
+              />
+
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>显示</th>
+                      <th>平台图标</th>
+                      <th>悬停提示</th>
+                      <th>地址 / 二维码配置</th>
+                      <th style={{ textAlign: "right" }}>排序 / 删除</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {heroSocials.map((item, idx) => {
+                      const meta = HERO_SOCIAL_META[item.platform];
+                      return (
+                        <tr key={item.id}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={item.enabled}
+                              onChange={(e) =>
+                                updateSocial(idx, { enabled: e.target.checked })
+                              }
+                              aria-label={`启用 ${item.label || meta.label}`}
+                            />
+                          </td>
+                          <td style={{ minWidth: 150 }}>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 8,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  border: "1px solid var(--border)",
+                                  borderRadius: 3,
+                                  background: "var(--paper)",
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <SocialIconSvg
+                                  platform={item.platform}
+                                  size={14}
+                                />
+                              </span>
+                              <select
+                                className="admin-select"
+                                value={item.platform}
+                                onChange={(e) =>
+                                  changeSocialPlatform(
+                                    idx,
+                                    e.target.value as HeroSocialPlatform,
+                                  )
+                                }
+                              >
+                                {HERO_SOCIAL_PLATFORMS.map((p) => (
+                                  <option key={p} value={p}>
+                                    {HERO_SOCIAL_META[p].label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </td>
+                          <td style={{ minWidth: 110 }}>
+                            <input
+                              className="admin-input"
+                              maxLength={40}
+                              placeholder={meta.label}
+                              value={item.label}
+                              onChange={(e) =>
+                                updateSocial(idx, { label: e.target.value })
+                              }
+                            />
+                          </td>
+                          <td style={{ minWidth: 280 }}>
+                            {item.platform === "wechat" ? (
+                              <div
+                                style={{
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: 6,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 6,
+                                  }}
+                                >
+                                  {item.qrImage ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={item.qrImage}
+                                      alt="微信二维码预览"
+                                      style={{
+                                        width: 30,
+                                        height: 30,
+                                        objectFit: "cover",
+                                        border: "1px solid var(--border)",
+                                        borderRadius: 2,
+                                        flexShrink: 0,
+                                        background: "#fff",
+                                      }}
+                                    />
+                                  ) : null}
+                                  <input
+                                    className="admin-input admin-mono"
+                                    placeholder="微信二维码图片 URL（https://...）"
+                                    value={item.qrImage}
+                                    onChange={(e) =>
+                                      updateSocial(idx, {
+                                        qrImage: e.target.value,
+                                      })
+                                    }
+                                  />
+                                  <button
+                                    type="button"
+                                    className="admin-btn admin-btn-sm"
+                                    disabled={uploadingQrId === item.id}
+                                    onClick={() => {
+                                      socialQrTargetIdRef.current = item.id;
+                                      socialQrInputRef.current?.click();
+                                    }}
+                                  >
+                                    <ImagePlus size={12} />
+                                    <span>
+                                      {uploadingQrId === item.id
+                                        ? "上传中…"
+                                        : "上传"}
+                                    </span>
+                                  </button>
+                                </div>
+                                <input
+                                  className="admin-input"
+                                  maxLength={120}
+                                  placeholder={meta.placeholder}
+                                  value={item.qrNote}
+                                  onChange={(e) =>
+                                    updateSocial(idx, {
+                                      qrNote: e.target.value,
+                                    })
+                                  }
+                                />
+                              </div>
+                            ) : (
+                              <input
+                                className="admin-input admin-mono"
+                                placeholder={meta.placeholder}
+                                value={item.url}
+                                onChange={(e) =>
+                                  updateSocial(idx, { url: e.target.value })
+                                }
+                              />
+                            )}
+                          </td>
+                          <td
+                            style={{
+                              textAlign: "right",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            <div style={{ display: "inline-flex", gap: 4 }}>
+                              <button
+                                type="button"
+                                className="admin-btn admin-btn-sm"
+                                disabled={idx === 0}
+                                onClick={() => moveSocial(idx, -1)}
+                                aria-label="上移"
+                              >
+                                <ArrowUp size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="admin-btn admin-btn-sm"
+                                disabled={idx === heroSocials.length - 1}
+                                onClick={() => moveSocial(idx, 1)}
+                                aria-label="下移"
+                              >
+                                <ArrowDown size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="admin-btn admin-btn-sm admin-btn-danger"
+                                onClick={() => removeSocial(idx)}
+                                aria-label="删除"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <div className="admin-form-span-2">

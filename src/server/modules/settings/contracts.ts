@@ -53,20 +53,158 @@ const optionalHeroUrlSchema = z
     } catch {
       return false;
     }
-  }, "头像地址必须以 / 或 http(s):// 开头")
+  }, "图片地址必须以 / 或 http(s):// 开头")
   .default("");
 
-export const homeHeroSchema = z.object({
-  enabled: z.boolean().default(true),
-  kicker: z.string().trim().max(60).default("PERSONAL STUDY · 纸感书房"),
-  role: z.string().trim().max(80).default(""),
-  bio: z.string().trim().max(500).default(""),
-  avatar: optionalHeroUrlSchema,
-  location: z.string().trim().max(60).default(""),
-  status: z.string().trim().max(100).default(""),
-  email: z.string().trim().max(120).default(""),
-  tags: z.string().trim().max(200).default(""),
-});
+export const HERO_SOCIAL_PLATFORMS = [
+  "x",
+  "telegram",
+  "wechat",
+  "github",
+  "email",
+  "rss",
+  "bilibili",
+  "xiaohongshu",
+  "weibo",
+  "jike",
+  "youtube",
+  "linkedin",
+  "website",
+] as const;
+
+export type HeroSocialPlatform = (typeof HERO_SOCIAL_PLATFORMS)[number];
+
+export const heroSocialItemSchema = z
+  .object({
+    id: z.string().trim().min(1).max(40),
+    platform: z.enum(HERO_SOCIAL_PLATFORMS),
+    label: z.string().trim().max(40).default(""),
+    url: z.string().trim().max(2048).default(""),
+    qrImage: optionalHeroUrlSchema,
+    qrNote: z.string().trim().max(120).default(""),
+    enabled: z.boolean().default(true),
+  })
+  .superRefine((item, ctx) => {
+    if (!item.url) return;
+    if (item.platform === "email") {
+      const raw = item.url.replace(/^mailto:/i, "").trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "邮箱格式不正确，请填写如 hello@example.com",
+          path: ["url"],
+        });
+      }
+      return;
+    }
+    if (item.platform === "wechat") {
+      return;
+    }
+    if (item.url.startsWith("/")) return;
+    try {
+      const parsed = new URL(item.url);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "社交链接必须以 / 或 http(s):// 开头",
+          path: ["url"],
+        });
+      }
+    } catch {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "社交链接必须以 / 或 http(s):// 开头",
+        path: ["url"],
+      });
+    }
+  });
+
+export type HeroSocialItem = z.infer<typeof heroSocialItemSchema>;
+
+export const DEFAULT_HERO_SOCIALS: HeroSocialItem[] = [
+  {
+    id: "x",
+    platform: "x",
+    label: "X",
+    url: "",
+    qrImage: "",
+    qrNote: "",
+    enabled: true,
+  },
+  {
+    id: "telegram",
+    platform: "telegram",
+    label: "Telegram",
+    url: "",
+    qrImage: "",
+    qrNote: "",
+    enabled: true,
+  },
+  {
+    id: "wechat",
+    platform: "wechat",
+    label: "微信",
+    url: "",
+    qrImage: "",
+    qrNote: "",
+    enabled: true,
+  },
+  {
+    id: "github",
+    platform: "github",
+    label: "GitHub",
+    url: "",
+    qrImage: "",
+    qrNote: "",
+    enabled: true,
+  },
+  {
+    id: "email",
+    platform: "email",
+    label: "邮箱",
+    url: "",
+    qrImage: "",
+    qrNote: "",
+    enabled: true,
+  },
+  {
+    id: "rss",
+    platform: "rss",
+    label: "RSS 订阅",
+    url: "/rss.xml",
+    qrImage: "",
+    qrNote: "",
+    enabled: true,
+  },
+];
+
+export const homeHeroSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    kicker: z.string().trim().max(60).default("PERSONAL STUDY · 纸感书房"),
+    role: z.string().trim().max(80).default(""),
+    bio: z.string().trim().max(500).default(""),
+    avatar: optionalHeroUrlSchema,
+    location: z.string().trim().max(60).default(""),
+    status: z.string().trim().max(100).default(""),
+    email: z.string().trim().max(120).default(""),
+    tags: z.string().trim().max(200).default(""),
+    socials: z.array(heroSocialItemSchema).max(16).optional(),
+  })
+  .transform((data) => {
+    const socials =
+      data.socials !== undefined
+        ? data.socials
+        : DEFAULT_HERO_SOCIALS.map((item) =>
+            item.platform === "email" && data.email
+              ? { ...item, url: data.email }
+              : { ...item },
+          );
+    return {
+      ...data,
+      socials,
+    };
+  });
 
 export type HomeHeroConfig = z.infer<typeof homeHeroSchema>;
 
@@ -80,6 +218,7 @@ export const DEFAULT_HOME_HERO: HomeHeroConfig = {
   status: "",
   email: "",
   tags: "",
+  socials: DEFAULT_HERO_SOCIALS,
 };
 
 export const DEFAULT_NAV_TABS: NavTabItem[] = [

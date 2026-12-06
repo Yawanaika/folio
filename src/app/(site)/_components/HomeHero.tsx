@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { HomeHeroConfig } from "@/server/modules/settings/contracts";
+import { createPortal } from "react-dom";
+import { HERO_SOCIAL_META, SocialIconSvg } from "@/components/SocialIconSvg";
+import type {
+  HeroSocialItem,
+  HomeHeroConfig,
+} from "@/server/modules/settings/contracts";
 
 export interface HomeHeroProps {
   title: string;
@@ -24,6 +29,32 @@ function splitTags(raw: string): string[] {
     .slice(0, 8);
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback to execCommand below
+  }
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    textarea.style.pointerEvents = "none";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function HomeHero({
   title,
   subtitle,
@@ -35,11 +66,76 @@ export function HomeHero({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const compactRef = useRef<HTMLDivElement | null>(null);
   const rangeRef = useRef(0);
+  const copyTimerRef = useRef<number | null>(null);
+  const qrCopyTimerRef = useRef<number | null>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [qrModal, setQrModal] = useState<HeroSocialItem | null>(null);
+  const [copiedQrNote, setCopiedQrNote] = useState(false);
+  const [copiedSocialId, setCopiedSocialId] = useState<string | null>(null);
 
   const focusTags = useMemo(() => splitTags(hero.tags), [hero.tags]);
   const bioText = hero.bio.trim() || subtitle;
   const monogram = (author.trim() || title.trim() || "F").slice(0, 1);
+
+  const visibleSocials = useMemo(
+    () =>
+      (hero.socials ?? []).filter((item) => {
+        if (!item.enabled) return false;
+        if (item.platform === "wechat") {
+          return Boolean(item.qrImage.trim() || item.qrNote.trim());
+        }
+        return Boolean(item.url.trim());
+      }),
+    [hero.socials],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (qrCopyTimerRef.current) window.clearTimeout(qrCopyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!qrModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setQrModal(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [qrModal]);
+
+  async function onCopyQrNote(text: string) {
+    const ok = await copyTextToClipboard(text);
+    if (!ok) return;
+    setCopiedQrNote(true);
+    if (qrCopyTimerRef.current) window.clearTimeout(qrCopyTimerRef.current);
+    qrCopyTimerRef.current = window.setTimeout(() => {
+      setCopiedQrNote(false);
+      qrCopyTimerRef.current = null;
+    }, 1800);
+  }
+
+  async function onCopySocialValue(item: HeroSocialItem) {
+    const raw = item.url.trim();
+    const copyValue =
+      item.platform === "email"
+        ? raw.replace(/^mailto:/i, "").trim()
+        : raw.startsWith("/")
+          ? `${window.location.origin}${raw}`
+          : raw;
+    if (!copyValue) return;
+    const ok = await copyTextToClipboard(copyValue);
+    if (!ok) return;
+    setCopiedSocialId(item.id);
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedSocialId(null);
+      copyTimerRef.current = null;
+    }, 1800);
+  }
 
   useEffect(() => {
     if (!hero.enabled) return;
@@ -124,121 +220,276 @@ export function HomeHero({
   }
 
   return (
-    <section
-      ref={shellRef}
-      className="home-hero-shell"
-      data-collapsed={collapsed ? "true" : "false"}
-      aria-label="个人书房封面"
-    >
-      <div ref={stageRef} className="home-hero-stage">
-        {/* Expanded Fullscreen Personal Showcase */}
-        <div className="home-hero-expanded" aria-hidden={collapsed}>
-          <div className="home-hero-grid">
-            <div className="home-hero-primary">
-              <h1 className="home-hero-title">
-                <span>{title}</span>
-                <span className="home-hero-title-dot" aria-hidden="true" />
-              </h1>
+    <>
+      <section
+        ref={shellRef}
+        className="home-hero-shell"
+        data-collapsed={collapsed ? "true" : "false"}
+        aria-label="个人书房封面"
+      >
+        <div ref={stageRef} className="home-hero-stage">
+          {/* Expanded Fullscreen Personal Showcase */}
+          <div className="home-hero-expanded" aria-hidden={collapsed}>
+            <div className="home-hero-grid">
+              <div className="home-hero-primary">
+                <h1 className="home-hero-title">
+                  <span>{title}</span>
+                  <span className="home-hero-title-dot" aria-hidden="true" />
+                </h1>
 
-              {hero.role ? (
-                <p className="home-hero-role">{hero.role}</p>
-              ) : null}
+                {hero.role ? (
+                  <p className="home-hero-role">{hero.role}</p>
+                ) : null}
 
-              <p className="home-hero-bio">{bioText}</p>
+                <p className="home-hero-bio">{bioText}</p>
 
-              {focusTags.length > 0 ? (
-                <p className="home-hero-tags" aria-label="关注方向">
-                  {focusTags.join(" · ")}
-                </p>
-              ) : null}
+                {focusTags.length > 0 ? (
+                  <p className="home-hero-tags" aria-label="关注方向">
+                    {focusTags.join(" · ")}
+                  </p>
+                ) : null}
 
-              <div className="home-hero-actions">
-                <button
-                  type="button"
-                  className="home-hero-enter-btn"
-                  onClick={scrollToContent}
-                >
-                  <span>进入书房阅读</span>
-                  <span aria-hidden="true">↓</span>
-                </button>
+                <div className="home-hero-actions">
+                  <button
+                    type="button"
+                    className="home-hero-enter-btn"
+                    onClick={scrollToContent}
+                  >
+                    <span>进入书房阅读</span>
+                    <span aria-hidden="true">↓</span>
+                  </button>
 
-                <nav className="home-hero-links" aria-label="快捷入口">
-                  <Link href="/about" className="home-hero-link">
-                    关于我 →
-                  </Link>
-                  <Link href="/projects" className="home-hero-link">
-                    项目展示 →
-                  </Link>
-                  {hero.email ? (
-                    <a href={`mailto:${hero.email}`} className="home-hero-link">
-                      联系邮箱 ↗
-                    </a>
-                  ) : null}
-                </nav>
+                  <nav className="home-hero-links" aria-label="快捷入口">
+                    <Link href="/about" className="home-hero-link">
+                      关于我 →
+                    </Link>
+                    <Link href="/projects" className="home-hero-link">
+                      项目展示 →
+                    </Link>
+                  </nav>
+                </div>
               </div>
-            </div>
 
-            <aside className="home-hero-card-wrap" aria-label="个人信息名片">
-              <div className="home-hero-card">
-                <div className="home-hero-card-head">
-                  <div className="home-hero-avatar-box">
-                    {hero.avatar ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={hero.avatar}
-                        alt={author || title}
-                        className="home-hero-avatar-img"
-                      />
-                    ) : (
-                      <span className="home-hero-monogram" aria-hidden="true">
-                        {monogram}
-                      </span>
-                    )}
-                  </div>
-                  <div className="home-hero-card-ident">
-                    <div className="home-hero-card-name">{author || title}</div>
-                    <div className="home-hero-card-sub">
-                      {hero.role || "书房主理人"}
+              <aside className="home-hero-card-wrap" aria-label="个人信息名片">
+                <div className="home-hero-card">
+                  <div className="home-hero-card-head">
+                    <div className="home-hero-avatar-box">
+                      {hero.avatar ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={hero.avatar}
+                          alt={author || title}
+                          className="home-hero-avatar-img"
+                        />
+                      ) : (
+                        <span className="home-hero-monogram" aria-hidden="true">
+                          {monogram}
+                        </span>
+                      )}
                     </div>
+                    <div className="home-hero-card-ident">
+                      <div className="home-hero-card-name">
+                        {author || title}
+                      </div>
+                      <div className="home-hero-card-sub">
+                        {hero.role || "书房主理人"}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="home-hero-card-body">
+                    <dl className="home-hero-ledger">
+                      {hero.location ? (
+                        <div className="home-hero-ledger-row">
+                          <dt>坐标</dt>
+                          <dd>{hero.location}</dd>
+                        </div>
+                      ) : null}
+                      {hero.status ? (
+                        <div className="home-hero-ledger-row">
+                          <dt>近况</dt>
+                          <dd>{hero.status}</dd>
+                        </div>
+                      ) : null}
+                      <div className="home-hero-ledger-row">
+                        <dt>馆藏</dt>
+                        <dd className="home-hero-ledger-nums">
+                          {stats.posts} 篇长文 · {stats.notes} 篇花园
+                          {stats.projects > 0 ? ` · ${stats.projects} 个项目` : ""}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {visibleSocials.length > 0 ? (
+                      <nav className="home-hero-socials" aria-label="社交地址">
+                        {visibleSocials.map((item) => {
+                          const meta = HERO_SOCIAL_META[item.platform];
+                          const displayLabel = item.label.trim() || meta.label;
+
+                          if (item.platform === "wechat") {
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className="home-hero-social-btn"
+                                onClick={() => {
+                                  setCopiedQrNote(false);
+                                  setQrModal(item);
+                                }}
+                                aria-label={`${displayLabel}（点击查看二维码）`}
+                                title={`${displayLabel}（点击查看二维码）`}
+                                data-tip={displayLabel}
+                              >
+                                <SocialIconSvg platform={item.platform} size={16} />
+                              </button>
+                            );
+                          }
+
+                          if (
+                            item.platform === "email" ||
+                            item.platform === "rss"
+                          ) {
+                            const isEmail = item.platform === "email";
+                            const displayTarget = isEmail
+                              ? item.url.trim().replace(/^mailto:/i, "")
+                              : item.url.trim();
+                            const isCopied = copiedSocialId === item.id;
+                            const copiedTip = isEmail
+                              ? "已复制邮箱"
+                              : "已复制 RSS";
+                            const idleTip = isEmail ? "复制邮箱" : "复制 RSS";
+
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className="home-hero-social-btn"
+                                data-copied={isCopied ? "true" : undefined}
+                                onClick={() => void onCopySocialValue(item)}
+                                aria-label={`${displayLabel}：${displayTarget}（点击复制）`}
+                                title={`${displayTarget}（点击复制）`}
+                                data-tip={isCopied ? copiedTip : idleTip}
+                              >
+                                {isCopied ? (
+                                  <svg
+                                    width={15}
+                                    height={15}
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth={2.2}
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    aria-hidden="true"
+                                  >
+                                    <polyline points="20 6 9 17 4 12" />
+                                  </svg>
+                                ) : (
+                                  <SocialIconSvg
+                                    platform={item.platform}
+                                    size={16}
+                                  />
+                                )}
+                              </button>
+                            );
+                          }
+
+                          return (
+                            <a
+                              key={item.id}
+                              href={item.url.trim()}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="home-hero-social-btn"
+                              aria-label={displayLabel}
+                              title={displayLabel}
+                              data-tip={displayLabel}
+                            >
+                              <SocialIconSvg platform={item.platform} size={16} />
+                            </a>
+                          );
+                        })}
+                      </nav>
+                    ) : null}
                   </div>
                 </div>
+              </aside>
+            </div>
+          </div>
 
-                <dl className="home-hero-ledger">
-                  {hero.location ? (
-                    <div className="home-hero-ledger-row">
-                      <dt>坐标</dt>
-                      <dd>{hero.location}</dd>
-                    </div>
-                  ) : null}
-                  {hero.status ? (
-                    <div className="home-hero-ledger-row">
-                      <dt>近况</dt>
-                      <dd>{hero.status}</dd>
-                    </div>
-                  ) : null}
-                  <div className="home-hero-ledger-row">
-                    <dt>馆藏</dt>
-                    <dd className="home-hero-ledger-nums">
-                      {stats.posts} 篇长文 · {stats.notes} 篇花园
-                      {stats.projects > 0 ? ` · ${stats.projects} 个项目` : ""}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            </aside>
+          {/* Compact Collapsed Masthead (Matches exact .spread-intro layout) */}
+          <div
+            ref={compactRef}
+            className="home-hero-compact"
+            aria-hidden={!collapsed}
+          >
+            <div className="spread-title">{title}</div>
+            <p className="spread-colophon">{subtitle}</p>
           </div>
         </div>
+      </section>
 
-        {/* Compact Collapsed Masthead (Matches exact .spread-intro layout) */}
-        <div
-          ref={compactRef}
-          className="home-hero-compact"
-          aria-hidden={!collapsed}
-        >
-          <div className="spread-title">{title}</div>
-          <p className="spread-colophon">{subtitle}</p>
-        </div>
-      </div>
-    </section>
+      {qrModal && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className="social-qr-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="social-qr-title"
+              onClick={() => setQrModal(null)}
+            >
+              <div
+                className="social-qr-dialog"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="social-qr-head">
+                  <div className="social-qr-title-wrap">
+                    <SocialIconSvg platform={qrModal.platform} size={16} />
+                    <h2 id="social-qr-title" className="social-qr-title">
+                      {qrModal.label.trim() ||
+                        HERO_SOCIAL_META[qrModal.platform].label}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    className="social-qr-close"
+                    onClick={() => setQrModal(null)}
+                    aria-label="关闭二维码弹窗"
+                  >
+                    关闭
+                  </button>
+                </div>
+
+                {qrModal.qrImage ? (
+                  <div className="social-qr-frame">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={qrModal.qrImage}
+                      alt={`${qrModal.label.trim() || "微信"}二维码`}
+                      className="social-qr-img"
+                    />
+                  </div>
+                ) : null}
+
+                {qrModal.qrNote ? (
+                  <div className="social-qr-note-row">
+                    <p className="social-qr-note">{qrModal.qrNote}</p>
+                    <button
+                      type="button"
+                      className="social-qr-copy"
+                      onClick={() => void onCopyQrNote(qrModal.qrNote)}
+                    >
+                      {copiedQrNote ? "已复制" : "复制"}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="social-qr-hint">请使用微信扫一扫添加联系</p>
+                )}
+              </div>
+            </div>,
+            document.querySelector(".site-root") ?? document.body,
+          )
+        : null}
+    </>
   );
 }
