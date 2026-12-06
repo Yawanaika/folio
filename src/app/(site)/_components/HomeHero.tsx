@@ -199,8 +199,17 @@ export function HomeHero({
         shell.style.setProperty("--site-header-h", `${headerHeight}px`);
       }
 
-      const p = y / range;
-      const stageHeight = Math.max(compactHeight, shellHeight - y);
+      const maxScroll = Math.max(
+        1,
+        document.documentElement.scrollHeight - window.innerHeight,
+      );
+      const effectiveRange = Math.max(1, Math.min(range, maxScroll));
+      rangeRef.current = effectiveRange;
+      const p = Math.min(1, y / effectiveRange);
+      const stageHeight = Math.max(
+        compactHeight,
+        shellHeight - Math.round(p * range),
+      );
 
       shell.style.setProperty("--hero-p", p.toFixed(4));
       stage.style.setProperty("--hero-stage-h", `${stageHeight}px`);

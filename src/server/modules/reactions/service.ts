@@ -1,9 +1,29 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
-import { likeRecord, post, postView } from "@/server/db/schema";
+import {
+  likeRecord,
+  post,
+  postView,
+  siteMetric,
+  siteVisit,
+} from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
-import type { LikeResult, ViewResult } from "./contracts";
+import type {
+  LikeResult,
+  SiteViewRecordResult,
+  SiteViewsStats,
+  ViewResult,
+} from "./contracts";
+
+const TOTAL_VIEWS_METRIC_KEY = "total_views";
+
+function normalizeVisitPath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed.startsWith("/")) return "/";
+  const clean = trimmed.split("?")[0]?.split("#")[0] || "/";
+  return clean.slice(0, 200);
+}
 
 function utcDayKey(date = new Date()): string {
   return date.toISOString().slice(0, 10);
@@ -141,6 +161,91 @@ export function createReactionsService(db: AppDatabase) {
           .where(eq(post.id, target.id))
           .get();
         return { likes: current?.likes ?? target.likes, liked: false };
+      });
+    },
+
+    getSiteViewStats(now = new Date()): SiteViewsStats {
+      const day = utcDayKey(now);
+      const metric = db
+        .select({ value: siteMetric.value })
+        .from(siteMetric)
+        .where(eq(siteMetric.key, TOTAL_VIEWS_METRIC_KEY))
+        .get();
+      const todayRow = db
+        .select({ total: count() })
+        .from(siteVisit)
+        .where(eq(siteVisit.day, day))
+        .get();
+
+      return {
+        totalViews: metric?.value ?? 0,
+        todayViews: todayRow?.total ?? 0,
+      };
+    },
+
+    /**
+     * Records at most one site pageview per (path, visitorKey, UTC day)
+     * and atomically increments the site-wide total_views counter.
+     */
+    recordSiteView(
+      rawPath: string,
+      visitorKey: string,
+      now = new Date(),
+    ): SiteViewRecordResult {
+      const path = normalizeVisitPath(rawPath);
+      const day = utcDayKey(now);
+
+      return db.transaction((tx) => {
+        const inserted = tx
+          .insert(siteVisit)
+          .values({
+            path,
+            visitorKey,
+            day,
+            createdAt: now,
+          })
+          .onConflictDoNothing()
+          .run();
+
+        let totalViews: number = 0;
+        if (inserted.changes > 0) {
+          const updated = tx
+            .insert(siteMetric)
+            .values({
+              key: TOTAL_VIEWS_METRIC_KEY,
+              value: 1,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: siteMetric.key,
+              set: {
+                value: sql`${siteMetric.value} + 1`,
+                updatedAt: now,
+              },
+            })
+            .returning({ value: siteMetric.value })
+            .get();
+          totalViews = updated?.value ?? 1;
+        } else {
+          const existing = tx
+            .select({ value: siteMetric.value })
+            .from(siteMetric)
+            .where(eq(siteMetric.key, TOTAL_VIEWS_METRIC_KEY))
+            .get();
+          totalViews = existing?.value ?? 0;
+        }
+
+        const todayRow = tx
+          .select({ total: count() })
+          .from(siteVisit)
+          .where(eq(siteVisit.day, day))
+          .get();
+
+        return {
+          totalViews,
+          todayViews: todayRow?.total ?? 0,
+          counted: inserted.changes > 0,
+        };
       });
     },
   };

@@ -5,6 +5,7 @@ import { getAuditService } from "@/server/modules/audit";
 import { getImagebedService } from "@/server/modules/imagebed";
 import { getMediaService } from "@/server/modules/media";
 import { getPostsService } from "@/server/modules/posts";
+import { getReactionsService } from "@/server/modules/reactions";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,7 @@ const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
 export default function AdminDashboardPage() {
   const postsService = getPostsService();
   const stats = postsService.getDashboardStats();
+  const siteViews = getReactionsService().getSiteViewStats();
   const recentPosts = postsService.listAdmin({ page: 1, size: 8 });
   const mediaTotal = getMediaService().list({ page: 1, size: 1 }).total;
   const imagebed = getImagebedService().getSettings();
@@ -80,7 +82,16 @@ export default function AdminDashboardPage() {
           </div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-label">阅读 / 点赞</div>
+          <div className="admin-stat-label">全站浏览量</div>
+          <div className="admin-stat-value">
+            {siteViews.totalViews.toLocaleString()}
+          </div>
+          <div className="admin-stat-hint">
+            今日新增 {siteViews.todayViews.toLocaleString()} 次访问
+          </div>
+        </div>
+        <div className="admin-stat-card">
+          <div className="admin-stat-label">文章阅读 / 点赞</div>
           <div className="admin-stat-value">
             {stats.totalViews.toLocaleString()}
           </div>

@@ -242,6 +242,38 @@ export function SiteHeader({
     };
   }, [activeDropdown]);
 
+  // Sync with OS prefers-color-scheme changes if user hasn't manually pinned a theme
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const onChange = (e: MediaQueryListEvent) => {
+      try {
+        const stored = window.localStorage.getItem("folio-theme");
+        if (stored === "light" || stored === "dark") return;
+      } catch {
+        // Ignore storage read errors
+      }
+      document.documentElement.dataset.theme = e.matches ? "dark" : "light";
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  function toggleTheme() {
+    const current = document.documentElement.dataset.theme;
+    const isDark =
+      current === "dark" ||
+      (!current &&
+        window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    const next = isDark ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try {
+      window.localStorage.setItem("folio-theme", next);
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+
   function openHover(key: DropdownKey) {
     setOpenState((prev) => {
       if (prev && prev.key === key && prev.path === pathname && prev.pinned) {
@@ -564,14 +596,41 @@ export function SiteHeader({
             </div>
           ) : null}
 
-          {searchTab ? (
-            <Link
-              href={searchTab.href}
-              className={`site-nav-search-btn${searchActive ? " active" : ""}`}
-              aria-label="搜索（⌘K）"
-              title="搜索（⌘K）"
+          <div className="site-nav-tools">
+            {searchTab ? (
+              <Link
+                href={searchTab.href}
+                className={`site-nav-search-btn${searchActive ? " active" : ""}`}
+                aria-label="搜索（⌘K）"
+                title="搜索（⌘K）"
+              >
+                <svg
+                  width={15}
+                  height={15}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.8-3.8" />
+                </svg>
+                <kbd className="site-nav-kbd">⌘K</kbd>
+              </Link>
+            ) : null}
+
+            <button
+              type="button"
+              className="site-nav-theme-btn"
+              onClick={toggleTheme}
+              aria-label="切换亮色或暗色模式"
+              title="切换亮色 / 暗色模式"
             >
               <svg
+                className="theme-icon-moon"
                 width={15}
                 height={15}
                 viewBox="0 0 24 24"
@@ -582,12 +641,32 @@ export function SiteHeader({
                 strokeLinejoin="round"
                 aria-hidden="true"
               >
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-3.8-3.8" />
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
               </svg>
-              <kbd className="site-nav-kbd">⌘K</kbd>
-            </Link>
-          ) : null}
+              <svg
+                className="theme-icon-sun"
+                width={15}
+                height={15}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2" />
+                <path d="M12 20v2" />
+                <path d="m4.93 4.93 1.41 1.41" />
+                <path d="m17.66 17.66 1.41 1.41" />
+                <path d="M2 12h2" />
+                <path d="M20 12h2" />
+                <path d="m6.34 17.66-1.41 1.41" />
+                <path d="m19.07 4.93-1.41 1.41" />
+              </svg>
+            </button>
+          </div>
         </nav>
       </div>
     </header>

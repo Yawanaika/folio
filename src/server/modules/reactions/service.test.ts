@@ -63,6 +63,35 @@ describe("reactions service (deduplicated views & likes)", () => {
         likes: 0,
         liked: false,
       });
+
+      // Site-wide pageview tracking (deduplicated per path + visitor + day)
+      expect(reactions.getSiteViewStats(day1)).toEqual({
+        totalViews: 0,
+        todayViews: 0,
+      });
+      expect(reactions.recordSiteView("/", "v1", day1)).toEqual({
+        totalViews: 1,
+        todayViews: 1,
+        counted: true,
+      });
+      // Duplicate visit on same path + same day is ignored
+      expect(reactions.recordSiteView("/", "v1", day1)).toEqual({
+        totalViews: 1,
+        todayViews: 1,
+        counted: false,
+      });
+      // Different path by same visitor on same day counts
+      expect(reactions.recordSiteView("/posts?page=1", "v1", day1)).toEqual({
+        totalViews: 2,
+        todayViews: 2,
+        counted: true,
+      });
+      // Same path on next day counts and resets todayViews
+      expect(reactions.recordSiteView("/", "v1", day2)).toEqual({
+        totalViews: 3,
+        todayViews: 1,
+        counted: true,
+      });
     } finally {
       sqlite.close();
     }

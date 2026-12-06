@@ -6,6 +6,7 @@ import {
   DEFAULT_EXTERNAL_LINKS_MENU_CONFIG,
   type PublicExternalLinksView,
 } from "@/server/modules/external-links/contracts";
+import { getReactionsService } from "@/server/modules/reactions";
 import { getSettingsService } from "@/server/modules/settings";
 import {
   DEFAULT_HOME_HERO,
@@ -45,6 +46,14 @@ function loadExternalLinks(): PublicExternalLinksView {
   }
 }
 
+function loadSiteTotalViews(): number {
+  try {
+    return getReactionsService().getSiteViewStats().totalViews;
+  } catch {
+    return 0;
+  }
+}
+
 export async function generateMetadata(): Promise<Metadata> {
   const settings = loadSiteInfo();
   const siteUrl = getPublicSiteUrl();
@@ -61,6 +70,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function SiteLayout({ children }: { children: ReactNode }) {
   const settings = loadSiteInfo();
   const externalLinks = loadExternalLinks();
+  const initialTotalViews = loadSiteTotalViews();
 
   return (
     <div className="site-root">
@@ -79,6 +89,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
           title={settings.title}
           author={settings.author}
           navTabs={settings.navTabs}
+          initialTotalViews={initialTotalViews}
         />
       </MusicPlayerProvider>
     </div>

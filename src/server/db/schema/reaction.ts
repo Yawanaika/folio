@@ -5,7 +5,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
-import { createdAt } from "./columns";
+import { createdAt, updatedAt } from "./columns";
 import { post } from "./post";
 
 export type LikeTargetType = "post";
@@ -55,3 +55,34 @@ export const postView = sqliteTable(
     index("idx_post_view_day").on(t.day),
   ],
 );
+
+/**
+ * Deduplicates site-wide page visits per (path, visitorKey, UTC day).
+ */
+export const siteVisit = sqliteTable(
+  "site_visit",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    path: text("path").notNull(),
+    visitorKey: text("visitor_key").notNull(),
+    day: text("day").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("uq_site_visit_path_visitor_day").on(
+      t.path,
+      t.visitorKey,
+      t.day,
+    ),
+    index("idx_site_visit_day").on(t.day),
+  ],
+);
+
+/**
+ * Atomic counters for site-wide metrics (e.g. total_views).
+ */
+export const siteMetric = sqliteTable("site_metric", {
+  key: text("key").primaryKey(),
+  value: integer("value").notNull().default(0),
+  updatedAt: updatedAt(),
+});

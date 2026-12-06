@@ -1,4 +1,8 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import {
   splitSiteNavTabs,
   type NavTabItem,
@@ -8,12 +12,56 @@ export function SiteFooter({
   title,
   author,
   navTabs,
+  initialTotalViews,
 }: {
   title: string;
   author: string;
   navTabs: NavTabItem[];
+  initialTotalViews: number;
 }) {
+  const pathname = usePathname();
+  const [totalViews, setTotalViews] = useState(initialTotalViews);
+  const trackedPathsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!pathname || pathname.startsWith("/admin")) return;
+    if (trackedPathsRef.current.has(pathname)) return;
+    trackedPathsRef.current.add(pathname);
+
+    let cancelled = false;
+    void fetch("/api/stats/views", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: pathname }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          payload: {
+            totalViews?: number;
+            data?: { totalViews?: number };
+          } | null,
+        ) => {
+          const nextTotal =
+            typeof payload?.totalViews === "number"
+              ? payload.totalViews
+              : payload?.data?.totalViews;
+          if (!cancelled && typeof nextTotal === "number") {
+            setTotalViews(nextTotal);
+          }
+        },
+      )
+      .catch(() => {
+        // Ignore transient network errors for passive analytics
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname]);
+
   const year = new Date().getFullYear();
+  const displayOwner = author.trim() || title.trim() || "Folio";
   const { moreTabs } = splitSiteNavTabs(navTabs);
   const hasRss = moreTabs.some((t) => t.href === "/rss.xml");
   const hasAdmin = moreTabs.some((t) => t.href === "/admin");
@@ -21,8 +69,19 @@ export function SiteFooter({
   return (
     <footer className="site-footer">
       <div className="site-footer-inner">
-        <div>
-          © {year} {author} · {title}
+        <div className="site-footer-meta">
+          <span>
+            © {year} {displayOwner}
+          </span>
+          <span className="site-footer-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className="site-footer-views">
+            浏览量{" "}
+            <span className="site-footer-views-num">
+              {totalViews.toLocaleString()}
+            </span>
+          </span>
         </div>
         <div className="site-footer-links">
           {moreTabs.map((item) => {
