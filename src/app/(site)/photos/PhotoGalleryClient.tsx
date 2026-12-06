@@ -77,7 +77,7 @@ export function PhotoGalleryClient({
 
       {visiblePhotos.length === 0 ? (
         <div className="empty-sheet">
-          影集尚在整理中，暂无公开照片。你可以在后台「照片墙」创建相册并上传作品。
+          影集尚在整理中，暂无公开照片。
         </div>
       ) : (
         <div className="photo-masonry">

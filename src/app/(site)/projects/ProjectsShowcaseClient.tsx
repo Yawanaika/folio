@@ -77,7 +77,7 @@ export function ProjectsShowcaseClient({ items }: { items: ProjectDto[] }) {
   if (items.length === 0) {
     return (
       <div className="empty-sheet">
-        项目目录尚在整理中
+        项目目录尚在整理中。
       </div>
     );
   }
