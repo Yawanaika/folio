@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import {
   ArrowDown,
@@ -48,6 +49,7 @@ export function SettingsClient({
   initialSite,
   initialImagebed,
 }: SettingsClientProps) {
+  const router = useRouter();
   const faviconInputRef = useRef<HTMLInputElement | null>(null);
   const heroAvatarInputRef = useRef<HTMLInputElement | null>(null);
   const socialQrInputRef = useRef<HTMLInputElement | null>(null);
@@ -152,6 +154,7 @@ export function SettingsClient({
         },
       });
       setNotice({ type: "ok", text: "站点信息与浏览器标签页设置已保存" });
+      router.refresh();
     } catch (err) {
       setNotice({
         type: "error",
@@ -310,6 +313,7 @@ export function SettingsClient({
       });
       setHeroSocials(cleanedSocials);
       setNotice({ type: "ok", text: "首页全屏个人名片、艺术签名与社交地址已保存并生效" });
+      router.refresh();
     } catch (err) {
       setNotice({
         type: "error",

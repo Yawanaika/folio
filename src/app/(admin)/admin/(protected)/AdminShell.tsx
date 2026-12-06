@@ -19,13 +19,17 @@ import {
   ScrollText,
   Settings,
 } from "lucide-react";
+import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { adminApi } from "@/lib/admin-api";
+import type { HeroSignatureConfig } from "@/server/modules/settings/contracts";
 
 interface AdminShellProps {
   user: {
     username: string;
     displayName: string;
   };
+  siteTitle: string;
+  signature: HeroSignatureConfig;
   children: ReactNode;
 }
 
@@ -43,10 +47,18 @@ const NAV_ITEMS = [
   { href: "/admin/audit", label: "审计日志", icon: ScrollText, exact: false },
 ] as const;
 
-export function AdminShell({ user, children }: AdminShellProps) {
+export function AdminShell({
+  user,
+  siteTitle,
+  signature,
+  children,
+}: AdminShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [loggingOut, setLoggingOut] = useState(false);
+  const brandStrokeWidth = Number(
+    Math.max(signature.strokeWidth, 3.6).toFixed(2),
+  );
 
   async function onLogout() {
     setLoggingOut(true);
@@ -63,9 +75,21 @@ export function AdminShell({ user, children }: AdminShellProps) {
     <div className="admin-shell">
       <aside className="admin-sidebar">
         <div className="admin-brand">
-          <Link href="/admin" className="admin-brand-title">
-            <span>Folio</span>
-            <span className="admin-brand-dot" aria-hidden="true" />
+          <Link
+            href="/admin"
+            className="admin-brand-title"
+            aria-label={`${siteTitle} 管理后台`}
+          >
+            <span className="admin-sr-only">{siteTitle}</span>
+            <HeroSignatureSvg
+              text={siteTitle}
+              config={signature}
+              mode="full"
+              strokeWidthOverride={brandStrokeWidth}
+              animateOverride={false}
+              decorative
+              className="admin-brand-sig-svg"
+            />
           </Link>
           <span className="admin-brand-tag">编辑部</span>
         </div>

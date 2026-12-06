@@ -107,7 +107,7 @@ export function SiteFooter({
             );
           })}
           {!hasRss ? <Link href="/rss.xml">RSS</Link> : null}
-          {!hasAdmin ? <Link href="/admin">后台</Link> : null}
+          {!hasAdmin ? <Link href="/admin">编辑部</Link> : null}
         </div>
       </div>
     </footer>

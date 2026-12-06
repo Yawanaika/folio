@@ -122,7 +122,7 @@ export function HeroSignatureWorkshop({
               checked={value.enabled}
               onChange={(e) => patch({ enabled: e.target.checked }, e.target.checked)}
             />
-            <span>首页艺术签名 SVG（替代首屏衬线文字标题，保留语义化 h1）</span>
+            <span>首页艺术签名 SVG（取自 页面报头标题）</span>
           </label>
           <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 3 }}>
             签名文本实时取自下方「页面报头标题（Masthead）」（当前：<strong style={{ color: "var(--ink)" }}>{effectiveTitle}</strong>），使用 <code className="admin-mono">stroke=&quot;currentColor&quot;</code>，视觉高度自动约束为衬线标题的 1.2–1.5 倍。

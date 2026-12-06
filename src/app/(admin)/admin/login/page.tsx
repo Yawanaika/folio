@@ -1,15 +1,41 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { getAdminSession } from "@/server/auth/guard";
+import { getSettingsService } from "@/server/modules/settings";
+import {
+  DEFAULT_HERO_SIGNATURE,
+  type HeroSignatureConfig,
+} from "@/server/modules/settings/contracts";
 import { LoginForm } from "./LoginForm";
 
 export const dynamic = "force-dynamic";
+
+function loadAdminBrand(): { title: string; signature: HeroSignatureConfig } {
+  try {
+    const settings = getSettingsService().getPublic();
+    return {
+      title: settings.title,
+      signature: settings.hero.signature,
+    };
+  } catch {
+    return {
+      title: "Folio",
+      signature: DEFAULT_HERO_SIGNATURE,
+    };
+  }
+}
 
 export default async function AdminLoginPage() {
   const session = await getAdminSession();
   if (session) {
     redirect("/admin");
   }
+
+  const brand = loadAdminBrand();
+  const brandStrokeWidth = Number(
+    Math.max(brand.signature.strokeWidth, 3.6).toFixed(2),
+  );
 
   return (
     <div className="admin-login-wrap">
@@ -24,13 +50,26 @@ export default async function AdminLoginPage() {
           <div
             style={{
               display: "flex",
-              alignItems: "baseline",
+              alignItems: "center",
               justifyContent: "space-between",
+              gap: 12,
             }}
           >
-            <h1 className="admin-brand-title" style={{ margin: 0 }}>
-              <span>Folio</span>
-              <span className="admin-brand-dot" aria-hidden="true" />
+            <h1
+              className="admin-brand-title"
+              style={{ margin: 0 }}
+              aria-label={brand.title}
+            >
+              <span className="admin-sr-only">{brand.title}</span>
+              <HeroSignatureSvg
+                text={brand.title}
+                config={brand.signature}
+                mode="full"
+                strokeWidthOverride={brandStrokeWidth}
+                animateOverride={false}
+                decorative
+                className="admin-brand-sig-svg"
+              />
             </h1>
             <span className="admin-brand-tag">书房编辑部</span>
           </div>
