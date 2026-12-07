@@ -1,32 +1,71 @@
 # Folio
 
-极简、快速的个人博客与数字花园（Personal Blog & Digital Garden）。
-采用 **全栈 TypeScript + Next.js App Router 单进程单体 + SQLite 3 (WAL / FTS5) + 自建 CloudFlare-ImgBed 图床** 架构，前台采用「杂志排版 / 纸感书房」视觉设计，与管理后台样式完全隔离。
+极简、快速的个人站点与数字花园：博客长文、演化笔记、项目展示、照片墙、音乐歌单与友链，全部跑在一个 Node 进程里。
 
-架构设计文档见 [`docs/architecture.md`](./docs/architecture.md)。
+采用 **全栈 TypeScript + Next.js App Router 单进程单体 + SQLite 3 (WAL / FTS5) + 自建 CloudFlare-ImgBed 图床**。
+前台是「杂志排版 / 纸感书房」视觉，管理后台是独立的「纸质编辑台」设计系统，两套样式（`site.css` / `admin.css`）完全隔离。
+
+架构设计见 [`docs/architecture.md`](./docs/architecture.md)，部署与镜像发布见 [`docs/deployment.md`](./docs/deployment.md)。
 
 ## 核心特性
 
-- **单进程零外部依赖**：一个 Node 进程承载公开前台、管理后台、REST API、RSS 与 Sitemap，单文件 SQLite（WAL）持久化。
-- **博客 + 数字花园**：统一管理长文（`post`）、演化笔记（`note`，支持萌芽/成长/常青状态）与独立页（`page`），原生支持 `[[slug]]` 双向链接与反向链接（Backlinks）。
-- **中文友好全文搜索**：SQLite FTS5 `trigram` 倒排索引 + `bm25()` 排序 + 安全 `<mark>` 高亮摘录，短于 3 字符自动降级 `LIKE`。
-- **完整写作台**：服务端 `unified + rehype-sanitize` 安全渲染与中文锚点 TOC、自动暂存草稿、版本历史回滚、定时发布、粘贴/拖拽图片直传自建图床。
-- **自建 CloudFlare-ImgBed 图床**：服务端代理上传、`sharp` 格式校验与 EXIF 剥离、AES-256-GCM 密钥加密存库、DNS Pinning SSRF 防护、本地媒体库台账与可选远端同步删除。
+**内容与写作**
+
+- **博客 + 数字花园**：统一管理长文（`post`）、演化笔记（`note`，萌芽 / 成长 / 常青三态）与独立页（`page`），原生支持 `[[slug]]` 双向链接与反向链接（Backlinks）。
+- **完整写作台**：服务端 `unified + rehype-sanitize` 安全渲染、中文友好锚点 TOC、自动暂存草稿、版本历史回滚、定时发布、图片粘贴/拖拽直传图床、实时预览。
+- **中文友好全文搜索**：SQLite FTS5 `trigram` 外部内容索引 + `bm25()` 排序 + 安全 `<mark>` 高亮摘录，查询短于 3 字符自动降级 `LIKE`。
+
+**站点模块**
+
+- **项目展示**：`/projects` 作品集，支持封面、技术栈、仓库/演示地址、精选置顶、显隐与排序。
+- **照片墙**：`/photos` 按相册组织照片，记录相机、位置、拍摄时间，瀑布流浏览。
+- **书房音乐**：`/music` 背景唱片机，后台可解析网易云歌单（`@meting/core` + TTL 缓存 + 备用 API），也可手工录入曲目；播放器跨页面持续播放。
+- **友链与外链**：`/friends` 友链页；导航栏可配置「外链」分组下拉，外链支持图标、分组与排序。
+- **首页个人名片**：全屏 Hero + 动态艺术签名（SVG 引擎驱动，后台可调配色/笔触），社交入口支持二维码，滚动后收起为导航栏签名。
+- **动态导航与主题**：导航标签（图标、路径、显隐）全部后台可配；暗色 / 亮色主题按 `localStorage` + `prefers-color-scheme` 初始化，无闪烁。
+
+**互动与统计**
+
+- 阅读量按「文章 + 访客 + 日」去重，点赞防刷；全站浏览量在 `site_visit` 去重累计，页脚展示总访问量。
+- 访客标识为 `HMAC-SHA256(VISITOR_SALT, ip + UA + acceptLanguage)`，库中不落明文 IP。
+
+**安全与运维**
+
+- **单进程零外部依赖**：公开前台、管理后台、REST API、RSS 与 Sitemap 共用一个 Node 进程，单文件 SQLite（WAL）持久化。
+- **统一 API 包装**：`handle()` 统一 `x-request-id`、结构化日志、Zod `422`、`AppError`、`SQLITE_BUSY → 503`、`429 + Retry-After`，并基于 `AsyncLocalStorage` 自动写审计日志。
+- **写操作防护**：同源校验（Origin / Sec-Fetch-Site）、进程内滑动窗口限流、`SITE_READ_ONLY=1` 一键只读维护。
+- **自建图床**：服务端代理上传，`sharp` 魔数校验（禁 SVG）与 EXIF 剥离，API Token 用 AES-256-GCM 加密存库，DNS Pinning 防 SSRF / DNS Rebinding，本地媒体库台账 + 可选远端同步删除。
+- **数据库运维**：迁移带 SHA-256 防篡改校验；`db.backup()` 在线热备、校验哈希与外键完整性后恢复、冗余计数与 FTS5 索引对账。
+
+## 技术栈
+
+| 层 | 选型 |
+| :--- | :--- |
+| 运行时 | Node.js 22 LTS（`engines >=22`）、pnpm 10（镜像内固定 10.30.3） |
+| 框架 | Next.js 16 App Router + React 19（Server Components 直连领域服务，写操作走 Route Handlers） |
+| 数据 | `better-sqlite3` + Drizzle ORM 0.45 + `drizzle-kit`，SQLite WAL + FTS5 |
+| 校验 | Zod 4（API 入参、环境变量、站点设置、快照、图床配置） |
+| Markdown | `unified` + `remark-gfm` + `rehype-sanitize` + `rehype-highlight` |
+| 安全 | `jose`（HS256 JWT）+ `node:crypto`（scrypt 密码、AES-256-GCM 密钥加密） |
+| 图片 | `sharp`（魔数校验、宽高读取、EXIF 剥离） |
+| 测试 | Vitest 5（`:memory:` 真实迁移 + Service 集成测试） |
+| 部署 | Docker 多架构镜像（amd64/arm64）→ GHCR → Compose + Caddy |
 
 ## 快速开始（本地开发）
 
 ```bash
-# 1. 安装依赖
+# 1. 安装依赖（需要 Node 22+ 与 pnpm）
 pnpm install
 
-# 2. 配置环境变量（填写至少 32 字符的 AUTH_SECRET）
+# 2. 配置环境变量（至少填写 32 字符的 AUTH_SECRET）
 cp .env.example .env.local
+openssl rand -base64 48   # 生成 AUTH_SECRET
 
-# 3. 初始化数据库与管理员账号
+# 3. 初始化数据库与管理员账号（密码至少 12 位）
 pnpm db:migrate
 ADMIN_USERNAME=admin ADMIN_PASSWORD='your-strong-password-12+' pnpm db:seed-admin
 
-# 4. （可选）写入中文纸感书房示范文章与数字花园笔记
+# 4. （可选）写入中文纸感书房示范文章、花园笔记与示例项目
 pnpm db:seed-demo
 
 # 5. 启动开发服务
@@ -34,46 +73,125 @@ pnpm dev
 ```
 
 - 前台书房：`http://localhost:3000`
-- 管理后台：`http://localhost:3000/admin`（登录后在「站点与图床」页面配置你的 CloudFlare-ImgBed 地址与 Token 并测试连接）
+- 管理后台：`http://localhost:3000/admin`（登录后在「站点与图床」页面配置 CloudFlare-ImgBed 地址与 Token 并测试连接）
 - 健康探针：`http://localhost:3000/api/health`
-- RSS 订阅：`http://localhost:3000/rss.xml`
+- RSS / Sitemap：`/rss.xml`、`/sitemap.xml`
+
+> 运维脚本（`scripts/db-*.ts`）默认不加载 `.env.local`；使用非默认数据库路径时请显式传 `DATABASE_PATH`。
+
+## 站点结构
+
+### 前台（`src/app/(site)`）
+
+| 路径 | 说明 |
+| :--- | :--- |
+| `/` | 首页：全屏个人名片 Hero + 最新内容 |
+| `/posts`、`/posts/[slug]` | 长文列表与详情（TOC、反向链接、阅读量、点赞） |
+| `/notes`、`/notes/[slug]` | 数字花园笔记列表与详情 |
+| `/projects` | 项目展示 |
+| `/photos` | 照片墙（相册） |
+| `/music` | 书房音乐（歌单 + 跨页播放器） |
+| `/friends` | 友链 |
+| `/archive` | 时间归档 |
+| `/tags/[slug]`、`/categories/[slug]` | 标签 / 分类聚合 |
+| `/search` | 全文搜索 |
+| `/about` | 关于页（由 `kind='page'` 驱动） |
+
+另有 `/rss.xml`、`/sitemap.xml`、`/robots.txt` 与 `/api/health`。
+
+### 管理后台（`src/app/(admin)/admin`）
+
+`/admin/login`、`/admin`（仪表盘）、`/admin/posts`（内容管理 + 编辑器）、`/admin/taxonomy`（分类与标签）、`/admin/projects`、`/admin/albums`、`/admin/music`、`/admin/friends`、`/admin/links`（外链）、`/admin/media`（媒体库）、`/admin/settings`（站点 / 导航 / Hero 签名 / 图床）、`/admin/audit`（审计日志）。
 
 ## 常用脚本
 
-```bash
-pnpm typecheck          # TypeScript 类型检查
-pnpm lint               # ESLint 检查
-pnpm test               # Vitest 内存 SQLite 集成与单元测试
-pnpm build              # Next.js 生产构建
-pnpm db:migrate         # 执行未应用的不可变 SQL 迁移（含 SHA-256 校验）
-pnpm db:backup --prune  # SQLite WAL 在线热备 + 完整性校验 + 滚动保留
-pnpm db:restore <file>  # 校验 SHA-256 与外键完整性后安全恢复（停服执行）
-pnpm db:reconcile       # 对账修复分类/标签/点赞计数并重建 FTS5 索引
-```
+| 命令 | 说明 |
+| :--- | :--- |
+| `pnpm dev` | 开发服务器（Turbopack） |
+| `pnpm build` / `pnpm start` | 生产构建 / 启动 |
+| `pnpm typecheck` | `tsc --noEmit`（strict + `noUncheckedIndexedAccess`） |
+| `pnpm lint` | ESLint（`eslint-config-next`） |
+| `pnpm test` | Vitest 内存 SQLite 集成与单元测试 |
+| `pnpm db:generate` | 由 Drizzle schema 生成迁移草稿 |
+| `pnpm db:migrate` | 执行未应用的不可变 SQL 迁移（含 SHA-256 校验） |
+| `pnpm db:seed-admin` | 初始化 / 重置管理员账号 |
+| `pnpm db:seed-demo` | 写入示范文章、花园笔记、独立页与示例项目 |
+| `pnpm db:backup --prune` | WAL 在线热备 + 完整性校验 + 滚动保留 |
+| `pnpm db:restore <file>` | 校验 SHA-256 与外键完整性后安全恢复（先停服） |
+| `pnpm db:reconcile` | 对账修复分类/标签/相册计数并重建 FTS5 索引 |
 
-## Docker Compose 与 CI/CD 部署
+## 环境变量
+
+完整清单与注释见 [`.env.example`](./.env.example)。常用项：
+
+| 变量 | 说明 |
+| :--- | :--- |
+| `AUTH_SECRET` | **必填**，≥32 字符。会话 JWT 签名 + 图床 Token 加密主密钥 |
+| `DATABASE_PATH` | SQLite 文件路径，默认 `./data/folio.db` |
+| `FRONTEND_ORIGIN` | 同源校验基准，如 `https://blog.example.com` |
+| `SITE_URL` | 对外公开地址（RSS / Sitemap / Canonical），缺省回退 `FRONTEND_ORIGIN` |
+| `VISITOR_SALT` | 访客去重盐，缺省由 `AUTH_SECRET` 派生 |
+| `SITE_READ_ONLY` | `1` = 拒绝所有写操作（维护 / 恢复窗口） |
+| `IMAGEBED_*` | 图床默认配置；也可在后台配置并加密存库 |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 仅 `db:seed-admin` 使用的一次性初始化参数 |
+
+Docker 部署额外使用 `FOLIO_IMAGE`、`FOLIO_BIND_PORT`、`FOLIO_DATA_DIR`、`FOLIO_BACKUP_DIR`、`SITE_DOMAIN`。
+
+## Docker 与 CI/CD
 
 ### 本地 Docker 验证
 
 ```bash
-./deploy.sh init     # 从 .env.example 生成 .env（需填写至少 32 字符的 AUTH_SECRET）
+./deploy.sh init     # 从 .env.example 生成 .env（需填写 ≥32 字符的 AUTH_SECRET）
 ./deploy.sh up       # 校验配置、构建镜像并后台启动
-./deploy.sh logs     # 查看并跟踪日志
-./deploy.sh status   # 查看容器状态
+./deploy.sh logs     # 跟踪日志
+./deploy.sh status   # 容器状态
 ./deploy.sh down     # 停止并移除容器
 ```
 
-### 生产部署（GHCR + Docker Compose）
+其余命令（`config` / `build` / `restart` / `shell`）见 `./deploy.sh` 的 usage。
 
-`main` 上的每次提交由 GitHub Actions 自动执行 `typecheck / lint / test / build`，并将双架构镜像（`ghcr.io/yawanaika/folio`，标签 `latest` / `sha-<7位>`）推送到 GHCR。CI 不接触服务器，服务器只需拉取镜像：
+### 生产部署（GHCR + Compose）
+
+推送到 `main` 后，[release.yml](./.github/workflows/release.yml) 先跑 `typecheck / lint / test / build`，再构建双架构镜像推到 `ghcr.io/yawanaika/folio`（标签 `latest` / `sha-<7位>` / `v*`）。CI 不接触服务器，服务器只拉镜像：
 
 ```bash
-# 服务器上，服务目录（~/services/folio）里
+# 服务器上，服务目录（~/services/folio）
 docker compose pull && docker compose up -d
 ```
 
-服务器目录只放 `compose.yaml`（本地与服务器共用）、`.env`、`data/`、`backups/`；如需内置 Caddy 自动签发 HTTPS，可叠加 `compose.caddy.yaml` 与 `Caddyfile`。回滚只需在 `.env` 里固定 `FOLIO_IMAGE=ghcr.io/yawanaika/folio:sha-<7位提交>` 后重新 `pull && up -d`。
+服务器目录只放 `compose.yaml`、`.env`、`data/`、`backups/`；需要内置 Caddy 自动签发 HTTPS 时叠加 `compose.caddy.yaml` 与 `Caddyfile`。回滚只需在 `.env` 固定 `FOLIO_IMAGE=ghcr.io/yawanaika/folio:sha-<7位提交>` 后重新 `pull && up -d`。
 
-想在服务器上装一次、之后自动跟随 `latest`，使用 [`deploy/auto-update.sh`](./deploy/auto-update.sh)：`sudo ./auto-update.sh install` 会安装每 5 分钟检查一次的 systemd timer，镜像 ID 变化时自动更新并校验 `/api/health`。
+想装一次就自动跟随 `latest`，使用 [`deploy/auto-update.sh`](./deploy/auto-update.sh)：`sudo ./auto-update.sh install` 会安装每 5 分钟检查一次的 systemd timer，镜像变化时更新并校验 `/api/health`。
 
-完整的首次部署、管理员初始化、在线热备与每日维护（[`scripts/maintenance.sh`](./scripts/maintenance.sh)）、回滚及排障见 [`docs/deployment.md`](./docs/deployment.md)。
+首次部署、管理员初始化、在线热备与每日维护（[`scripts/maintenance.sh`](./scripts/maintenance.sh)）、回滚与排障见 [`docs/deployment.md`](./docs/deployment.md)。
+
+## 目录结构
+
+```text
+folio/
+├── src/
+│   ├── app/
+│   │   ├── (site)/            # 公开前台（独立 layout + site.css）
+│   │   ├── (admin)/admin/     # 管理后台（独立 layout + admin.css）
+│   │   ├── api/               # Route Handlers（统一 handle() 包装）
+│   │   ├── rss.xml/、sitemap.ts、robots.ts
+│   │   └── layout.tsx         # 根布局：站点元信息 + 主题初始化
+│   ├── components/            # 跨端纯展示组件（签名 SVG、图标等）
+│   ├── lib/                   # 前后端共享工具与 DTO
+│   └── server/                # 仅服务端（每个文件首行 import "server-only"）
+│       ├── db/                # 连接、Drizzle schema、不可变迁移
+│       ├── auth/、http/、markdown/、storage/
+│       └── modules/           # 领域模块：contracts + service + index(+ test)
+├── scripts/                   # CLI 运维脚本（tsx）
+├── deploy/auto-update.sh
+├── docs/                      # architecture.md / deployment.md
+├── data/                      # 运行时 SQLite（gitignore，部署时挂载）
+└── compose.yaml / Dockerfile / deploy.sh
+```
+
+## 文档
+
+- [`docs/architecture.md`](./docs/architecture.md)：架构边界、分层约束、数据库模型、图床流水线与安全基线
+- [`docs/deployment.md`](./docs/deployment.md)：CI 产物、首次部署、备份恢复、日常维护与回滚
+- [`AGENTS.md`](./AGENTS.md)：给编码 Agent（以及人）的开发约定
