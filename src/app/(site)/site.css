@@ -3026,26 +3026,42 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   line-height: 1.5;
 }
 
-.comment-github-btn {
+.comment-github-btn,
+.site-root a.comment-github-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
+  justify-content: center;
+  gap: 6px;
+  height: 35px;
+  padding: 0 14px;
   border: 1px solid var(--ink);
-  border-radius: 2px;
+  border-radius: 3px;
   background: var(--ink);
   color: var(--paper);
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
+  font-family: inherit;
+  font-size: 13px;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 150ms ease;
+  text-decoration: none;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    transform 120ms ease;
 }
 
-.comment-github-btn:hover {
+.comment-github-btn:hover,
+.site-root a.comment-github-btn:hover {
   background: var(--btn-primary-hover);
   border-color: var(--btn-primary-hover);
+  color: var(--paper);
+}
+
+.comment-github-btn:active,
+.site-root a.comment-github-btn:active {
+  transform: scale(0.985);
 }
 
 .comment-identity-bar {
@@ -3100,10 +3116,14 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   color: var(--ink-muted);
 }
 
-.comment-logout-btn {
+.comment-logout-btn,
+.site-root a.comment-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 3px 9px;
   border: 1px solid var(--rule-strong);
-  border-radius: 2px;
+  border-radius: 3px;
   background: var(--paper);
   color: var(--ink-secondary);
   font-family: var(--font-sans);
@@ -3114,7 +3134,8 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
     border-color 140ms ease;
 }
 
-.comment-logout-btn:hover {
+.comment-logout-btn:hover,
+.site-root a.comment-logout-btn:hover {
   color: var(--vermilion);
   border-color: var(--vermilion);
 }

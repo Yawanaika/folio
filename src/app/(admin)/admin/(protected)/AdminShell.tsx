@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   BarChart3,
@@ -38,23 +38,43 @@ interface AdminShellProps {
   children: ReactNode;
 }
 
-const NAV_ITEMS = [
-  { href: "/admin", label: "仪表盘", icon: LayoutDashboard, exact: true },
-  { href: "/admin/analytics", label: "访问统计", icon: BarChart3, exact: false },
-  { href: "/admin/posts", label: "内容管理", icon: FileText, exact: false },
-  { href: "/admin/memos", label: "碎碎念", icon: Sparkles, exact: false },
-  { href: "/admin/now", label: "此刻 Now", icon: Clock3, exact: false },
-  { href: "/admin/comments", label: "评论留言", icon: MessageSquare, exact: false },
-  { href: "/admin/bookmarks", label: "书签收藏", icon: Bookmark, exact: false },
-  { href: "/admin/taxonomy", label: "分类与标签", icon: FolderTree, exact: false },
-  { href: "/admin/projects", label: "项目展示", icon: FolderKanban, exact: false },
-  { href: "/admin/albums", label: "照片墙", icon: Camera, exact: false },
-  { href: "/admin/music", label: "音乐歌单", icon: Music, exact: false },
-  { href: "/admin/friends", label: "友链管理", icon: Link2, exact: false },
-  { href: "/admin/links", label: "外链管理", icon: ExternalLink, exact: false },
-  { href: "/admin/media", label: "媒体库", icon: ImageIcon, exact: false },
-  { href: "/admin/settings", label: "站点与图床", icon: Settings, exact: false },
-  { href: "/admin/audit", label: "审计日志", icon: ScrollText, exact: false },
+const NAV_GROUPS = [
+  {
+    label: "概览",
+    items: [
+      { href: "/admin", label: "仪表盘", icon: LayoutDashboard, exact: true },
+      { href: "/admin/analytics", label: "访问统计", icon: BarChart3, exact: false },
+    ],
+  },
+  {
+    label: "内容创作",
+    items: [
+      { href: "/admin/posts", label: "内容管理", icon: FileText, exact: false },
+      { href: "/admin/memos", label: "碎碎念", icon: Sparkles, exact: false },
+      { href: "/admin/now", label: "此刻 Now", icon: Clock3, exact: false },
+      { href: "/admin/taxonomy", label: "分类与标签", icon: FolderTree, exact: false },
+      { href: "/admin/media", label: "媒体库", icon: ImageIcon, exact: false },
+    ],
+  },
+  {
+    label: "互动与馆藏",
+    items: [
+      { href: "/admin/comments", label: "评论留言", icon: MessageSquare, exact: false },
+      { href: "/admin/bookmarks", label: "书签收藏", icon: Bookmark, exact: false },
+      { href: "/admin/albums", label: "照片墙", icon: Camera, exact: false },
+      { href: "/admin/music", label: "音乐歌单", icon: Music, exact: false },
+      { href: "/admin/projects", label: "项目展示", icon: FolderKanban, exact: false },
+      { href: "/admin/friends", label: "友链管理", icon: Link2, exact: false },
+      { href: "/admin/links", label: "外链管理", icon: ExternalLink, exact: false },
+    ],
+  },
+  {
+    label: "系统",
+    items: [
+      { href: "/admin/settings", label: "站点与图床", icon: Settings, exact: false },
+      { href: "/admin/audit", label: "审计日志", icon: ScrollText, exact: false },
+    ],
+  },
 ] as const;
 
 export function AdminShell({
@@ -65,10 +85,18 @@ export function AdminShell({
 }: AdminShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const navRef = useRef<HTMLElement | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const brandStrokeWidth = Number(
     Math.max(signature.strokeWidth, 3.6).toFixed(2),
   );
+
+  useEffect(() => {
+    const activeLink = navRef.current?.querySelector<HTMLElement>(
+      ".admin-nav-link.active",
+    );
+    activeLink?.scrollIntoView({ block: "nearest" });
+  }, [pathname]);
 
   async function onLogout() {
     setLoggingOut(true);
@@ -106,30 +134,36 @@ export function AdminShell({
 
         <Link
           href="/admin/posts/new"
-          className="admin-btn admin-btn-primary"
-          style={{ width: "100%" }}
+          className="admin-btn admin-btn-primary admin-new-btn"
         >
           <PenLine size={15} />
           <span>新建内容</span>
         </Link>
 
-        <nav className="admin-nav" aria-label="后台导航">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = item.exact
-              ? pathname === item.href
-              : pathname === item.href || pathname.startsWith(`${item.href}/`);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`admin-nav-link${active ? " active" : ""}`}
-              >
-                <Icon size={16} />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+        <nav ref={navRef} className="admin-nav" aria-label="后台导航">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="admin-nav-group">
+              <div className="admin-nav-group-label">{group.label}</div>
+              <div className="admin-nav-group-list">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = item.exact
+                    ? pathname === item.href
+                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`admin-nav-link${active ? " active" : ""}`}
+                    >
+                      <Icon size={15} />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
         <div className="admin-sidebar-footer">
@@ -137,20 +171,23 @@ export function AdminShell({
             <span>前往前台书房</span>
             <ArrowUpRight size={14} />
           </Link>
-          <div className="admin-user-chip">
-            <span className="admin-user-name">{user.displayName}</span>
-            <span className="admin-user-handle">@{user.username}</span>
+          <div className="admin-user-row">
+            <div className="admin-user-chip">
+              <span className="admin-user-name">{user.displayName}</span>
+              <span className="admin-user-handle">@{user.username}</span>
+            </div>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm admin-logout-btn"
+              disabled={loggingOut}
+              onClick={onLogout}
+              title="退出登录"
+              aria-label="退出登录"
+            >
+              <LogOut size={13} />
+              <span>{loggingOut ? "退出中…" : "退出"}</span>
+            </button>
           </div>
-          <button
-            type="button"
-            className="admin-btn"
-            style={{ width: "100%" }}
-            disabled={loggingOut}
-            onClick={onLogout}
-          >
-            <LogOut size={14} />
-            <span>{loggingOut ? "退出中…" : "退出登录"}</span>
-          </button>
         </div>
       </aside>
 
