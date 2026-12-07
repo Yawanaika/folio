@@ -52,3 +52,25 @@ export function revalidateProjects(): void {
   safeRevalidatePath("/projects");
   safeRevalidatePath("/sitemap.xml");
 }
+
+export function revalidateBookmarks(): void {
+  safeRevalidatePath("/bookmarks");
+  safeRevalidatePath("/search");
+  safeRevalidatePath("/sitemap.xml");
+}
+
+export function revalidateMemos(): void {
+  safeRevalidatePath("/memos");
+  safeRevalidatePath("/sitemap.xml");
+}
+
+export function revalidateNow(): void {
+  safeRevalidatePath("/now");
+  safeRevalidatePath("/sitemap.xml");
+}
+
+export function revalidateComments(): void {
+  safeRevalidatePath("/guestbook");
+  safeRevalidatePath("/memos");
+  safeRevalidatePath("/photos");
+}

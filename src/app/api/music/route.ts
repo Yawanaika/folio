@@ -8,7 +8,12 @@ export async function GET(request: Request) {
   return handle(
     async () => {
       enforceRateLimit(request, rateLimits.search);
-      const payload = await getMusicService().getPlayablePlaylist();
+      const url = new URL(request.url);
+      const playlist = url.searchParams.get("playlist")?.trim() || undefined;
+      const payload = await getMusicService().getPlayablePlaylist(
+        undefined,
+        playlist,
+      );
       return Response.json(payload, {
         headers: {
           "cache-control":

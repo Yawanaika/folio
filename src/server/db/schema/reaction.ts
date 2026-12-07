@@ -8,7 +8,8 @@ import {
 import { createdAt, updatedAt } from "./columns";
 import { post } from "./post";
 
-export type LikeTargetType = "post";
+export type LikeTargetType = "post" | "memo";
+export type VisitDeviceType = "desktop" | "mobile" | "tablet";
 
 /**
  * Deduplicates likes per (targetType, targetId, visitorKey) so counters cannot
@@ -66,6 +67,12 @@ export const siteVisit = sqliteTable(
     path: text("path").notNull(),
     visitorKey: text("visitor_key").notNull(),
     day: text("day").notNull(),
+    referrerHost: text("referrer_host").notNull().default(""),
+    deviceType: text("device_type")
+      .$type<VisitDeviceType>()
+      .notNull()
+      .default("desktop"),
+    hitCount: integer("hit_count").notNull().default(1),
     createdAt: createdAt(),
   },
   (t) => [
@@ -75,6 +82,9 @@ export const siteVisit = sqliteTable(
       t.day,
     ),
     index("idx_site_visit_day").on(t.day),
+    index("idx_site_visit_day_visitor").on(t.day, t.visitorKey),
+    index("idx_site_visit_path").on(t.path),
+    index("idx_site_visit_referrer").on(t.referrerHost),
   ],
 );
 

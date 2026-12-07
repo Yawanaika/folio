@@ -1,0 +1,28 @@
+import { requireAdmin } from "@/server/auth/guard";
+import { parseJsonBody } from "@/server/http/body";
+import { handle } from "@/server/http/handler";
+import { assertSameOrigin } from "@/server/http/origin";
+import { assertWritable } from "@/server/http/write-guard";
+import {
+  commentModerationSettingsSchema,
+  getCommentsService,
+} from "@/server/modules/comments";
+
+export const dynamic = "force-dynamic";
+
+export async function PUT(request: Request) {
+  return handle(
+    async () => {
+      assertSameOrigin(request);
+      assertWritable();
+      await requireAdmin();
+
+      const input = await parseJsonBody(
+        request,
+        commentModerationSettingsSchema,
+      );
+      return getCommentsService().saveModerationSettings(input);
+    },
+    { request },
+  );
+}

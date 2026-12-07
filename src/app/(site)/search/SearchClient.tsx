@@ -1,44 +1,95 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { SearchResult } from "@/server/modules/search/contracts";
 import { formatEditorialDate, postHref } from "../_components/format";
 
+type SearchFilterKind = "" | "post" | "note" | "bookmark";
+
+const KIND_TABS: Array<{ key: SearchFilterKind; label: string }> = [
+  { key: "", label: "全部" },
+  { key: "post", label: "长文" },
+  { key: "note", label: "数字花园" },
+  { key: "bookmark", label: "书签" },
+];
+
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
 export function SearchClient({ initialQuery }: { initialQuery: string }) {
   const [query, setQuery] = useState(initialQuery);
+  const [kind, setKind] = useState<SearchFilterKind>("");
   const [result, setResult] = useState<SearchResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function runSearch(term: string) {
-    const cleaned = term.trim();
-    if (!cleaned) {
-      setResult(null);
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/search?q=${encodeURIComponent(cleaned)}&limit=30`,
-      );
-      if (!res.ok) {
-        throw new Error("搜索服务暂时不可用");
+  const runSearch = useCallback(
+    async (term: string, filterKind: SearchFilterKind) => {
+      const cleaned = term.trim();
+      if (!cleaned) {
+        setResult(null);
+        return;
       }
-      const data = (await res.json()) as SearchResult;
-      setResult(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "搜索失败");
-    } finally {
-      setLoading(false);
-    }
-  }
+
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams({ q: cleaned, limit: "30" });
+        if (filterKind) params.set("kind", filterKind);
+        const res = await fetch(`/api/search?${params.toString()}`);
+        if (!res.ok) {
+          throw new Error("搜索服务暂时不可用");
+        }
+        const data = (await res.json()) as SearchResult;
+        setResult(data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "搜索失败");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const cleaned = initialQuery.trim();
+    if (!cleaned) return;
+    let cancelled = false;
+    const params = new URLSearchParams({ q: cleaned, limit: "30" });
+    void fetch(`/api/search?${params.toString()}`)
+      .then((res) => {
+        if (!res.ok) throw new Error("搜索服务暂时不可用");
+        return res.json() as Promise<SearchResult>;
+      })
+      .then((data) => {
+        if (!cancelled) setResult(data);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "搜索失败");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialQuery]);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void runSearch(query);
+    void runSearch(query, kind);
+  }
+
+  function onSwitchKind(nextKind: SearchFilterKind) {
+    setKind(nextKind);
+    if (query.trim()) {
+      void runSearch(query, nextKind);
+    }
   }
 
   return (
@@ -47,7 +98,7 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
         <input
           type="search"
           className="search-input"
-          placeholder="输入关键词检索文章与笔记…"
+          placeholder="输入关键词检索文章、笔记与书签…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label="站内搜索"
@@ -56,6 +107,19 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
           {loading ? "检索中…" : "检索"}
         </button>
       </form>
+
+      <nav className="filter-tabs" aria-label="按内容类型筛选">
+        {KIND_TABS.map((tab) => (
+          <button
+            key={tab.key || "all"}
+            type="button"
+            className={`filter-tab filter-tab-btn${kind === tab.key ? " active" : ""}`}
+            onClick={() => onSwitchKind(tab.key)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
 
       {error ? <div className="empty-sheet">{error}</div> : null}
 
@@ -68,32 +132,62 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
           </p>
 
           {result.items.length === 0 ? (
-            <div className="empty-sheet">未找到匹配的文章或笔记，换个关键词试试。</div>
+            <div className="empty-sheet">未找到匹配的文章、笔记或书签，换个关键词试试。</div>
           ) : (
             <ul className="entry-list">
-              {result.items.map((item) => (
-                <li key={item.id} className="entry-item">
-                  <div>
-                    <h2 className="entry-title">
-                      <Link href={postHref(item.kind, item.slug)}>
-                        {item.title}
-                      </Link>
-                    </h2>
-                    {item.snippet ? (
-                      <p
-                        className="entry-summary search-snippet"
-                        dangerouslySetInnerHTML={{ __html: item.snippet }}
-                      />
-                    ) : null}
-                    <div className="meta-line">
-                      <span>{item.kind === "note" ? "数字花园笔记" : "长文"}</span>
+              {result.items.map((item) => {
+                const isBookmark = item.kind === "bookmark";
+                return (
+                  <li key={`${item.kind}-${item.id}`} className="entry-item">
+                    <div>
+                      <h2 className="entry-title">
+                        {isBookmark && item.url ? (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {item.title} ↗
+                          </a>
+                        ) : (
+                          <Link
+                            href={postHref(
+                              item.kind === "note" ? "note" : "post",
+                              item.slug,
+                            )}
+                          >
+                            {item.title}
+                          </Link>
+                        )}
+                      </h2>
+                      {item.snippet ? (
+                        <p
+                          className="entry-summary search-snippet"
+                          dangerouslySetInnerHTML={{ __html: item.snippet }}
+                        />
+                      ) : null}
+                      <div className="meta-line">
+                        <span>
+                          {isBookmark
+                            ? `书签${item.category ? ` · ${item.category}` : ""}`
+                            : item.kind === "note"
+                              ? "数字花园笔记"
+                              : "长文"}
+                        </span>
+                        {isBookmark && item.url ? (
+                          <>
+                            <span className="meta-sep">/</span>
+                            <span>{hostnameOf(item.url)}</span>
+                          </>
+                        ) : null}
+                      </div>
                     </div>
-                  </div>
-                  <time className="entry-date">
-                    {formatEditorialDate(item.publishedAt)}
-                  </time>
-                </li>
-              ))}
+                    <time className="entry-date">
+                      {formatEditorialDate(item.publishedAt)}
+                    </time>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

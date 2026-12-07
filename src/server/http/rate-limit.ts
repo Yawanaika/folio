@@ -72,6 +72,7 @@ export const rateLimits = {
   like: { name: "like", limit: 30, windowMs: 60_000 },
   search: { name: "search", limit: 60, windowMs: 60_000 },
   upload: { name: "upload", limit: 30, windowMs: 60_000 },
+  comment: { name: "comment", limit: 10, windowMs: 5 * 60_000 },
 } as const satisfies Record<string, RateLimitRule>;
 
 export function enforceRateLimit(

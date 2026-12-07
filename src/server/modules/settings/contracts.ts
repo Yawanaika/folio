@@ -36,7 +36,7 @@ export const navTabItemSchema = z.object({
   enabled: z.boolean().default(true),
 });
 
-export const navTabsSchema = z.array(navTabItemSchema).max(16);
+export const navTabsSchema = z.array(navTabItemSchema).max(20);
 
 export type NavTabItem = z.infer<typeof navTabItemSchema>;
 
@@ -264,8 +264,12 @@ export const DEFAULT_NAV_TABS: NavTabItem[] = [
   { id: "posts", label: "文章", href: "/posts", icon: "none", enabled: true },
   { id: "notes", label: "花园", href: "/notes", icon: "none", enabled: true },
   { id: "projects", label: "项目", href: "/projects", icon: "none", enabled: true },
+  { id: "memos", label: "碎碎念", href: "/memos", icon: "none", enabled: true },
+  { id: "bookmarks", label: "书签", href: "/bookmarks", icon: "none", enabled: true },
   { id: "photos", label: "照片墙", href: "/photos", icon: "none", enabled: true },
   { id: "music", label: "音乐", href: "/music", icon: "none", enabled: true },
+  { id: "now", label: "此刻", href: "/now", icon: "none", enabled: true },
+  { id: "guestbook", label: "留言板", href: "/guestbook", icon: "none", enabled: true },
   { id: "friends", label: "友链", href: "/friends", icon: "none", enabled: true },
   { id: "archive", label: "归档", href: "/archive", icon: "none", enabled: true },
   { id: "search", label: "搜索", href: "/search", icon: "none", enabled: true },

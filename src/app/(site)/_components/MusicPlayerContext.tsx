@@ -15,11 +15,14 @@ import {
 import type {
   PlayableSong,
   PlaylistResponse,
+  PublicPlaylistSummary,
 } from "@/server/modules/music/contracts";
 
 export type PlayMode = "list" | "one" | "shuffle";
 
 interface MusicPlayerContextValue {
+  playlists: PublicPlaylistSummary[];
+  activePlaylist: PublicPlaylistSummary | null;
   songs: PlayableSong[];
   loading: boolean;
   notice: string;
@@ -31,7 +34,8 @@ interface MusicPlayerContextValue {
   volume: number;
   playMode: PlayMode;
   audioError: string | null;
-  loadPlaylist: (force?: boolean) => Promise<void>;
+  loadPlaylist: (force?: boolean, playlistSlug?: string) => Promise<void>;
+  selectPlaylist: (playlistSlug: string, autoPlay?: boolean) => Promise<void>;
   playAt: (index: number) => void;
   togglePlay: () => void;
   next: () => void;
@@ -97,6 +101,7 @@ function clampToViewport(
 
 function FloatingMiniPlayer({
   song,
+  playlistTitle,
   playing,
   progressPct,
   onTogglePlay,
@@ -104,6 +109,7 @@ function FloatingMiniPlayer({
   onClose,
 }: {
   song: PlayableSong;
+  playlistTitle?: string;
   playing: boolean;
   progressPct: number;
   onTogglePlay: () => void;
@@ -313,7 +319,9 @@ function FloatingMiniPlayer({
           draggable={false}
         >
           <span className="mini-player-title">{song.title}</span>
-          <span className="mini-player-artist">{song.artist}</span>
+          <span className="mini-player-artist">
+            {playlistTitle ? `${song.artist} · ${playlistTitle}` : song.artist}
+          </span>
         </Link>
 
         <div className="mini-player-controls">
@@ -352,6 +360,9 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedRef = useRef(false);
 
+  const [playlists, setPlaylists] = useState<PublicPlaylistSummary[]>([]);
+  const [activePlaylist, setActivePlaylist] =
+    useState<PublicPlaylistSummary | null>(null);
   const [songs, setSongs] = useState<PlayableSong[]>([]);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState("");
@@ -366,22 +377,81 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
 
   const currentSong = songs[currentIndex] ?? null;
 
-  const loadPlaylist = useCallback(async (force = false) => {
-    if (loadedRef.current && !force) return;
-    setLoading(true);
-    try {
-      const res = await fetch("/api/music", { credentials: "same-origin" });
-      if (!res.ok) throw new Error("获取歌单失败");
-      const data = (await res.json()) as PlaylistResponse;
-      setSongs(data.songs);
-      setNotice(data.message);
-      loadedRef.current = true;
-    } catch {
-      setNotice("音乐列表暂时无法加载，请稍后再试。");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadPlaylist = useCallback(
+    async (force = false, playlistSlug?: string) => {
+      if (loadedRef.current && !force && !playlistSlug) return;
+      setLoading(true);
+      setAudioError(null);
+      try {
+        const url = playlistSlug
+          ? `/api/music?playlist=${encodeURIComponent(playlistSlug)}`
+          : "/api/music";
+        const res = await fetch(url, { credentials: "same-origin" });
+        if (!res.ok) throw new Error("获取歌单失败");
+        const data = (await res.json()) as PlaylistResponse;
+        setPlaylists(data.playlists ?? []);
+        setActivePlaylist(data.activePlaylist ?? null);
+        setSongs(data.songs);
+        setNotice(data.message);
+        loadedRef.current = true;
+      } catch {
+        setNotice("音乐列表暂时无法加载，请稍后再试。");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  const selectPlaylist = useCallback(
+    async (playlistSlug: string, autoPlay = false) => {
+      if (!playlistSlug) return;
+      if (activePlaylist?.slug === playlistSlug && loadedRef.current) return;
+      setLoading(true);
+      setAudioError(null);
+      try {
+        const res = await fetch(
+          `/api/music?playlist=${encodeURIComponent(playlistSlug)}`,
+          { credentials: "same-origin" },
+        );
+        if (!res.ok) throw new Error("切换歌单失败");
+        const data = (await res.json()) as PlaylistResponse;
+        setPlaylists(data.playlists ?? []);
+        setActivePlaylist(data.activePlaylist ?? null);
+        setSongs(data.songs);
+        setNotice(data.message);
+        setCurrentIndex(0);
+        setCurrentTime(0);
+        setDuration(0);
+        loadedRef.current = true;
+
+        const audio = audioRef.current;
+        const firstSong = data.songs[0];
+        if (audio) {
+          audio.pause();
+          audio.currentTime = 0;
+          if (firstSong && (autoPlay || playing)) {
+            audio.src = firstSong.src;
+            setActivated(true);
+            void audio.play().then(
+              () => setPlaying(true),
+              () => {
+                setPlaying(false);
+                setAudioError("当前曲目无法直接播放，请切换其他曲目。");
+              },
+            );
+          } else {
+            setPlaying(false);
+          }
+        }
+      } catch {
+        setNotice("切换歌单失败，请稍后再试。");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [activePlaylist?.slug, playing],
+  );
 
   const pickNextIndex = useCallback(
     (curr: number, total: number, mode: PlayMode): number => {
@@ -494,6 +564,8 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
   return (
     <MusicPlayerContext.Provider
       value={{
+        playlists,
+        activePlaylist,
         songs,
         loading,
         notice,
@@ -506,6 +578,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
         playMode,
         audioError,
         loadPlaylist,
+        selectPlaylist,
         playAt,
         togglePlay,
         next,
@@ -546,6 +619,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       {showMiniBar ? (
         <FloatingMiniPlayer
           song={currentSong}
+          playlistTitle={playlists.length > 1 ? activePlaylist?.title : undefined}
           playing={playing}
           progressPct={progressPct}
           onTogglePlay={togglePlay}

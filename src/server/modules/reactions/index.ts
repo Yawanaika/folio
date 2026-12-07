@@ -7,4 +7,8 @@ export function getReactionsService() {
 }
 
 export * from "./contracts";
-export { createReactionsService } from "./service";
+export {
+  createReactionsService,
+  detectDeviceType,
+  extractReferrerHost,
+} from "./service";

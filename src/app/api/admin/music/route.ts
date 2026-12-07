@@ -15,6 +15,7 @@ export async function GET(request: Request) {
       const service = getMusicService();
       return {
         config: service.getConfig(),
+        playlists: service.listAdminPlaylists(),
         tracks: service.listAdminTracks(),
       };
     },

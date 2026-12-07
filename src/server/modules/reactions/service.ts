@@ -1,22 +1,31 @@
 import "server-only";
-import { and, count, eq, sql } from "drizzle-orm";
+import { and, count, countDistinct, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import {
   likeRecord,
+  memo,
   post,
   postView,
   siteMetric,
   siteVisit,
+  type VisitDeviceType,
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import type {
+  DailyVisitPoint,
+  DeviceStat,
   LikeResult,
+  ReferrerStat,
+  SiteAnalyticsSummary,
   SiteViewRecordResult,
   SiteViewsStats,
+  SiteVisitMeta,
+  TopPageStat,
   ViewResult,
 } from "./contracts";
 
 const TOTAL_VIEWS_METRIC_KEY = "total_views";
+const TOTAL_VISITORS_METRIC_KEY = "total_visitors";
 
 function normalizeVisitPath(rawPath: string): string {
   const trimmed = rawPath.trim();
@@ -27,6 +36,53 @@ function normalizeVisitPath(rawPath: string): string {
 
 function utcDayKey(date = new Date()): string {
   return date.toISOString().slice(0, 10);
+}
+
+export function detectDeviceType(userAgent: string | null | undefined): VisitDeviceType {
+  if (!userAgent) return "desktop";
+  const ua = userAgent.toLowerCase();
+  if (/ipad|tablet|playbook|silk|(android(?!.*mobile))/i.test(ua)) {
+    return "tablet";
+  }
+  if (/mobile|iphone|ipod|android|blackberry|iemobile|opera mini/i.test(ua)) {
+    return "mobile";
+  }
+  return "desktop";
+}
+
+export function extractReferrerHost(
+  rawReferrer: string | null | undefined,
+  ownHost?: string,
+): string {
+  if (!rawReferrer) return "";
+  const trimmed = rawReferrer.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    if (!host) return "";
+    const normalizedOwn = ownHost
+      ? ownHost.toLowerCase().replace(/^www\./, "")
+      : "";
+    if (normalizedOwn && host === normalizedOwn) return "";
+    return host.slice(0, 120);
+  } catch {
+    return "";
+  }
+}
+
+function buildDaySeries(days: number, now: Date): string[] {
+  const list: string[] = [];
+  const endUtc = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+  );
+  for (let i = days - 1; i >= 0; i--) {
+    list.push(new Date(endUtc - i * 86_400_000).toISOString().slice(0, 10));
+  }
+  return list;
 }
 
 export function createReactionsService(db: AppDatabase) {
@@ -164,52 +220,177 @@ export function createReactionsService(db: AppDatabase) {
       });
     },
 
+    getMemoLikedIds(memoIds: number[], visitorKey: string): number[] {
+      if (memoIds.length === 0) return [];
+      return db
+        .select({ targetId: likeRecord.targetId })
+        .from(likeRecord)
+        .where(
+          and(
+            eq(likeRecord.targetType, "memo"),
+            eq(likeRecord.visitorKey, visitorKey),
+            inArray(likeRecord.targetId, memoIds),
+          ),
+        )
+        .all()
+        .map((r) => r.targetId);
+    },
+
+    likeMemo(memoId: number, visitorKey: string): LikeResult {
+      const target = db
+        .select({ id: memo.id, likes: memo.likes })
+        .from(memo)
+        .where(and(eq(memo.id, memoId), eq(memo.isPublic, true)))
+        .get();
+      if (!target) throw errors.notFound("碎碎念不存在");
+
+      return db.transaction((tx) => {
+        const inserted = tx
+          .insert(likeRecord)
+          .values({
+            targetType: "memo",
+            targetId: target.id,
+            visitorKey,
+          })
+          .onConflictDoNothing()
+          .run();
+
+        if (inserted.changes > 0) {
+          const updated = tx
+            .update(memo)
+            .set({ likes: sql`${memo.likes} + 1` })
+            .where(eq(memo.id, target.id))
+            .returning({ likes: memo.likes })
+            .get();
+          return { likes: updated?.likes ?? target.likes + 1, liked: true };
+        }
+
+        const current = tx
+          .select({ likes: memo.likes })
+          .from(memo)
+          .where(eq(memo.id, target.id))
+          .get();
+        return { likes: current?.likes ?? target.likes, liked: true };
+      });
+    },
+
+    unlikeMemo(memoId: number, visitorKey: string): LikeResult {
+      const target = db
+        .select({ id: memo.id, likes: memo.likes })
+        .from(memo)
+        .where(and(eq(memo.id, memoId), eq(memo.isPublic, true)))
+        .get();
+      if (!target) throw errors.notFound("碎碎念不存在");
+
+      return db.transaction((tx) => {
+        const deleted = tx
+          .delete(likeRecord)
+          .where(
+            and(
+              eq(likeRecord.targetType, "memo"),
+              eq(likeRecord.targetId, target.id),
+              eq(likeRecord.visitorKey, visitorKey),
+            ),
+          )
+          .run();
+
+        if (deleted.changes > 0) {
+          const updated = tx
+            .update(memo)
+            .set({ likes: sql`MAX(0, ${memo.likes} - 1)` })
+            .where(eq(memo.id, target.id))
+            .returning({ likes: memo.likes })
+            .get();
+          return {
+            likes: updated?.likes ?? Math.max(0, target.likes - 1),
+            liked: false,
+          };
+        }
+
+        const current = tx
+          .select({ likes: memo.likes })
+          .from(memo)
+          .where(eq(memo.id, target.id))
+          .get();
+        return { likes: current?.likes ?? target.likes, liked: false };
+      });
+    },
+
     getSiteViewStats(now = new Date()): SiteViewsStats {
       const day = utcDayKey(now);
-      const metric = db
-        .select({ value: siteMetric.value })
+      const metrics = db
+        .select({ key: siteMetric.key, value: siteMetric.value })
         .from(siteMetric)
-        .where(eq(siteMetric.key, TOTAL_VIEWS_METRIC_KEY))
-        .get();
+        .where(
+          inArray(siteMetric.key, [
+            TOTAL_VIEWS_METRIC_KEY,
+            TOTAL_VISITORS_METRIC_KEY,
+          ]),
+        )
+        .all();
+      const metricMap = new Map(metrics.map((m) => [m.key, m.value]));
+
       const todayRow = db
-        .select({ total: count() })
+        .select({
+          views: count(),
+          visitors: countDistinct(siteVisit.visitorKey),
+        })
         .from(siteVisit)
         .where(eq(siteVisit.day, day))
         .get();
 
       return {
-        totalViews: metric?.value ?? 0,
-        todayViews: todayRow?.total ?? 0,
+        totalViews: metricMap.get(TOTAL_VIEWS_METRIC_KEY) ?? 0,
+        todayViews: todayRow?.views ?? 0,
+        totalVisitors: metricMap.get(TOTAL_VISITORS_METRIC_KEY) ?? 0,
+        todayVisitors: todayRow?.visitors ?? 0,
       };
     },
 
     /**
-     * Records at most one site pageview per (path, visitorKey, UTC day)
-     * and atomically increments the site-wide total_views counter.
+     * Records a lightweight privacy-friendly visit per (path, visitorKey, UTC day)
+     * with referrer host and device bucket, updating PV/UV metrics atomically.
      */
     recordSiteView(
       rawPath: string,
       visitorKey: string,
       now = new Date(),
+      meta: SiteVisitMeta = {},
     ): SiteViewRecordResult {
       const path = normalizeVisitPath(rawPath);
       const day = utcDayKey(now);
+      const referrerHost = (meta.referrerHost ?? "").trim().slice(0, 120);
+      const deviceType: VisitDeviceType = meta.deviceType ?? "desktop";
 
       return db.transaction((tx) => {
+        const visitorKnownBefore = Boolean(
+          tx
+            .select({ id: siteVisit.id })
+            .from(siteVisit)
+            .where(eq(siteVisit.visitorKey, visitorKey))
+            .limit(1)
+            .get(),
+        );
+
         const inserted = tx
           .insert(siteVisit)
           .values({
             path,
             visitorKey,
             day,
+            referrerHost,
+            deviceType,
+            hitCount: 1,
             createdAt: now,
           })
           .onConflictDoNothing()
           .run();
 
-        let totalViews: number = 0;
+        let totalViews = 0;
+        let totalVisitors = 0;
+
         if (inserted.changes > 0) {
-          const updated = tx
+          const updatedViews = tx
             .insert(siteMetric)
             .values({
               key: TOTAL_VIEWS_METRIC_KEY,
@@ -225,28 +406,188 @@ export function createReactionsService(db: AppDatabase) {
             })
             .returning({ value: siteMetric.value })
             .get();
-          totalViews = updated?.value ?? 1;
+          totalViews = updatedViews?.value ?? 1;
+
+          if (!visitorKnownBefore) {
+            const updatedVisitors = tx
+              .insert(siteMetric)
+              .values({
+                key: TOTAL_VISITORS_METRIC_KEY,
+                value: 1,
+                updatedAt: now,
+              })
+              .onConflictDoUpdate({
+                target: siteMetric.key,
+                set: {
+                  value: sql`${siteMetric.value} + 1`,
+                  updatedAt: now,
+                },
+              })
+              .returning({ value: siteMetric.value })
+              .get();
+            totalVisitors = updatedVisitors?.value ?? 1;
+          } else {
+            const existingVisitors = tx
+              .select({ value: siteMetric.value })
+              .from(siteMetric)
+              .where(eq(siteMetric.key, TOTAL_VISITORS_METRIC_KEY))
+              .get();
+            totalVisitors = existingVisitors?.value ?? 0;
+          }
         } else {
-          const existing = tx
-            .select({ value: siteMetric.value })
+          tx.update(siteVisit)
+            .set({ hitCount: sql`${siteVisit.hitCount} + 1` })
+            .where(
+              and(
+                eq(siteVisit.path, path),
+                eq(siteVisit.visitorKey, visitorKey),
+                eq(siteVisit.day, day),
+              ),
+            )
+            .run();
+
+          const metrics = tx
+            .select({ key: siteMetric.key, value: siteMetric.value })
             .from(siteMetric)
-            .where(eq(siteMetric.key, TOTAL_VIEWS_METRIC_KEY))
-            .get();
-          totalViews = existing?.value ?? 0;
+            .where(
+              inArray(siteMetric.key, [
+                TOTAL_VIEWS_METRIC_KEY,
+                TOTAL_VISITORS_METRIC_KEY,
+              ]),
+            )
+            .all();
+          const map = new Map(metrics.map((m) => [m.key, m.value]));
+          totalViews = map.get(TOTAL_VIEWS_METRIC_KEY) ?? 0;
+          totalVisitors = map.get(TOTAL_VISITORS_METRIC_KEY) ?? 0;
         }
 
         const todayRow = tx
-          .select({ total: count() })
+          .select({
+            views: count(),
+            visitors: countDistinct(siteVisit.visitorKey),
+          })
           .from(siteVisit)
           .where(eq(siteVisit.day, day))
           .get();
 
         return {
           totalViews,
-          todayViews: todayRow?.total ?? 0,
+          todayViews: todayRow?.views ?? 0,
+          totalVisitors,
+          todayVisitors: todayRow?.visitors ?? 0,
           counted: inserted.changes > 0,
         };
       });
+    },
+
+    getAnalyticsSummary(daysInput = 14, now = new Date()): SiteAnalyticsSummary {
+      const days = Math.min(90, Math.max(1, Math.trunc(daysInput)));
+      const daySeries = buildDaySeries(days, now);
+      const startDay = daySeries[0]!;
+      const headline = this.getSiteViewStats(now);
+
+      const dailyRows = db
+        .select({
+          day: siteVisit.day,
+          views: count(),
+          visitors: countDistinct(siteVisit.visitorKey),
+          hits: sql<number>`COALESCE(SUM(${siteVisit.hitCount}), 0)`,
+        })
+        .from(siteVisit)
+        .where(gte(siteVisit.day, startDay))
+        .groupBy(siteVisit.day)
+        .all();
+
+      const dailyMap = new Map(dailyRows.map((r) => [r.day, r]));
+      const daily: DailyVisitPoint[] = daySeries.map((day) => {
+        const row = dailyMap.get(day);
+        return {
+          day,
+          views: row?.views ?? 0,
+          visitors: row?.visitors ?? 0,
+          hits: Number(row?.hits ?? 0),
+        };
+      });
+
+      const rangeTotals = db
+        .select({
+          views: count(),
+          visitors: countDistinct(siteVisit.visitorKey),
+          hits: sql<number>`COALESCE(SUM(${siteVisit.hitCount}), 0)`,
+        })
+        .from(siteVisit)
+        .where(gte(siteVisit.day, startDay))
+        .get();
+
+      const topPageRows = db
+        .select({
+          path: siteVisit.path,
+          views: count(),
+          visitors: countDistinct(siteVisit.visitorKey),
+          hits: sql<number>`COALESCE(SUM(${siteVisit.hitCount}), 0)`,
+        })
+        .from(siteVisit)
+        .where(gte(siteVisit.day, startDay))
+        .groupBy(siteVisit.path)
+        .orderBy(desc(count()))
+        .limit(12)
+        .all();
+
+      const topPages: TopPageStat[] = topPageRows.map((r) => ({
+        path: r.path,
+        views: r.views,
+        visitors: r.visitors,
+        hits: Number(r.hits ?? 0),
+      }));
+
+      const refRows = db
+        .select({
+          host: siteVisit.referrerHost,
+          views: count(),
+          visitors: countDistinct(siteVisit.visitorKey),
+        })
+        .from(siteVisit)
+        .where(gte(siteVisit.day, startDay))
+        .groupBy(siteVisit.referrerHost)
+        .orderBy(desc(count()))
+        .limit(10)
+        .all();
+
+      const topReferrers: ReferrerStat[] = refRows.map((r) => ({
+        host: r.host || "直接访问",
+        views: r.views,
+        visitors: r.visitors,
+      }));
+
+      const deviceRows = db
+        .select({
+          device: siteVisit.deviceType,
+          views: count(),
+          visitors: countDistinct(siteVisit.visitorKey),
+        })
+        .from(siteVisit)
+        .where(gte(siteVisit.day, startDay))
+        .groupBy(siteVisit.deviceType)
+        .orderBy(desc(count()))
+        .all();
+
+      const devices: DeviceStat[] = deviceRows.map((r) => ({
+        device: r.device,
+        views: r.views,
+        visitors: r.visitors,
+      }));
+
+      return {
+        days,
+        ...headline,
+        rangeViews: rangeTotals?.views ?? 0,
+        rangeVisitors: rangeTotals?.visitors ?? 0,
+        rangeHits: Number(rangeTotals?.hits ?? 0),
+        daily,
+        topPages,
+        topReferrers,
+        devices,
+      };
     },
   };
 }

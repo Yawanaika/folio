@@ -5,7 +5,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
+  BarChart3,
+  Bookmark,
   Camera,
+  Clock3,
   ExternalLink,
   FileText,
   FolderKanban,
@@ -14,10 +17,12 @@ import {
   LayoutDashboard,
   Link2,
   LogOut,
+  MessageSquare,
   Music,
   PenLine,
   ScrollText,
   Settings,
+  Sparkles,
 } from "lucide-react";
 import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { adminApi } from "@/lib/admin-api";
@@ -35,7 +40,12 @@ interface AdminShellProps {
 
 const NAV_ITEMS = [
   { href: "/admin", label: "仪表盘", icon: LayoutDashboard, exact: true },
+  { href: "/admin/analytics", label: "访问统计", icon: BarChart3, exact: false },
   { href: "/admin/posts", label: "内容管理", icon: FileText, exact: false },
+  { href: "/admin/memos", label: "碎碎念", icon: Sparkles, exact: false },
+  { href: "/admin/now", label: "此刻 Now", icon: Clock3, exact: false },
+  { href: "/admin/comments", label: "评论留言", icon: MessageSquare, exact: false },
+  { href: "/admin/bookmarks", label: "书签收藏", icon: Bookmark, exact: false },
   { href: "/admin/taxonomy", label: "分类与标签", icon: FolderTree, exact: false },
   { href: "/admin/projects", label: "项目展示", icon: FolderKanban, exact: false },
   { href: "/admin/albums", label: "照片墙", icon: Camera, exact: false },

@@ -1,31 +1,76 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { ImagePlus, Plus, Save, Trash2 } from "lucide-react";
 import { adminApi, ApiClientError } from "@/lib/admin-api";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import type {
-  MusicConfig,
+  MusicPlaylistDto,
   MusicSourceMode,
   MusicTrackDto,
 } from "@/server/modules/music/contracts";
 
 interface MusicAdminClientProps {
-  initialConfig: MusicConfig;
+  initialPlaylists: MusicPlaylistDto[];
   initialTracks: MusicTrackDto[];
 }
 
 export function MusicAdminClient({
-  initialConfig,
+  initialPlaylists,
   initialTracks,
 }: MusicAdminClientProps) {
-  const coverInputRef = useRef<HTMLInputElement | null>(null);
-  const [mode, setMode] = useState<MusicSourceMode>(initialConfig.mode);
-  const [playlistId, setPlaylistId] = useState(initialConfig.neteasePlaylistId);
-  const [songIds, setSongIds] = useState(initialConfig.neteaseSongIds);
-  const [savingConfig, setSavingConfig] = useState(false);
+  const trackCoverRef = useRef<HTMLInputElement | null>(null);
+  const plCoverRef = useRef<HTMLInputElement | null>(null);
+  const newPlCoverRef = useRef<HTMLInputElement | null>(null);
 
+  const [playlists, setPlaylists] = useState<MusicPlaylistDto[]>(initialPlaylists);
   const [tracks, setTracks] = useState<MusicTrackDto[]>(initialTracks);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<number>(
+    initialPlaylists[0]?.id ?? 0,
+  );
+
+  const activePlaylist = useMemo(
+    () =>
+      playlists.find((p) => p.id === selectedPlaylistId) ??
+      playlists[0] ??
+      null,
+    [playlists, selectedPlaylistId],
+  );
+
+  // Edit active playlist form state
+  const [editTitle, setEditTitle] = useState(activePlaylist?.title ?? "");
+  const [editSlug, setEditSlug] = useState(activePlaylist?.slug ?? "");
+  const [editDesc, setEditDesc] = useState(activePlaylist?.description ?? "");
+  const [editCover, setEditCover] = useState(activePlaylist?.cover ?? "");
+  const [editMode, setEditMode] = useState<MusicSourceMode>(
+    activePlaylist?.sourceMode ?? "tracks",
+  );
+  const [editNeteasePl, setEditNeteasePl] = useState(
+    activePlaylist?.neteasePlaylistId ?? "",
+  );
+  const [editNeteaseSongs, setEditNeteaseSongs] = useState(
+    activePlaylist?.neteaseSongIds ?? "",
+  );
+  const [editSort, setEditSort] = useState(
+    String(activePlaylist?.sortOrder ?? 0),
+  );
+  const [editVisible, setEditVisible] = useState(
+    activePlaylist?.isVisible ?? true,
+  );
+  const [savingPlaylist, setSavingPlaylist] = useState(false);
+
+  // Create new playlist form state
+  const [showNewPlaylist, setShowNewPlaylist] = useState(false);
+  const [newPlTitle, setNewPlTitle] = useState("");
+  const [newPlSlug, setNewPlSlug] = useState("");
+  const [newPlDesc, setNewPlDesc] = useState("");
+  const [newPlCover, setNewPlCover] = useState("");
+  const [newPlMode, setNewPlMode] = useState<MusicSourceMode>("tracks");
+  const [newPlNeteaseId, setNewPlNeteaseId] = useState("");
+  const [newPlNeteaseSongs, setNewPlNeteaseSongs] = useState("");
+  const [creatingPl, setCreatingPl] = useState(false);
+
+  // Add track to selected playlist
   const [title, setTitle] = useState("");
   const [artist, setArtist] = useState("");
   const [album, setAlbum] = useState("");
@@ -40,39 +85,44 @@ export function MusicAdminClient({
     text: string;
   } | null>(null);
 
-  async function refresh() {
-    const res = await adminApi.get<{
-      config: MusicConfig;
-      tracks: MusicTrackDto[];
-    }>("/api/admin/music");
-    setMode(res.config.mode);
-    setPlaylistId(res.config.neteasePlaylistId);
-    setSongIds(res.config.neteaseSongIds);
-    setTracks(res.tracks);
+  function syncEditFields(pl: MusicPlaylistDto | null) {
+    if (!pl) return;
+    setEditTitle(pl.title);
+    setEditSlug(pl.slug);
+    setEditDesc(pl.description);
+    setEditCover(pl.cover);
+    setEditMode(pl.sourceMode);
+    setEditNeteasePl(pl.neteasePlaylistId);
+    setEditNeteaseSongs(pl.neteaseSongIds);
+    setEditSort(String(pl.sortOrder));
+    setEditVisible(pl.isVisible);
   }
 
-  async function onSaveConfig(e: FormEvent) {
-    e.preventDefault();
-    setNotice(null);
-    setSavingConfig(true);
-    try {
-      await adminApi.put("/api/admin/music", {
-        mode,
-        neteasePlaylistId: playlistId.trim(),
-        neteaseSongIds: songIds.trim(),
-      });
-      setNotice({ type: "ok", text: "书房音乐来源配置已保存" });
-    } catch (err) {
-      setNotice({
-        type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存配置失败",
-      });
-    } finally {
-      setSavingConfig(false);
+  function selectPlaylist(pl: MusicPlaylistDto) {
+    setSelectedPlaylistId(pl.id);
+    syncEditFields(pl);
+  }
+
+  async function refresh(preferredId?: number) {
+    const res = await adminApi.get<{
+      playlists: MusicPlaylistDto[];
+      tracks: MusicTrackDto[];
+    }>("/api/admin/music");
+    setPlaylists(res.playlists);
+    setTracks(res.tracks);
+    const targetId = preferredId ?? selectedPlaylistId;
+    const found =
+      res.playlists.find((p) => p.id === targetId) ?? res.playlists[0] ?? null;
+    if (found) {
+      setSelectedPlaylistId(found.id);
+      syncEditFields(found);
     }
   }
 
-  async function onUploadCover(file: File) {
+  async function uploadImage(
+    file: File,
+    onDone: (url: string) => void,
+  ) {
     setUploadingCover(true);
     setNotice(null);
     try {
@@ -80,8 +130,8 @@ export function MusicAdminClient({
         "/api/admin/media/upload",
         file,
       );
-      setCover(uploaded.url);
-      setNotice({ type: "ok", text: "唱片封面已上传至自建图床" });
+      onDone(uploaded.url);
+      setNotice({ type: "ok", text: "封面已上传至自建图床" });
     } catch (err) {
       setNotice({
         type: "error",
@@ -92,12 +142,103 @@ export function MusicAdminClient({
     }
   }
 
+  async function onCreatePlaylist(e: FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    setCreatingPl(true);
+    try {
+      const created = await adminApi.post<MusicPlaylistDto>(
+        "/api/admin/music/playlists",
+        {
+          title: newPlTitle,
+          slug: newPlSlug.trim(),
+          description: newPlDesc,
+          cover: newPlCover,
+          sourceMode: newPlMode,
+          neteasePlaylistId: newPlNeteaseId.trim(),
+          neteaseSongIds: newPlNeteaseSongs.trim(),
+          sortOrder: playlists.length,
+          isVisible: true,
+        },
+      );
+      setNewPlTitle("");
+      setNewPlSlug("");
+      setNewPlDesc("");
+      setNewPlCover("");
+      setNewPlMode("tracks");
+      setNewPlNeteaseId("");
+      setNewPlNeteaseSongs("");
+      setShowNewPlaylist(false);
+      await refresh(created.id);
+      setNotice({ type: "ok", text: `已创建歌单「${created.title}」` });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof ApiClientError ? err.message : "创建歌单失败",
+      });
+    } finally {
+      setCreatingPl(false);
+    }
+  }
+
+  async function onSavePlaylist(e: FormEvent) {
+    e.preventDefault();
+    if (!activePlaylist) return;
+    setNotice(null);
+    setSavingPlaylist(true);
+    try {
+      await adminApi.patch(`/api/admin/music/playlists/${activePlaylist.id}`, {
+        title: editTitle,
+        slug: editSlug.trim(),
+        description: editDesc,
+        cover: editCover.trim(),
+        sourceMode: editMode,
+        neteasePlaylistId: editNeteasePl.trim(),
+        neteaseSongIds: editNeteaseSongs.trim(),
+        sortOrder: Number(editSort) || 0,
+        isVisible: editVisible,
+      });
+      await refresh(activePlaylist.id);
+      setNotice({ type: "ok", text: `歌单「${editTitle}」设置已保存` });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof ApiClientError ? err.message : "保存歌单失败",
+      });
+    } finally {
+      setSavingPlaylist(false);
+    }
+  }
+
+  async function onDeletePlaylist(pl: MusicPlaylistDto) {
+    if (playlists.length <= 1) {
+      setNotice({ type: "error", text: "至少保留一个歌单" });
+      return;
+    }
+    if (!window.confirm(`确认删除歌单「${pl.title}」？其中的自选曲目将解除关联。`)) {
+      return;
+    }
+    setNotice(null);
+    try {
+      await adminApi.delete(`/api/admin/music/playlists/${pl.id}`);
+      await refresh();
+      setNotice({ type: "ok", text: `已删除歌单「${pl.title}」` });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof ApiClientError ? err.message : "删除歌单失败",
+      });
+    }
+  }
+
   async function onAddTrack(e: FormEvent) {
     e.preventDefault();
+    if (!activePlaylist) return;
     setNotice(null);
     setAddingTrack(true);
     try {
       await adminApi.post("/api/admin/music/tracks", {
+        playlistId: activePlaylist.id,
         title,
         artist: artist || "未知音乐人",
         album,
@@ -112,8 +253,8 @@ export function MusicAdminClient({
       setCover("");
       setAudioUrl("");
       setSortOrder("0");
-      await refresh();
-      setNotice({ type: "ok", text: "已添加到自选曲目单" });
+      await refresh(activePlaylist.id);
+      setNotice({ type: "ok", text: `已添加曲目到歌单「${activePlaylist.title}」` });
     } catch (err) {
       setNotice({
         type: "error",
@@ -154,14 +295,34 @@ export function MusicAdminClient({
     }
   }
 
+  const activeTracks = useMemo(() => {
+    if (!activePlaylist) return [];
+    const isFirst = playlists[0]?.id === activePlaylist.id;
+    return tracks.filter(
+      (t) =>
+        t.playlistId === activePlaylist.id ||
+        (isFirst && t.playlistId === null),
+    );
+  }, [activePlaylist, playlists, tracks]);
+
   return (
     <div>
       <header className="admin-header">
         <div>
-          <h1 className="admin-title">音乐歌单</h1>
+          <h1 className="admin-title">音乐歌单（多歌单）</h1>
           <p className="admin-subtitle">
-            配置书房音乐播放器的曲目来源，支持自选音频直链与网易云歌单/单曲 ID
+            创建多个书房主题歌单，每个歌单独立配置自选音频直链或网易云歌单/单曲 ID
           </p>
+        </div>
+        <div className="admin-actions">
+          <button
+            type="button"
+            className="admin-btn admin-btn-primary"
+            onClick={() => setShowNewPlaylist((v) => !v)}
+          >
+            <Plus size={14} />
+            <span>{showNewPlaylist ? "收起新建" : "新建歌单"}</span>
+          </button>
         </div>
       </header>
 
@@ -173,207 +334,443 @@ export function MusicAdminClient({
         </div>
       ) : null}
 
-      <section className="admin-card" style={{ marginBottom: 20 }}>
-        <h2 className="admin-card-title">音源模式与网易云绑定</h2>
-        <form onSubmit={onSaveConfig} className="admin-form-grid-2">
-          <div className="admin-field admin-form-span-2">
-            <label className="admin-label">播放来源模式</label>
-            <select
-              className="admin-select"
-              value={mode}
-              onChange={(e) => setMode(e.target.value as MusicSourceMode)}
-            >
-              <option value="tracks">仅播放自选音频直链曲目</option>
-              <option value="netease">仅播放网易云歌单 / 单曲 ID</option>
-              <option value="both">混合播放（自选曲目 + 网易云）</option>
-            </select>
-          </div>
-          <div className="admin-field">
-            <label className="admin-label">网易云歌单 ID（优先）</label>
-            <input
-              className="admin-input admin-mono"
-              placeholder="例如：3778678"
-              value={playlistId}
-              onChange={(e) => setPlaylistId(e.target.value)}
-            />
-          </div>
-          <div className="admin-field">
-            <label className="admin-label">或网易云单曲 ID（逗号分隔）</label>
-            <input
-              className="admin-input admin-mono"
-              placeholder="例如：186016, 28949129"
-              value={songIds}
-              onChange={(e) => setSongIds(e.target.value)}
-            />
-          </div>
-          <div className="admin-form-span-2">
-            <button
-              type="submit"
-              className="admin-btn admin-btn-primary"
-              disabled={savingConfig}
-            >
-              <Save size={14} />
-              <span>{savingConfig ? "保存中…" : "保存音源配置"}</span>
-            </button>
-          </div>
-        </form>
-      </section>
-
-      <section className="admin-card" style={{ marginBottom: 20 }}>
-        <h2 className="admin-card-title">新增自选曲目（音频直链）</h2>
-        <form onSubmit={onAddTrack} className="admin-form-grid-2">
-          <div className="admin-field">
-            <label className="admin-label">曲名</label>
-            <input
-              className="admin-input"
-              required
-              placeholder="如：Merry Christmas Mr. Lawrence"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
-          <div className="admin-field">
-            <label className="admin-label">音乐人</label>
-            <input
-              className="admin-input"
-              placeholder="如：坂本龙一"
-              value={artist}
-              onChange={(e) => setArtist(e.target.value)}
-            />
-          </div>
-          <div className="admin-field">
-            <label className="admin-label">专辑（可选）</label>
-            <input
-              className="admin-input"
-              placeholder="如：1996"
-              value={album}
-              onChange={(e) => setAlbum(e.target.value)}
-            />
-          </div>
-          <div className="admin-field">
-            <label className="admin-label">排序值</label>
-            <input
-              type="number"
-              className="admin-input admin-mono"
-              value={sortOrder}
-              onChange={(e) => setSortOrder(e.target.value)}
-            />
-          </div>
-          <div className="admin-field admin-form-span-2">
-            <label className="admin-label">音频直链 URL（mp3 / m4a / ogg）</label>
-            <input
-              className="admin-input admin-mono"
-              required
-              placeholder="https://..."
-              value={audioUrl}
-              onChange={(e) => setAudioUrl(e.target.value)}
-            />
-          </div>
-          <div className="admin-field admin-form-span-2">
-            <label className="admin-label">唱片封面 URL（可选）</label>
-            <div style={{ display: "flex", gap: 6 }}>
+      {showNewPlaylist ? (
+        <section className="admin-card" style={{ marginBottom: 20 }}>
+          <h2 className="admin-card-title">新建歌单</h2>
+          <form onSubmit={onCreatePlaylist} className="admin-form-grid-2">
+            <div className="admin-field">
+              <label className="admin-label">歌单名称</label>
               <input
-                className="admin-input admin-mono"
-                placeholder="https://..."
-                value={cover}
-                onChange={(e) => setCover(e.target.value)}
-              />
-              <button
-                type="button"
-                className="admin-btn"
-                disabled={uploadingCover}
-                onClick={() => coverInputRef.current?.click()}
-              >
-                <ImagePlus size={14} />
-                <span>{uploadingCover ? "上传中…" : "上传"}</span>
-              </button>
-              <input
-                ref={coverInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void onUploadCover(f);
-                  e.target.value = "";
-                }}
+                className="admin-input"
+                required
+                placeholder="如：深夜写作 / 雨天爵士 / 专注白噪音"
+                value={newPlTitle}
+                onChange={(e) => setNewPlTitle(e.target.value)}
               />
             </div>
-          </div>
-          <div className="admin-form-span-2">
-            <button
-              type="submit"
-              className="admin-btn admin-btn-primary"
-              disabled={addingTrack}
-            >
-              <Plus size={14} />
-              <span>{addingTrack ? "添加中…" : "添加曲目"}</span>
-            </button>
-          </div>
-        </form>
+            <div className="admin-field">
+              <label className="admin-label">Slug（可选，留空自动生成）</label>
+              <input
+                className="admin-input admin-mono"
+                placeholder="late-night-coding"
+                value={newPlSlug}
+                onChange={(e) => setNewPlSlug(e.target.value)}
+              />
+            </div>
+            <div className="admin-field">
+              <label className="admin-label">音源模式</label>
+              <select
+                className="admin-select"
+                value={newPlMode}
+                onChange={(e) => setNewPlMode(e.target.value as MusicSourceMode)}
+              >
+                <option value="tracks">仅自选音频直链</option>
+                <option value="netease">仅网易云歌单 / 单曲 ID</option>
+                <option value="both">混合（自选 + 网易云）</option>
+              </select>
+            </div>
+            <div className="admin-field">
+              <label className="admin-label">歌单封面 URL（可选）</label>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  className="admin-input admin-mono"
+                  placeholder="https://..."
+                  value={newPlCover}
+                  onChange={(e) => setNewPlCover(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="admin-btn"
+                  disabled={uploadingCover}
+                  onClick={() => newPlCoverRef.current?.click()}
+                >
+                  <ImagePlus size={14} />
+                  <span>上传</span>
+                </button>
+                <input
+                  ref={newPlCoverRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void uploadImage(f, setNewPlCover);
+                    e.target.value = "";
+                  }}
+                />
+              </div>
+            </div>
+            <div className="admin-field admin-form-span-2">
+              <label className="admin-label">歌单简介（可选）</label>
+              <input
+                className="admin-input"
+                placeholder="一句话描述适合聆听的场景…"
+                value={newPlDesc}
+                onChange={(e) => setNewPlDesc(e.target.value)}
+              />
+            </div>
+            <div className="admin-field">
+              <label className="admin-label">网易云歌单 ID（可选）</label>
+              <input
+                className="admin-input admin-mono"
+                placeholder="如：3778678"
+                value={newPlNeteaseId}
+                onChange={(e) => setNewPlNeteaseId(e.target.value)}
+              />
+            </div>
+            <div className="admin-field">
+              <label className="admin-label">网易云单曲 ID（逗号分隔，可选）</label>
+              <input
+                className="admin-input admin-mono"
+                placeholder="如：186016, 28949129"
+                value={newPlNeteaseSongs}
+                onChange={(e) => setNewPlNeteaseSongs(e.target.value)}
+              />
+            </div>
+            <div className="admin-form-span-2">
+              <button
+                type="submit"
+                className="admin-btn admin-btn-primary"
+                disabled={creatingPl}
+              >
+                <Plus size={14} />
+                <span>{creatingPl ? "创建中…" : "确认创建歌单"}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
+      {/* Playlist selector bar */}
+      <section className="admin-card" style={{ marginBottom: 20 }}>
+        <h2 className="admin-card-title">
+          <span>全部歌单 ({playlists.length})</span>
+          <span className="admin-help">点击切换下方编辑与曲目管理对象</span>
+        </h2>
+        <div className="admin-playlist-pills">
+          {playlists.map((pl) => {
+            const selected = activePlaylist?.id === pl.id;
+            return (
+              <div
+                key={pl.id}
+                className={`admin-playlist-pill${selected ? " active" : ""}`}
+              >
+                <button
+                  type="button"
+                  className="admin-playlist-pill-main"
+                  onClick={() => selectPlaylist(pl)}
+                >
+                  <span style={{ fontWeight: 600 }}>{pl.title}</span>
+                  <span className="admin-badge">
+                    {pl.isVisible ? "公开" : "隐藏"} · {pl.trackCount} 曲
+                  </span>
+                </button>
+                {playlists.length > 1 ? (
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn-sm admin-btn-danger"
+                    onClick={() => void onDeletePlaylist(pl)}
+                    aria-label={`删除歌单 ${pl.title}`}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
       </section>
 
-      <section className="admin-card">
-        <h2 className="admin-card-title">自选曲目单 ({tracks.length})</h2>
-        {tracks.length === 0 ? (
-          <div className="admin-empty">暂无自选曲目。</div>
-        ) : (
-          <div className="admin-table-wrap">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>曲名 / 专辑</th>
-                  <th>音乐人</th>
-                  <th>状态</th>
-                  <th>排序</th>
-                  <th style={{ textAlign: "right" }}>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tracks.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{item.title}</div>
-                      {item.album ? (
-                        <div className="admin-help">{item.album}</div>
-                      ) : null}
-                    </td>
-                    <td className="admin-nowrap">{item.artist}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="admin-btn admin-btn-sm admin-btn-ghost"
-                        style={{ padding: 0 }}
-                        onClick={() => void onToggleVisible(item)}
-                      >
-                        <span
-                          className={
-                            item.isVisible
-                              ? "admin-badge admin-badge-ok"
-                              : "admin-badge"
-                          }
-                        >
-                          {item.isVisible ? "显示" : "隐藏"}
-                        </span>
-                      </button>
-                    </td>
-                    <td className="admin-num">{item.sortOrder}</td>
-                    <td style={{ textAlign: "right" }}>
-                      <button
-                        type="button"
-                        className="admin-btn admin-btn-sm admin-btn-danger"
-                        onClick={() => void onDeleteTrack(item)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      {activePlaylist ? (
+        <>
+          <section className="admin-card" style={{ marginBottom: 20 }}>
+            <h2 className="admin-card-title">
+              <span>编辑歌单：{activePlaylist.title}</span>
+              <span className="admin-badge admin-mono">/{activePlaylist.slug}</span>
+            </h2>
+            <form onSubmit={onSavePlaylist} className="admin-form-grid-2">
+              <div className="admin-field">
+                <label className="admin-label">歌单名称</label>
+                <input
+                  className="admin-input"
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">Slug</label>
+                <input
+                  className="admin-input admin-mono"
+                  required
+                  value={editSlug}
+                  onChange={(e) => setEditSlug(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">音源模式</label>
+                <select
+                  className="admin-select"
+                  value={editMode}
+                  onChange={(e) => setEditMode(e.target.value as MusicSourceMode)}
+                >
+                  <option value="tracks">仅播放自选音频直链曲目</option>
+                  <option value="netease">仅播放网易云歌单 / 单曲 ID</option>
+                  <option value="both">混合播放（自选曲目 + 网易云）</option>
+                </select>
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">排序值</label>
+                <input
+                  type="number"
+                  className="admin-input admin-mono"
+                  value={editSort}
+                  onChange={(e) => setEditSort(e.target.value)}
+                />
+              </div>
+              <div className="admin-field admin-form-span-2">
+                <label className="admin-label">歌单封面 URL</label>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    className="admin-input admin-mono"
+                    placeholder="https://..."
+                    value={editCover}
+                    onChange={(e) => setEditCover(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="admin-btn"
+                    disabled={uploadingCover}
+                    onClick={() => plCoverRef.current?.click()}
+                  >
+                    <ImagePlus size={14} />
+                    <span>{uploadingCover ? "上传中…" : "上传"}</span>
+                  </button>
+                  <input
+                    ref={plCoverRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void uploadImage(f, setEditCover);
+                      e.target.value = "";
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="admin-field admin-form-span-2">
+                <label className="admin-label">歌单简介</label>
+                <input
+                  className="admin-input"
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">网易云歌单 ID（优先）</label>
+                <input
+                  className="admin-input admin-mono"
+                  placeholder="例如：3778678"
+                  value={editNeteasePl}
+                  onChange={(e) => setEditNeteasePl(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">或网易云单曲 ID（逗号分隔）</label>
+                <input
+                  className="admin-input admin-mono"
+                  placeholder="例如：186016, 28949129"
+                  value={editNeteaseSongs}
+                  onChange={(e) => setEditNeteaseSongs(e.target.value)}
+                />
+              </div>
+              <div className="admin-form-span-2">
+                <label className="admin-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={editVisible}
+                    onChange={(e) => setEditVisible(e.target.checked)}
+                  />
+                  <span>在前台「书房音乐」公开展示此歌单</span>
+                </label>
+              </div>
+              <div className="admin-form-span-2">
+                <button
+                  type="submit"
+                  className="admin-btn admin-btn-primary"
+                  disabled={savingPlaylist}
+                >
+                  <Save size={14} />
+                  <span>{savingPlaylist ? "保存中…" : "保存歌单配置"}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section className="admin-card" style={{ marginBottom: 20 }}>
+            <h2 className="admin-card-title">
+              向「{activePlaylist.title}」添加自选曲目
+            </h2>
+            <form onSubmit={onAddTrack} className="admin-form-grid-2">
+              <div className="admin-field">
+                <label className="admin-label">曲名</label>
+                <input
+                  className="admin-input"
+                  required
+                  placeholder="如：Merry Christmas Mr. Lawrence"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">音乐人</label>
+                <input
+                  className="admin-input"
+                  placeholder="如：坂本龙一"
+                  value={artist}
+                  onChange={(e) => setArtist(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">专辑（可选）</label>
+                <input
+                  className="admin-input"
+                  placeholder="如：1996"
+                  value={album}
+                  onChange={(e) => setAlbum(e.target.value)}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">排序值</label>
+                <input
+                  type="number"
+                  className="admin-input admin-mono"
+                  value={sortOrder}
+                  onChange={(e) => setSortOrder(e.target.value)}
+                />
+              </div>
+              <div className="admin-field admin-form-span-2">
+                <label className="admin-label">
+                  音频直链 URL（mp3 / m4a / ogg）
+                </label>
+                <input
+                  className="admin-input admin-mono"
+                  required
+                  placeholder="https://..."
+                  value={audioUrl}
+                  onChange={(e) => setAudioUrl(e.target.value)}
+                />
+              </div>
+              <div className="admin-field admin-form-span-2">
+                <label className="admin-label">唱片封面 URL（可选）</label>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    className="admin-input admin-mono"
+                    placeholder="https://..."
+                    value={cover}
+                    onChange={(e) => setCover(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="admin-btn"
+                    disabled={uploadingCover}
+                    onClick={() => trackCoverRef.current?.click()}
+                  >
+                    <ImagePlus size={14} />
+                    <span>{uploadingCover ? "上传中…" : "上传"}</span>
+                  </button>
+                  <input
+                    ref={trackCoverRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void uploadImage(f, setCover);
+                      e.target.value = "";
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="admin-form-span-2">
+                <button
+                  type="submit"
+                  className="admin-btn admin-btn-primary"
+                  disabled={addingTrack}
+                >
+                  <Plus size={14} />
+                  <span>{addingTrack ? "添加中…" : "添加曲目"}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section className="admin-card">
+            <h2 className="admin-card-title">
+              「{activePlaylist.title}」自选曲目 ({activeTracks.length})
+            </h2>
+            {activeTracks.length === 0 ? (
+              <div className="admin-empty">此歌单暂无自选曲目。</div>
+            ) : (
+              <div className="admin-table-wrap">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>曲名 / 专辑</th>
+                      <th>音乐人</th>
+                      <th>状态</th>
+                      <th>排序</th>
+                      <th style={{ textAlign: "right" }}>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeTracks.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{item.title}</div>
+                          {item.album ? (
+                            <div className="admin-help">{item.album}</div>
+                          ) : null}
+                        </td>
+                        <td className="admin-nowrap">{item.artist}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm admin-btn-ghost"
+                            style={{ padding: 0 }}
+                            onClick={() => void onToggleVisible(item)}
+                          >
+                            <span
+                              className={
+                                item.isVisible
+                                  ? "admin-badge admin-badge-ok"
+                                  : "admin-badge"
+                              }
+                            >
+                              {item.isVisible ? "显示" : "隐藏"}
+                            </span>
+                          </button>
+                        </td>
+                        <td className="admin-num">{item.sortOrder}</td>
+                        <td style={{ textAlign: "right" }}>
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm admin-btn-danger"
+                            onClick={() => void onDeleteTrack(item)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      ) : null}
     </div>
   );
 }

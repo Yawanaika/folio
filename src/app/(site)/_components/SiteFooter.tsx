@@ -13,41 +13,59 @@ export function SiteFooter({
   author,
   navTabs,
   initialTotalViews,
+  initialTotalVisitors = 0,
 }: {
   title: string;
   author: string;
   navTabs: NavTabItem[];
   initialTotalViews: number;
+  initialTotalVisitors?: number;
 }) {
   const pathname = usePathname();
   const [totalViews, setTotalViews] = useState(initialTotalViews);
+  const [totalVisitors, setTotalVisitors] = useState(initialTotalVisitors);
   const trackedPathsRef = useRef<Set<string>>(new Set());
+  const sentReferrerRef = useRef(false);
 
   useEffect(() => {
     if (!pathname || pathname.startsWith("/admin")) return;
     if (trackedPathsRef.current.has(pathname)) return;
     trackedPathsRef.current.add(pathname);
 
+    const referrer =
+      !sentReferrerRef.current && typeof document !== "undefined"
+        ? document.referrer || ""
+        : "";
+    sentReferrerRef.current = true;
+
     let cancelled = false;
     void fetch("/api/stats/views", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: pathname }),
+      body: JSON.stringify({ path: pathname, referrer }),
     })
       .then((res) => (res.ok ? res.json() : null))
       .then(
         (
           payload: {
             totalViews?: number;
-            data?: { totalViews?: number };
+            totalVisitors?: number;
+            data?: { totalViews?: number; totalVisitors?: number };
           } | null,
         ) => {
           const nextTotal =
             typeof payload?.totalViews === "number"
               ? payload.totalViews
               : payload?.data?.totalViews;
+          const nextVisitors =
+            typeof payload?.totalVisitors === "number"
+              ? payload.totalVisitors
+              : payload?.data?.totalVisitors;
           if (!cancelled && typeof nextTotal === "number") {
             setTotalViews(nextTotal);
+          }
+          if (!cancelled && typeof nextVisitors === "number") {
+            setTotalVisitors(nextVisitors);
           }
         },
       )
@@ -77,10 +95,18 @@ export function SiteFooter({
             ·
           </span>
           <span className="site-footer-views">
-            浏览量{" "}
+            访问{" "}
             <span className="site-footer-views-num">
               {totalViews.toLocaleString()}
             </span>
+            {totalVisitors > 0 ? (
+              <>
+                {" · "}访客{" "}
+                <span className="site-footer-views-num">
+                  {totalVisitors.toLocaleString()}
+                </span>
+              </>
+            ) : null}
           </span>
         </div>
         <div className="site-footer-links">

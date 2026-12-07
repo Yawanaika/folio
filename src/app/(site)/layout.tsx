@@ -26,11 +26,15 @@ function loadExternalLinks(): PublicExternalLinksView {
   }
 }
 
-function loadSiteTotalViews(): number {
+function loadSiteStats(): { totalViews: number; totalVisitors: number } {
   try {
-    return getReactionsService().getSiteViewStats().totalViews;
+    const stats = getReactionsService().getSiteViewStats();
+    return {
+      totalViews: stats.totalViews,
+      totalVisitors: stats.totalVisitors,
+    };
   } catch {
-    return 0;
+    return { totalViews: 0, totalVisitors: 0 };
   }
 }
 
@@ -41,7 +45,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function SiteLayout({ children }: { children: ReactNode }) {
   const settings = loadSafePublicSettings();
   const externalLinks = loadExternalLinks();
-  const initialTotalViews = loadSiteTotalViews();
+  const initialStats = loadSiteStats();
 
   return (
     <div className="site-root">
@@ -60,7 +64,8 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
           title={settings.title}
           author={settings.author}
           navTabs={settings.navTabs}
-          initialTotalViews={initialTotalViews}
+          initialTotalViews={initialStats.totalViews}
+          initialTotalVisitors={initialStats.totalVisitors}
         />
       </MusicPlayerProvider>
     </div>

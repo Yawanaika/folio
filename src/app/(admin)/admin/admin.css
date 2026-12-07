@@ -1300,6 +1300,215 @@ a.admin-btn-primary:hover:not(:disabled) {
   gap: 6px;
 }
 
+/* Lightweight Analytics Chart, Multi-Playlist Pills, Memos & Comments Admin */
+.admin-analytics-chart {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(16px, 1fr);
+  gap: 8px;
+  align-items: end;
+  height: 170px;
+  padding: 12px 6px 4px;
+  overflow-x: auto;
+}
+
+.admin-analytics-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  justify-content: flex-end;
+}
+
+.admin-analytics-bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  height: 130px;
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-analytics-bar {
+  width: 8px;
+  border-radius: 2px 2px 0 0;
+  min-height: 0;
+  transition: height 200ms ease;
+}
+
+.admin-analytics-bar.pv {
+  background: var(--ink);
+}
+
+.admin-analytics-bar.uv {
+  background: var(--vermilion);
+}
+
+.admin-analytics-day {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.admin-device-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-device-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+}
+
+.admin-device-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+
+.admin-device-fill {
+  height: 100%;
+  background: var(--ink);
+  border-radius: 999px;
+}
+
+.admin-playlist-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.admin-playlist-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+
+.admin-playlist-pill.active {
+  border-color: var(--vermilion);
+  background: var(--surface);
+}
+
+.admin-playlist-pill-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  padding: 0;
+  font-size: 13px;
+}
+
+.admin-memo-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.admin-memo-thumb {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.admin-memo-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.admin-memo-thumb-rm {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(20, 20, 19, 0.78);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.admin-now-sec-box {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+
+.admin-now-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-now-entry-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1.2fr) auto;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.admin-comment-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-comment-head,
+.admin-comment-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-comment-content {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.admin-comment-reply-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-strong);
+}
+
 @media (max-width: 960px) {
   .admin-share-layout {
     grid-template-columns: 1fr;

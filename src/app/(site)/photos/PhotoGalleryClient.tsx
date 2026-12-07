@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { AlbumDto, PhotoDto } from "@/server/modules/albums/contracts";
+import { CommentSection } from "../_components/CommentSection";
 
 interface PhotoGalleryClientProps {
   albums: AlbumDto[];
@@ -16,6 +17,7 @@ export function PhotoGalleryClient({
 }: PhotoGalleryClientProps) {
   const [activeSlug, setActiveSlug] = useState(initialAlbumSlug);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [showComments, setShowComments] = useState(false);
 
   const visiblePhotos = activeSlug
     ? photos.filter((p) => p.albumSlug === activeSlug)
@@ -27,13 +29,19 @@ export function PhotoGalleryClient({
   useEffect(() => {
     if (lightboxIndex === null) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
       if (event.key === "Escape") {
         setLightboxIndex(null);
-      } else if (event.key === "ArrowRight") {
+      } else if (!isTyping && event.key === "ArrowRight") {
         setLightboxIndex((prev) =>
           prev === null ? null : (prev + 1) % visiblePhotos.length,
         );
-      } else if (event.key === "ArrowLeft") {
+      } else if (!isTyping && event.key === "ArrowLeft") {
         setLightboxIndex((prev) =>
           prev === null
             ? null
@@ -199,13 +207,36 @@ export function PhotoGalleryClient({
                 ) : null}
                 <button
                   type="button"
+                  className={`like-button${showComments ? " liked" : ""}`}
+                  onClick={() => setShowComments((v) => !v)}
+                >
+                  {showComments ? "收起评论" : "照片评论"}
+                </button>
+                <button
+                  type="button"
                   className="like-button"
-                  onClick={() => setLightboxIndex(null)}
+                  onClick={() => {
+                    setLightboxIndex(null);
+                    setShowComments(false);
+                  }}
                 >
                   关闭
                 </button>
               </div>
             </div>
+
+            {showComments ? (
+              <div className="lightbox-comments">
+                <CommentSection
+                  key={`photo-${activePhoto.id}`}
+                  targetType="photo"
+                  targetId={activePhoto.id}
+                  title="照片评论"
+                  placeholder="说说这张照片给你的感受…"
+                  compact
+                />
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}

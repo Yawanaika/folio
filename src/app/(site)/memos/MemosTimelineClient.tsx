@@ -1,0 +1,327 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import type { MemoDto, MemoListResult } from "@/server/modules/memos/contracts";
+import { CommentSection } from "../_components/CommentSection";
+
+function formatMemoTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${y}.${m}.${day} ${hh}:${mm}`;
+}
+
+export function MemosTimelineClient({
+  initialData,
+  initialTag,
+  authorName,
+  authorAvatar,
+}: {
+  initialData: MemoListResult;
+  initialTag: string;
+  authorName: string;
+  authorAvatar: string;
+}) {
+  const [items, setItems] = useState<MemoDto[]>(initialData.items);
+  const [likedIds, setLikedIds] = useState<Set<number>>(new Set());
+  const [likeBusyId, setLikeBusyId] = useState<number | null>(null);
+  const [openCommentIds, setOpenCommentIds] = useState<Set<number>>(new Set());
+  const [previewImg, setPreviewImg] = useState<string | null>(null);
+
+  // Hydrate visitor's liked memo IDs cleanly on client
+  useEffect(() => {
+    const qs = new URLSearchParams({
+      page: String(initialData.page),
+      size: String(initialData.size),
+    });
+    if (initialTag) qs.set("tag", initialTag);
+    void fetch(`/api/memos?${qs.toString()}`, { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { likedIds?: number[] } | null) => {
+        if (Array.isArray(data?.likedIds)) {
+          setLikedIds(new Set(data.likedIds));
+        }
+      })
+      .catch(() => {});
+  }, [initialData.page, initialData.size, initialTag]);
+
+  useEffect(() => {
+    if (!previewImg) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPreviewImg(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewImg]);
+
+  async function onToggleLike(memoItem: MemoDto) {
+    if (likeBusyId === memoItem.id) return;
+    const alreadyLiked = likedIds.has(memoItem.id);
+    setLikeBusyId(memoItem.id);
+    try {
+      const res = await fetch(`/api/memos/${memoItem.id}/like`, {
+        method: alreadyLiked ? "DELETE" : "POST",
+        credentials: "same-origin",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { likes: number; liked: boolean };
+      setItems((prev) =>
+        prev.map((m) =>
+          m.id === memoItem.id ? { ...m, likes: data.likes } : m,
+        ),
+      );
+      setLikedIds((prev) => {
+        const next = new Set(prev);
+        if (data.liked) next.add(memoItem.id);
+        else next.delete(memoItem.id);
+        return next;
+      });
+    } finally {
+      setLikeBusyId(null);
+    }
+  }
+
+  function toggleComments(memoId: number) {
+    setOpenCommentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(memoId)) next.delete(memoId);
+      else next.add(memoId);
+      return next;
+    });
+  }
+
+  function buildPageHref(nextPage: number): string {
+    const q = new URLSearchParams();
+    if (initialTag) q.set("tag", initialTag);
+    if (nextPage > 1) q.set("page", String(nextPage));
+    const qs = q.toString();
+    return qs ? `/memos?${qs}` : "/memos";
+  }
+
+  const initialLetter = (authorName.trim() || "F").slice(0, 1);
+
+  return (
+    <div>
+      {initialData.tags.length > 0 ? (
+        <nav className="filter-tabs" aria-label="按标签筛选碎碎念">
+          <Link
+            href="/memos"
+            className={`filter-tab${!initialTag ? " active" : ""}`}
+          >
+            全部
+          </Link>
+          {initialData.tags.slice(0, 16).map((t) => (
+            <Link
+              key={t.name}
+              href={`/memos?tag=${encodeURIComponent(t.name)}`}
+              className={`filter-tab${initialTag === t.name ? " active" : ""}`}
+            >
+              #{t.name} ({t.count})
+            </Link>
+          ))}
+        </nav>
+      ) : null}
+
+      {items.length === 0 ? (
+        <div className="empty-sheet">
+          {initialTag
+            ? `标签 #${initialTag} 下暂无碎碎念。`
+            : "还没有发过碎碎念。"}
+        </div>
+      ) : (
+        <div className="memos-feed">
+          {items.map((item) => {
+            const isLiked = likedIds.has(item.id);
+            const commentsOpen = openCommentIds.has(item.id);
+            return (
+              <article
+                key={item.id}
+                id={`memo-${item.id}`}
+                className={`memo-card${item.isPinned ? " pinned" : ""}`}
+              >
+                <header className="memo-card-head">
+                  <div className="memo-author-info">
+                    <div className="memo-avatar">
+                      {authorAvatar ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={authorAvatar} alt={authorName} loading="lazy" />
+                      ) : (
+                        <span>{initialLetter}</span>
+                      )}
+                    </div>
+                    <div className="memo-author-meta">
+                      <div className="memo-author-row">
+                        <span className="memo-author-name">{authorName}</span>
+                        {item.isPinned ? (
+                          <span className="memo-pin-badge">置顶</span>
+                        ) : null}
+                        {item.mood ? (
+                          <span className="memo-mood-badge">{item.mood}</span>
+                        ) : null}
+                      </div>
+                      <time className="memo-time" dateTime={item.createdAt}>
+                        {formatMemoTime(item.createdAt)}
+                      </time>
+                    </div>
+                  </div>
+                </header>
+
+                <div className="memo-content">{item.content}</div>
+
+                {item.images.length > 0 ? (
+                  <div
+                    className={`memo-images count-${Math.min(item.images.length, 3)}`}
+                  >
+                    {item.images.map((src, idx) => (
+                      <button
+                        key={`${item.id}-img-${idx}`}
+                        type="button"
+                        className="memo-image-btn"
+                        onClick={() => setPreviewImg(src)}
+                        aria-label="查看大图"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={src} alt="" loading="lazy" />
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
+                {item.tagList.length > 0 ? (
+                  <div className="memo-tags">
+                    {item.tagList.map((tag) => (
+                      <Link
+                        key={tag}
+                        href={`/memos?tag=${encodeURIComponent(tag)}`}
+                        className="memo-tag-link"
+                      >
+                        #{tag}
+                      </Link>
+                    ))}
+                  </div>
+                ) : null}
+
+                <footer className="memo-actions">
+                  <button
+                    type="button"
+                    className={`memo-action-btn${isLiked ? " active" : ""}`}
+                    disabled={likeBusyId === item.id}
+                    onClick={() => void onToggleLike(item)}
+                    aria-pressed={isLiked}
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill={isLiked ? "currentColor" : "none"}
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+                    </svg>
+                    <span>{item.likes > 0 ? item.likes : "赞"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`memo-action-btn${commentsOpen ? " active" : ""}`}
+                    onClick={() => toggleComments(item.id)}
+                    aria-expanded={commentsOpen}
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                    </svg>
+                    <span>
+                      {item.commentCount > 0
+                        ? `评论 ${item.commentCount}`
+                        : "评论"}
+                    </span>
+                  </button>
+                </footer>
+
+                {commentsOpen ? (
+                  <div className="memo-comments-drawer">
+                    <CommentSection
+                      targetType="memo"
+                      targetId={item.id}
+                      compact
+                      placeholder="回应这条碎碎念…"
+                      onCountChange={(count) =>
+                        setItems((prev) =>
+                          prev.map((m) =>
+                            m.id === item.id
+                              ? { ...m, commentCount: count }
+                              : m,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {initialData.totalPages > 1 ? (
+        <nav className="pagination-bar" aria-label="碎碎念分页">
+          <span>
+            第 {initialData.page} / {initialData.totalPages} 页
+          </span>
+          <div className="pagination-links">
+            {initialData.page > 1 ? (
+              <Link href={buildPageHref(initialData.page - 1)}>← 上一页</Link>
+            ) : null}
+            {initialData.page < initialData.totalPages ? (
+              <Link href={buildPageHref(initialData.page + 1)}>下一页 →</Link>
+            ) : null}
+          </div>
+        </nav>
+      ) : null}
+
+      {previewImg ? (
+        <div
+          className="lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="图片预览"
+          onClick={() => setPreviewImg(null)}
+        >
+          <div
+            className="memo-img-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={previewImg} alt="动态配图预览" />
+            <button
+              type="button"
+              className="like-button"
+              onClick={() => setPreviewImg(null)}
+            >
+              关闭
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -7,7 +7,7 @@ export default function AdminMusicPage() {
   const service = getMusicService();
   return (
     <MusicAdminClient
-      initialConfig={service.getConfig()}
+      initialPlaylists={service.listAdminPlaylists()}
       initialTracks={service.listAdminTracks()}
     />
   );

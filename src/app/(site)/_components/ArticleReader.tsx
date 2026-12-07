@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { TocEntry } from "@/server/markdown";
 import type { PostDetailDto } from "@/server/modules/posts";
+import { CommentSection } from "./CommentSection";
 import { PostEngagement } from "./PostEngagement";
 import { formatEditorialDate, maturityText, postHref } from "./format";
 
@@ -150,6 +151,13 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
                 </div>
               </nav>
             ) : null}
+
+            <CommentSection
+              targetType="post"
+              targetId={post.id}
+              title="文章评论"
+              placeholder="写下你的读后感或补充想法…"
+            />
           </footer>
         </div>
 

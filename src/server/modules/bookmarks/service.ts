@@ -1,0 +1,153 @@
+import "server-only";
+import { and, asc, desc, eq } from "drizzle-orm";
+import type { AppDatabase } from "@/server/db/client";
+import { bookmark } from "@/server/db/schema";
+import { errors } from "@/server/http/errors";
+import type {
+  BookmarkCategorySummary,
+  BookmarkDto,
+  CreateBookmarkInput,
+  UpdateBookmarkInput,
+} from "./contracts";
+
+function splitTagList(raw: string): string[] {
+  return [
+    ...new Set(
+      raw
+        .split(/[,，、;；]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ].slice(0, 12);
+}
+
+function toDto(row: typeof bookmark.$inferSelect): BookmarkDto {
+  return {
+    id: row.id,
+    title: row.title,
+    url: row.url,
+    description: row.description,
+    category: row.category,
+    icon: row.icon,
+    tags: row.tags,
+    tagList: splitTagList(row.tags),
+    isFeatured: row.isFeatured,
+    sortOrder: row.sortOrder,
+    isVisible: row.isVisible,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function createBookmarksService(db: AppDatabase) {
+  return {
+    listAdmin(): BookmarkDto[] {
+      return db
+        .select()
+        .from(bookmark)
+        .orderBy(
+          desc(bookmark.isFeatured),
+          asc(bookmark.sortOrder),
+          desc(bookmark.createdAt),
+        )
+        .all()
+        .map(toDto);
+    },
+
+    listPublic(category?: string): BookmarkDto[] {
+      const cleanCat = category?.trim();
+      const whereClause = cleanCat
+        ? and(eq(bookmark.isVisible, true), eq(bookmark.category, cleanCat))
+        : eq(bookmark.isVisible, true);
+      return db
+        .select()
+        .from(bookmark)
+        .where(whereClause)
+        .orderBy(
+          desc(bookmark.isFeatured),
+          asc(bookmark.sortOrder),
+          desc(bookmark.createdAt),
+        )
+        .all()
+        .map(toDto);
+    },
+
+    listPublicCategories(): BookmarkCategorySummary[] {
+      const items = this.listPublic();
+      const counts = new Map<string, number>();
+      for (const item of items) {
+        const key = item.category || "未分类";
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      return Array.from(counts.entries()).map(([name, count]) => ({
+        name,
+        count,
+      }));
+    },
+
+    create(input: CreateBookmarkInput): BookmarkDto {
+      const now = new Date();
+      const created = db
+        .insert(bookmark)
+        .values({
+          title: input.title,
+          url: input.url,
+          description: input.description,
+          category: input.category,
+          icon: input.icon,
+          tags: input.tags,
+          isFeatured: input.isFeatured,
+          sortOrder: input.sortOrder,
+          isVisible: input.isVisible,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+        .get();
+      if (!created) throw errors.internal("创建书签失败");
+      return toDto(created);
+    },
+
+    update(id: number, input: UpdateBookmarkInput): BookmarkDto {
+      const existing = db
+        .select()
+        .from(bookmark)
+        .where(eq(bookmark.id, id))
+        .get();
+      if (!existing) throw errors.notFound("书签不存在");
+
+      const updated = db
+        .update(bookmark)
+        .set({
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.url !== undefined ? { url: input.url } : {}),
+          ...(input.description !== undefined
+            ? { description: input.description }
+            : {}),
+          ...(input.category !== undefined ? { category: input.category } : {}),
+          ...(input.icon !== undefined ? { icon: input.icon } : {}),
+          ...(input.tags !== undefined ? { tags: input.tags } : {}),
+          ...(input.isFeatured !== undefined
+            ? { isFeatured: input.isFeatured }
+            : {}),
+          ...(input.sortOrder !== undefined
+            ? { sortOrder: input.sortOrder }
+            : {}),
+          ...(input.isVisible !== undefined
+            ? { isVisible: input.isVisible }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(bookmark.id, id))
+        .returning()
+        .get();
+      if (!updated) throw errors.notFound("书签不存在");
+      return toDto(updated);
+    },
+
+    delete(id: number): void {
+      const res = db.delete(bookmark).where(eq(bookmark.id, id)).run();
+      if (res.changes === 0) throw errors.notFound("书签不存在");
+    },
+  };
+}

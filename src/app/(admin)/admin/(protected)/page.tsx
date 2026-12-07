@@ -2,8 +2,10 @@ import Link from "next/link";
 import { PenLine, Settings } from "lucide-react";
 import { formatDateTime } from "@/lib/admin-api";
 import { getAuditService } from "@/server/modules/audit";
+import { getCommentsService } from "@/server/modules/comments";
 import { getImagebedService } from "@/server/modules/imagebed";
 import { getMediaService } from "@/server/modules/media";
+import { getMemosService } from "@/server/modules/memos";
 import { getPostsService } from "@/server/modules/posts";
 import { getReactionsService } from "@/server/modules/reactions";
 
@@ -26,6 +28,8 @@ export default function AdminDashboardPage() {
   const postsService = getPostsService();
   const stats = postsService.getDashboardStats();
   const siteViews = getReactionsService().getSiteViewStats();
+  const memoTotal = getMemosService().listAdmin({ page: 1, size: 1 }).total;
+  const commentsOverview = getCommentsService().listAdmin({ limit: 1 });
   const recentPosts = postsService.listAdmin({ page: 1, size: 8 });
   const mediaTotal = getMediaService().list({ page: 1, size: 1 }).total;
   const imagebed = getImagebedService().getSettings();
@@ -81,24 +85,25 @@ export default function AdminDashboardPage() {
             {stats.categoryCount} 分类 · {stats.tagCount} 标签
           </div>
         </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">全站浏览量</div>
+        <Link href="/admin/analytics" className="admin-stat-card">
+          <div className="admin-stat-label">全站访问 PV / UV</div>
           <div className="admin-stat-value">
             {siteViews.totalViews.toLocaleString()}
           </div>
           <div className="admin-stat-hint">
-            今日新增 {siteViews.todayViews.toLocaleString()} 次访问
+            累计 {siteViews.totalVisitors.toLocaleString()} 访客 · 今日{" "}
+            {siteViews.todayViews.toLocaleString()} PV /{" "}
+            {siteViews.todayVisitors.toLocaleString()} UV
           </div>
-        </div>
-        <div className="admin-stat-card">
-          <div className="admin-stat-label">文章阅读 / 点赞</div>
-          <div className="admin-stat-value">
-            {stats.totalViews.toLocaleString()}
-          </div>
+        </Link>
+        <Link href="/admin/comments" className="admin-stat-card">
+          <div className="admin-stat-label">碎碎念 / 待审评论</div>
+          <div className="admin-stat-value">{memoTotal}</div>
           <div className="admin-stat-hint">
-            共 {stats.totalLikes.toLocaleString()} 次赞
+            待审评论 {commentsOverview.pendingCount} 条 · 文章赞{" "}
+            {stats.totalLikes.toLocaleString()}
           </div>
-        </div>
+        </Link>
         <div className="admin-stat-card">
           <div className="admin-stat-label">图床媒体</div>
           <div className="admin-stat-value">{mediaTotal}</div>

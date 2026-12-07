@@ -95,13 +95,58 @@ function main() {
         )
         .run();
 
+      const memoLikesResult = db
+        .prepare(
+          `
+          UPDATE "memo"
+          SET "likes" = (
+            SELECT count(*)
+            FROM "like_record"
+            WHERE "like_record"."target_type" = 'memo'
+              AND "like_record"."target_id" = "memo"."id"
+          )
+          WHERE "likes" != (
+            SELECT count(*)
+            FROM "like_record"
+            WHERE "like_record"."target_type" = 'memo'
+              AND "like_record"."target_id" = "memo"."id"
+          )
+          `,
+        )
+        .run();
+
+      const memoCommentsResult = db
+        .prepare(
+          `
+          UPDATE "memo"
+          SET "comment_count" = (
+            SELECT count(*)
+            FROM "comment"
+            WHERE "comment"."target_type" = 'memo'
+              AND "comment"."target_id" = "memo"."id"
+              AND "comment"."status" = 'approved'
+          )
+          WHERE "comment_count" != (
+            SELECT count(*)
+            FROM "comment"
+            WHERE "comment"."target_type" = 'memo'
+              AND "comment"."target_id" = "memo"."id"
+              AND "comment"."status" = 'approved'
+          )
+          `,
+        )
+        .run();
+
       db.exec(`INSERT INTO "post_search" ("post_search") VALUES ('rebuild');`);
+      db.exec(`INSERT INTO "bookmark_search" ("bookmark_search") VALUES ('rebuild');`);
 
       return {
         categoriesFixed: catResult.changes,
         tagsFixed: tagResult.changes,
         postLikesFixed: likesResult.changes,
         albumsFixed: albumsResult.changes,
+        memoLikesFixed: memoLikesResult.changes,
+        memoCommentsFixed: memoCommentsResult.changes,
       };
     });
 
@@ -111,7 +156,9 @@ function main() {
     console.log(`tags updated: ${summary.tagsFixed}`);
     console.log(`post likes updated: ${summary.postLikesFixed}`);
     console.log(`albums updated: ${summary.albumsFixed}`);
-    console.log("post_search FTS5 index rebuilt: ok");
+    console.log(`memo likes updated: ${summary.memoLikesFixed}`);
+    console.log(`memo comments updated: ${summary.memoCommentsFixed}`);
+    console.log("post_search & bookmark_search FTS5 indexes rebuilt: ok");
   } finally {
     db.close();
   }

@@ -1,0 +1,129 @@
+import type { Metadata } from "next";
+import { renderMarkdown } from "@/server/markdown";
+import { getNowService } from "@/server/modules/now";
+import {
+  buildPageMetadata,
+  loadSafePublicSettings,
+} from "@/server/modules/settings";
+import { formatEditorialDate } from "../_components/format";
+
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const nowData = getNowService().get();
+  return buildPageMetadata({
+    title: nowData.title || "此刻 · Now",
+    description:
+      nowData.subtitle || "记录最近在忙什么、在学什么、在读什么与在玩什么。",
+    path: "/now",
+  });
+}
+
+export default async function NowPage() {
+  const nowData = getNowService().get();
+  const settings = loadSafePublicSettings();
+  const html = nowData.markdown.trim()
+    ? await renderMarkdown(nowData.markdown)
+    : "";
+  const nonEmptySections = nowData.sections.filter((s) => s.items.length > 0);
+  const locationText = nowData.location.trim() || settings.hero.location.trim();
+  const statusText = nowData.status.trim() || settings.hero.status.trim();
+
+  return (
+    <article className="sheet-enter">
+      <header className="page-head">
+        <div className="now-head-meta">
+          <span className="now-live-pill">
+            <span className="now-live-dot" aria-hidden="true" />
+            <span>NOW</span>
+          </span>
+          {nowData.updatedAt ? (
+            <span className="meta-line">
+              最近更新于 {formatEditorialDate(nowData.updatedAt)}
+            </span>
+          ) : null}
+          {locationText ? (
+            <span className="meta-line">
+              <span className="meta-sep">/</span>
+              <span>坐标：{locationText}</span>
+            </span>
+          ) : null}
+        </div>
+        <h1 className="page-title">{nowData.title}</h1>
+        <p className="page-desc">{nowData.subtitle}</p>
+        {statusText ? (
+          <div className="now-status-banner">
+            <span className="now-status-label">当下状态</span>
+            <span className="now-status-text">{statusText}</span>
+          </div>
+        ) : null}
+      </header>
+
+      {nonEmptySections.length > 0 ? (
+        <div className="now-sections-grid">
+          {nonEmptySections.map((section) => (
+            <section key={section.id} className="now-section-card">
+              <header className="now-section-head">
+                <h2 className="now-section-title">{section.label}</h2>
+                {section.subtitle ? (
+                  <span className="now-section-sub">{section.subtitle}</span>
+                ) : null}
+              </header>
+              <ul className="now-entry-list">
+                {section.items.map((entry) => (
+                  <li key={entry.id} className="now-entry-item">
+                    <div className="now-entry-head">
+                      <span className="now-entry-title">
+                        {entry.url ? (
+                          <a
+                            href={entry.url}
+                            target={
+                              entry.url.startsWith("http") ? "_blank" : undefined
+                            }
+                            rel={
+                              entry.url.startsWith("http")
+                                ? "noopener noreferrer"
+                                : undefined
+                            }
+                          >
+                            {entry.title} ↗
+                          </a>
+                        ) : (
+                          entry.title
+                        )}
+                      </span>
+                      {entry.status ? (
+                        <span className="now-entry-status">{entry.status}</span>
+                      ) : null}
+                    </div>
+                    {entry.note ? (
+                      <p className="now-entry-note">{entry.note}</p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      ) : null}
+
+      {html ? (
+        <section className="now-markdown-section">
+          <div className="prose" dangerouslySetInnerHTML={{ __html: html }} />
+        </section>
+      ) : null}
+
+      <footer className="now-colophon">
+        这是一张{" "}
+        <a
+          href="https://nownownow.com/about"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          /now 页面
+        </a>
+        —— 不同于静态的「关于」，它记录着我此刻正在专注、学习与享受的事情，随生活节奏不定期更新。
+      </footer>
+    </article>
+  );
+}

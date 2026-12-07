@@ -19,6 +19,8 @@ const MODE_LABELS = {
 
 export function MusicStudyClient() {
   const {
+    playlists,
+    activePlaylist,
     songs,
     loading,
     notice,
@@ -31,6 +33,7 @@ export function MusicStudyClient() {
     playMode,
     audioError,
     loadPlaylist,
+    selectPlaylist,
     playAt,
     togglePlay,
     next,
@@ -46,13 +49,53 @@ export function MusicStudyClient() {
 
   return (
     <div className="music-study">
+      {playlists.length > 1 ? (
+        <section className="playlist-shelf-section" aria-label="选择歌单">
+          <div className="playlist-shelf" role="tablist" aria-label="书房歌单列表">
+            {playlists.map((pl) => {
+              const isActive = activePlaylist?.slug === pl.slug;
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`playlist-shelf-card${isActive ? " active" : ""}`}
+                  disabled={loading && !isActive}
+                  onClick={() => void selectPlaylist(pl.slug)}
+                >
+                  <div className="playlist-shelf-cover">
+                    {pl.cover ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={pl.cover} alt={pl.title} loading="lazy" />
+                    ) : (
+                      <span className="playlist-shelf-monogram">
+                        {pl.title.slice(0, 1)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="playlist-shelf-meta">
+                    <span className="playlist-shelf-title">{pl.title}</span>
+                    {pl.description ? (
+                      <span className="playlist-shelf-desc">
+                        {pl.description}
+                      </span>
+                    ) : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
       <section className="turntable-card" aria-label="书房唱机">
         <div className={`turntable-disc${playing ? " spinning" : ""}`}>
-          {currentSong?.cover ? (
+          {currentSong?.cover || activePlaylist?.cover ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={currentSong.cover}
-              alt={currentSong.title}
+              src={currentSong?.cover || activePlaylist?.cover || ""}
+              alt={currentSong?.title || activePlaylist?.title || "唱片封面"}
               className="turntable-cover"
             />
           ) : (
@@ -65,6 +108,11 @@ export function MusicStudyClient() {
 
         <div className="turntable-body">
           <div>
+            {activePlaylist ? (
+              <div className="turntable-playlist-badge">
+                歌单 · {activePlaylist.title}
+              </div>
+            ) : null}
             <h2 className="turntable-title">
               {currentSong ? currentSong.title : "静候落针"}
             </h2>
@@ -150,7 +198,9 @@ export function MusicStudyClient() {
 
       <section className="playlist-section">
         <h2 className="section-heading">
-          <span>曲目单</span>
+          <span>
+            {activePlaylist ? `${activePlaylist.title} · 曲目单` : "曲目单"}
+          </span>
           <span className="section-more">
             {loading ? "加载中…" : `共 ${songs.length} 首`}
           </span>
