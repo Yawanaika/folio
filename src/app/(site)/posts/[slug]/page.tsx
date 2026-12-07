@@ -2,6 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { renderMarkdownWithToc } from "@/server/markdown";
 import { getPostsService } from "@/server/modules/posts";
+import {
+  buildPageMetadata,
+  extractPlainExcerpt,
+  loadSafePublicSettings,
+} from "@/server/modules/settings";
 import { ArticleReader } from "../../_components/ArticleReader";
 
 export const dynamic = "force-dynamic";
@@ -13,17 +18,29 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const post = getPostsService().getPublicBySlug(slug);
-  if (!post) return { title: "未找到文章" };
-  return {
+  if (!post) {
+    return buildPageMetadata({
+      title: "未找到文章",
+      path: `/posts/${encodeURIComponent(slug)}`,
+      robots: { index: false, follow: false },
+    });
+  }
+  const settings = loadSafePublicSettings();
+  return buildPageMetadata({
     title: post.title,
-    description: post.summary || undefined,
-    openGraph: {
-      title: post.title,
-      description: post.summary || undefined,
-      type: "article",
-      ...(post.cover ? { images: [post.cover] } : {}),
+    description: post.summary || extractPlainExcerpt(post.content),
+    path: `/posts/${encodeURIComponent(post.slug)}`,
+    image: post.cover,
+    imageAlt: post.title,
+    type: "article",
+    article: {
+      publishedTime: post.publishedAt ?? post.createdAt,
+      modifiedTime: post.updatedAt,
+      authors: settings.author ? [settings.author] : undefined,
+      tags: post.tags.map((t) => t.name),
+      section: post.category?.name,
     },
-  };
+  });
 }
 
 export default async function PostDetailPage({

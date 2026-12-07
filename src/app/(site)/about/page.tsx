@@ -1,13 +1,31 @@
 import type { Metadata } from "next";
 import { renderMarkdown } from "@/server/markdown";
 import { getPostsService } from "@/server/modules/posts";
-import { getSettingsService } from "@/server/modules/settings";
+import {
+  buildPageMetadata,
+  extractPlainExcerpt,
+  getSettingsService,
+} from "@/server/modules/settings";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "关于",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const aboutPost = getPostsService().getPublicBySlug("about");
+  if (aboutPost) {
+    return buildPageMetadata({
+      title: aboutPost.title || "关于",
+      description:
+        aboutPost.summary || extractPlainExcerpt(aboutPost.content) || undefined,
+      path: "/about",
+      image: aboutPost.cover,
+      imageAlt: aboutPost.title || "关于",
+    });
+  }
+  return buildPageMetadata({
+    title: "关于",
+    path: "/about",
+  });
+}
 
 export default async function AboutPage() {
   const settings = getSettingsService().getPublic();

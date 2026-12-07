@@ -1,14 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getPostsService, type PostSummaryDto } from "@/server/modules/posts";
+import { buildPageMetadata } from "@/server/modules/settings";
 import { formatMonthDay, postHref } from "../_components/format";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "归档",
-  description: "按年份排列的全站文章与笔记索引",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return buildPageMetadata({
+    title: "归档",
+    description: "按年份排列的全站文章与笔记索引",
+    path: "/archive",
+  });
+}
 
 export default function ArchivePage() {
   const all = getPostsService().listPublic({ page: 1, size: 100 }).items;

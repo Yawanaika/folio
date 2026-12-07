@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPostsService } from "@/server/modules/posts";
+import { buildPageMetadata } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
 import { formatEditorialDate, postHref } from "../../_components/format";
 
@@ -14,8 +15,18 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const tag = getTaxonomyService().getTagBySlug(slug);
-  if (!tag) return { title: "标签不存在" };
-  return { title: `#${tag.name}` };
+  if (!tag) {
+    return buildPageMetadata({
+      title: "标签不存在",
+      path: `/tags/${encodeURIComponent(slug)}`,
+      robots: { index: false, follow: false },
+    });
+  }
+  return buildPageMetadata({
+    title: `#${tag.name}`,
+    description: `带有「${tag.name}」主题标签的全部公开内容`,
+    path: `/tags/${encodeURIComponent(tag.slug)}`,
+  });
 }
 
 export default async function TagDetailPage({

@@ -8,3 +8,16 @@ export function getSettingsService() {
 
 export * from "./contracts";
 export { createSettingsService } from "./service";
+export {
+  buildPageMetadata,
+  buildRootMetadata,
+  buildShareMetadata,
+  buildSiteLayoutMetadata,
+  extractPlainExcerpt,
+  extractTwitterHandleFromSettings,
+  loadSafePublicSettings,
+  normalizeOgLocale,
+  resolveShareImage,
+  toAbsoluteSiteUrl,
+  type PageMetadataOptions,
+} from "./metadata";

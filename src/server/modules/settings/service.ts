@@ -6,12 +6,16 @@ import { errors } from "@/server/http/errors";
 import {
   DEFAULT_HOME_HERO,
   DEFAULT_NAV_TABS,
+  DEFAULT_TWITTER_CARD,
   homeHeroSchema,
   navTabsSchema,
+  normalizeTwitterHandle,
+  twitterCardSchema,
   type HomeHeroConfig,
   type NavTabItem,
   type PublicSiteSettings,
   type SiteSettingItem,
+  type TwitterCardType,
   type UpsertSettingsInput,
 } from "./contracts";
 
@@ -19,6 +23,9 @@ const CORE_KEYS = new Set([
   "site.title",
   "site.tabTitle",
   "site.favicon",
+  "site.ogImage",
+  "site.twitterCard",
+  "site.twitterHandle",
   "site.subtitle",
   "site.author",
   "site.language",
@@ -26,7 +33,7 @@ const CORE_KEYS = new Set([
   "site.hero",
 ]);
 
-function normalizeFaviconUrl(value: unknown): string {
+function normalizeSiteAssetUrl(value: unknown): string {
   if (typeof value !== "string") return "";
   const trimmed = value.trim();
   if (!trimmed) return "";
@@ -38,6 +45,11 @@ function normalizeFaviconUrl(value: unknown): string {
     return trimmed.slice(0, 2048);
   }
   return "";
+}
+
+function parseTwitterCard(value: unknown): TwitterCardType {
+  const parsed = twitterCardSchema.safeParse(value);
+  return parsed.success ? parsed.data : DEFAULT_TWITTER_CARD;
 }
 
 function parseNavTabs(value: unknown): NavTabItem[] {
@@ -87,7 +99,10 @@ export function createSettingsService(db: AppDatabase) {
 
       const title = str("site.title", "Folio");
       const tabTitle = str("site.tabTitle", title);
-      const favicon = normalizeFaviconUrl(map.get("site.favicon"));
+      const favicon = normalizeSiteAssetUrl(map.get("site.favicon"));
+      const ogImage = normalizeSiteAssetUrl(map.get("site.ogImage"));
+      const twitterCard = parseTwitterCard(map.get("site.twitterCard"));
+      const twitterHandle = normalizeTwitterHandle(map.get("site.twitterHandle"));
       const navTabs = parseNavTabs(map.get("site.navTabs"));
       const hero = parseHomeHero(map.get("site.hero"));
 
@@ -102,6 +117,9 @@ export function createSettingsService(db: AppDatabase) {
         title,
         tabTitle,
         favicon,
+        ogImage,
+        twitterCard,
+        twitterHandle,
         subtitle: str(
           "site.subtitle",
           "A minimal, fast personal blog and digital garden.",
@@ -137,9 +155,10 @@ export function createSettingsService(db: AppDatabase) {
           validatedEntries.push([key, parsed.data]);
           continue;
         }
-        if (key === "site.favicon") {
+        if (key === "site.favicon" || key === "site.ogImage") {
+          const label = key === "site.favicon" ? "网站图标" : "默认分享封面图";
           if (typeof value !== "string") {
-            throw errors.validation("网站图标地址必须是字符串");
+            throw errors.validation(`${label}地址必须是字符串`);
           }
           const trimmed = value.trim();
           if (
@@ -149,10 +168,38 @@ export function createSettingsService(db: AppDatabase) {
             !trimmed.startsWith("http://")
           ) {
             throw errors.validation(
-              "网站图标地址必须以 / 或 http(s):// 开头",
+              `${label}地址必须以 / 或 http(s):// 开头`,
             );
           }
-          validatedEntries.push([key, trimmed]);
+          validatedEntries.push([key, trimmed.slice(0, 2048)]);
+          continue;
+        }
+        if (key === "site.twitterCard") {
+          const parsed = twitterCardSchema.safeParse(value);
+          if (!parsed.success) {
+            throw errors.validation(
+              "X (Twitter) 卡片类型仅支持 summary_large_image 或 summary",
+            );
+          }
+          validatedEntries.push([key, parsed.data]);
+          continue;
+        }
+        if (key === "site.twitterHandle") {
+          if (typeof value !== "string") {
+            throw errors.validation("X 账号必须是字符串");
+          }
+          const trimmed = value.trim();
+          if (!trimmed) {
+            validatedEntries.push([key, ""]);
+            continue;
+          }
+          const normalized = normalizeTwitterHandle(trimmed);
+          if (!normalized) {
+            throw errors.validation(
+              "X 账号格式不正确，请填写如 @username 或 https://x.com/username",
+            );
+          }
+          validatedEntries.push([key, normalized]);
           continue;
         }
         validatedEntries.push([key, value]);

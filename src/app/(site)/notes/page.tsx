@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { PostMaturity } from "@/server/db/schema";
 import { getPostsService } from "@/server/modules/posts";
+import { buildPageMetadata } from "@/server/modules/settings";
 import {
   formatEditorialDate,
   maturityText,
@@ -10,10 +11,13 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "数字花园",
-  description: "持续生长的笔记、卡片与双向链接",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return buildPageMetadata({
+    title: "数字花园",
+    description: "持续生长的笔记、卡片与双向链接",
+    path: "/notes",
+  });
+}
 
 const MATURITY_TABS: Array<{ key: PostMaturity | ""; label: string }> = [
   { key: "", label: "全部笔记" },

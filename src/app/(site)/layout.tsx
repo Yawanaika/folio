@@ -1,39 +1,19 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { getPublicSiteUrl } from "@/server/env";
 import { getExternalLinksService } from "@/server/modules/external-links";
 import {
   DEFAULT_EXTERNAL_LINKS_MENU_CONFIG,
   type PublicExternalLinksView,
 } from "@/server/modules/external-links/contracts";
 import { getReactionsService } from "@/server/modules/reactions";
-import { getSettingsService } from "@/server/modules/settings";
 import {
-  DEFAULT_HOME_HERO,
-  DEFAULT_NAV_TABS,
-} from "@/server/modules/settings/contracts";
+  buildSiteLayoutMetadata,
+  loadSafePublicSettings,
+} from "@/server/modules/settings";
 import { MusicPlayerProvider } from "./_components/MusicPlayerContext";
 import { SiteFooter } from "./_components/SiteFooter";
 import { SiteHeader } from "./_components/SiteHeader";
 import "./site.css";
-
-function loadSiteInfo() {
-  try {
-    return getSettingsService().getPublic();
-  } catch {
-    return {
-      title: "Folio",
-      tabTitle: "Folio",
-      favicon: "",
-      subtitle: "A minimal, fast personal blog and digital garden.",
-      author: "Owner",
-      language: "zh-CN",
-      navTabs: DEFAULT_NAV_TABS,
-      hero: DEFAULT_HOME_HERO,
-      extra: {},
-    };
-  }
-}
 
 function loadExternalLinks(): PublicExternalLinksView {
   try {
@@ -55,20 +35,11 @@ function loadSiteTotalViews(): number {
 }
 
 export async function generateMetadata(): Promise<Metadata> {
-  const settings = loadSiteInfo();
-  const siteUrl = getPublicSiteUrl();
-  return {
-    description: settings.subtitle,
-    alternates: {
-      types: {
-        "application/rss+xml": `${siteUrl}/rss.xml`,
-      },
-    },
-  };
+  return buildSiteLayoutMetadata();
 }
 
 export default function SiteLayout({ children }: { children: ReactNode }) {
-  const settings = loadSiteInfo();
+  const settings = loadSafePublicSettings();
   const externalLinks = loadExternalLinks();
   const initialTotalViews = loadSiteTotalViews();
 

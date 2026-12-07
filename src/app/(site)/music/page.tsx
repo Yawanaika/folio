@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
+import { buildPageMetadata } from "@/server/modules/settings";
 import { MusicStudyClient } from "./MusicStudyClient";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "书房音乐",
-  description: "陪伴阅读与写作的书房唱片机",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return buildPageMetadata({
+    title: "书房音乐",
+    description: "陪伴阅读与写作的书房唱片机",
+    path: "/music",
+  });
+}
 
 export default function MusicPage() {
   return (

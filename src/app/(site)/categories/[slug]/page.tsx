@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPostsService } from "@/server/modules/posts";
+import { buildPageMetadata } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
 import { formatEditorialDate, postHref } from "../../_components/format";
 
@@ -14,11 +15,18 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const cat = getTaxonomyService().getCategoryBySlug(slug);
-  if (!cat) return { title: "分类不存在" };
-  return {
+  if (!cat) {
+    return buildPageMetadata({
+      title: "分类不存在",
+      path: `/categories/${encodeURIComponent(slug)}`,
+      robots: { index: false, follow: false },
+    });
+  }
+  return buildPageMetadata({
     title: `分类：${cat.name}`,
-    description: cat.description || undefined,
-  };
+    description: cat.description || `收录在「${cat.name}」分类下的全部公开内容`,
+    path: `/categories/${encodeURIComponent(cat.slug)}`,
+  });
 }
 
 export default async function CategoryDetailPage({

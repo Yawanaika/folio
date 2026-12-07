@@ -1,13 +1,38 @@
 import type { Metadata } from "next";
 import { getAlbumsService } from "@/server/modules/albums";
+import { buildPageMetadata } from "@/server/modules/settings";
 import { PhotoGalleryClient } from "./PhotoGalleryClient";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "照片墙",
-  description: "纸感摄影画册与日常光影记录",
-};
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<{ album?: string }>;
+}): Promise<Metadata> {
+  const sp = await searchParams;
+  const albumSlug = sp.album?.trim();
+  if (albumSlug) {
+    const album = getAlbumsService()
+      .listPublicAlbums()
+      .find((item) => item.slug === albumSlug);
+    if (album) {
+      return buildPageMetadata({
+        title: `${album.title} · 照片墙`,
+        ogTitle: album.title,
+        description: album.description || "纸感摄影画册与日常光影记录",
+        path: `/photos?album=${encodeURIComponent(album.slug)}`,
+        image: album.cover,
+        imageAlt: album.title,
+      });
+    }
+  }
+  return buildPageMetadata({
+    title: "照片墙",
+    description: "纸感摄影画册与日常光影记录",
+    path: "/photos",
+  });
+}
 
 export default async function PhotosPage({
   searchParams,

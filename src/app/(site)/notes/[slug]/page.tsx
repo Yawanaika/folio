@@ -2,6 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { renderMarkdownWithToc } from "@/server/markdown";
 import { getPostsService } from "@/server/modules/posts";
+import {
+  buildPageMetadata,
+  extractPlainExcerpt,
+  loadSafePublicSettings,
+} from "@/server/modules/settings";
 import { ArticleReader } from "../../_components/ArticleReader";
 
 export const dynamic = "force-dynamic";
@@ -13,11 +18,29 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const note = getPostsService().getPublicBySlug(slug);
-  if (!note) return { title: "未找到笔记" };
-  return {
+  if (!note) {
+    return buildPageMetadata({
+      title: "未找到笔记",
+      path: `/notes/${encodeURIComponent(slug)}`,
+      robots: { index: false, follow: false },
+    });
+  }
+  const settings = loadSafePublicSettings();
+  return buildPageMetadata({
     title: note.title,
-    description: note.summary || undefined,
-  };
+    description: note.summary || extractPlainExcerpt(note.content),
+    path: `/notes/${encodeURIComponent(note.slug)}`,
+    image: note.cover,
+    imageAlt: note.title,
+    type: "article",
+    article: {
+      publishedTime: note.publishedAt ?? note.createdAt,
+      modifiedTime: note.updatedAt,
+      authors: settings.author ? [settings.author] : undefined,
+      tags: note.tags.map((t) => t.name),
+      section: note.category?.name ?? "数字花园",
+    },
+  });
 }
 
 export default async function NoteDetailPage({

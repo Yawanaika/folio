@@ -1,15 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getPostsService } from "@/server/modules/posts";
+import { buildPageMetadata } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
 import { formatEditorialDate, postHref } from "../_components/format";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "文章",
-  description: "全部已发布长文目录",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return buildPageMetadata({
+    title: "文章",
+    description: "全部已发布长文目录",
+    path: "/posts",
+  });
+}
 
 export default async function PostsIndexPage({
   searchParams,

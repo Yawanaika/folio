@@ -1,13 +1,17 @@
 import type { Metadata } from "next";
 import { getProjectsService } from "@/server/modules/projects";
+import { buildPageMetadata } from "@/server/modules/settings";
 import { ProjectsShowcaseClient } from "./ProjectsShowcaseClient";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "项目",
-  description: "个人作品、开源项目与工具实验目录",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return buildPageMetadata({
+    title: "项目",
+    description: "个人作品、开源项目与工具实验目录",
+    path: "/projects",
+  });
+}
 
 export default function ProjectsPage() {
   const items = getProjectsService().listPublic();

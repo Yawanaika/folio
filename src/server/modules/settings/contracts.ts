@@ -313,6 +313,40 @@ export const upsertSettingsInput = z.object({
 
 export type UpsertSettingsInput = z.infer<typeof upsertSettingsInput>;
 
+export const TWITTER_CARD_TYPES = ["summary_large_image", "summary"] as const;
+export type TwitterCardType = (typeof TWITTER_CARD_TYPES)[number];
+export const DEFAULT_TWITTER_CARD: TwitterCardType = "summary_large_image";
+
+export const twitterCardSchema = z
+  .enum(TWITTER_CARD_TYPES)
+  .default(DEFAULT_TWITTER_CARD);
+
+export function normalizeTwitterHandle(value: unknown): string {
+  if (typeof value !== "string") return "";
+  let raw = value.trim();
+  if (!raw) return "";
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const parsed = new URL(raw);
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      if (host === "x.com" || host === "twitter.com") {
+        const segment = parsed.pathname
+          .split("/")
+          .map((s) => s.trim())
+          .filter(Boolean)[0];
+        raw = segment ?? "";
+      } else {
+        return "";
+      }
+    }
+  } catch {
+    return "";
+  }
+  raw = raw.replace(/^@+/, "").trim();
+  if (!/^[A-Za-z0-9_]{1,15}$/.test(raw)) return "";
+  return `@${raw}`;
+}
+
 export interface SiteSettingItem {
   key: string;
   value: unknown;
@@ -323,6 +357,9 @@ export interface PublicSiteSettings {
   title: string;
   tabTitle: string;
   favicon: string;
+  ogImage: string;
+  twitterCard: TwitterCardType;
+  twitterHandle: string;
   subtitle: string;
   author: string;
   language: string;
@@ -330,3 +367,18 @@ export interface PublicSiteSettings {
   hero: HomeHeroConfig;
   extra: Record<string, unknown>;
 }
+
+export const DEFAULT_PUBLIC_SITE_SETTINGS: PublicSiteSettings = {
+  title: "Folio",
+  tabTitle: "Folio",
+  favicon: "",
+  ogImage: "",
+  twitterCard: DEFAULT_TWITTER_CARD,
+  twitterHandle: "",
+  subtitle: "A minimal, fast personal blog and digital garden.",
+  author: "Owner",
+  language: "zh-CN",
+  navTabs: DEFAULT_NAV_TABS,
+  hero: DEFAULT_HOME_HERO,
+  extra: {},
+};

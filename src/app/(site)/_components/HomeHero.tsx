@@ -16,6 +16,7 @@ import type {
   HeroSocialItem,
   HomeHeroConfig,
 } from "@/server/modules/settings/contracts";
+import { copyTextToClipboard } from "./clipboard";
 
 export interface HomeHeroProps {
   title: string;
@@ -40,32 +41,6 @@ function splitTags(raw: string): string[] {
     .map((s) => s.trim())
     .filter(Boolean)
     .slice(0, 8);
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fallback to execCommand below
-  }
-  try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    textarea.style.pointerEvents = "none";
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 export function HomeHero({

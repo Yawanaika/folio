@@ -1,12 +1,20 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { getPostsService } from "@/server/modules/posts";
 import { getProjectsService } from "@/server/modules/projects";
-import { getSettingsService } from "@/server/modules/settings";
+import {
+  buildPageMetadata,
+  getSettingsService,
+} from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
 import { HomeHero } from "./_components/HomeHero";
 import { formatEditorialDate, maturityText, postHref } from "./_components/format";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  return buildPageMetadata({ path: "/" });
+}
 
 export default function HomePage() {
   const settings = getSettingsService().getPublic();

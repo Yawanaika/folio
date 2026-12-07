@@ -1,12 +1,22 @@
 import type { Metadata } from "next";
+import { getPublicSiteUrl } from "@/server/env";
 import { getFriendsService, type FriendLinkDto } from "@/server/modules/friends";
+import {
+  buildPageMetadata,
+  loadSafePublicSettings,
+  toAbsoluteSiteUrl,
+} from "@/server/modules/settings";
+import { FriendExchangeCard } from "./FriendExchangeCard";
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = {
-  title: "友链",
-  description: "邻里书房与常去的独立站点",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  return buildPageMetadata({
+    title: "友链",
+    description: "邻里书房与常去的独立站点",
+    path: "/friends",
+  });
+}
 
 function hostnameOf(url: string): string {
   try {
@@ -18,6 +28,21 @@ function hostnameOf(url: string): string {
 
 export default function FriendsPage() {
   const items = getFriendsService().listPublic();
+  const settings = loadSafePublicSettings();
+  const siteUrl = getPublicSiteUrl();
+
+  const rawAvatar = settings.hero.avatar.trim() || settings.favicon.trim();
+  const avatarUrl = rawAvatar ? toAbsoluteSiteUrl(rawAvatar, siteUrl) : "";
+  const emailSocial = (settings.hero.socials ?? []).find(
+    (item) => item.enabled && item.platform === "email" && item.url.trim(),
+  );
+  const contactEmail = (
+    emailSocial?.url ??
+    settings.hero.email ??
+    ""
+  )
+    .replace(/^mailto:/i, "")
+    .trim();
 
   const grouped = new Map<string, FriendLinkDto[]>();
   for (const item of items) {
@@ -30,10 +55,17 @@ export default function FriendsPage() {
   return (
     <div className="sheet-enter">
       <header className="page-head">
-        <h1 className="page-title">邻里书房</h1>
-        <p className="page-desc">
-          同在互联网一隅认真写作的朋友与独立站点，共收录 {items.length} 位邻里。
-        </p>
+        <div className="friends-head-row">
+          <div>
+            <h1 className="page-title">邻里书房</h1>
+            <p className="page-desc">
+              同在互联网一隅认真写作的朋友与独立站点，共收录 {items.length} 位邻里。
+            </p>
+          </div>
+          <a href="#site-card" className="friends-exchange-jump">
+            互换友链 · 复制本站信息 ↓
+          </a>
+        </div>
       </header>
 
       {items.length === 0 ? (
@@ -89,6 +121,17 @@ export default function FriendsPage() {
           ))}
         </div>
       )}
+
+      <FriendExchangeCard
+        site={{
+          name: settings.title,
+          url: siteUrl,
+          description: settings.subtitle || settings.hero.bio,
+          avatar: avatarUrl,
+          rss: toAbsoluteSiteUrl("/rss.xml", siteUrl),
+          contactEmail,
+        }}
+      />
     </div>
   );
 }
