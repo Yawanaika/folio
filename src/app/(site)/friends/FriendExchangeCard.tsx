@@ -192,7 +192,7 @@ export function FriendExchangeCard({
 
             <dl className="friend-exchange-fields">
               {fields.map((field) => {
-                const isCopied = copiedKey === `field:${field.key}`;
+                // const isCopied = copiedKey === `field:${field.key}`;
                 return (
                   <div key={field.key} className="friend-exchange-row">
                     <dt className="friend-exchange-label">{field.label}</dt>
