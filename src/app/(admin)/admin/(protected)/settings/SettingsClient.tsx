@@ -20,6 +20,7 @@ import {
 import { HERO_SOCIAL_META, SocialIconSvg } from "@/components/SocialIconSvg";
 import { adminApi, ApiClientError } from "@/lib/admin-api";
 import type { ImagebedAuthMode } from "@/server/db/schema";
+import type { GithubOAuthSettingsView } from "@/server/modules/github-auth/contracts";
 import {
   IMAGEBED_CHANNELS,
   type ImagebedSettingsView,
@@ -45,12 +46,14 @@ import { HeroSignatureWorkshop } from "./HeroSignatureWorkshop";
 interface SettingsClientProps {
   initialSite: PublicSiteSettings;
   initialImagebed: ImagebedSettingsView;
+  initialGithubOAuth: GithubOAuthSettingsView;
   siteUrl: string;
 }
 
 export function SettingsClient({
   initialSite,
   initialImagebed,
+  initialGithubOAuth,
   siteUrl,
 }: SettingsClientProps) {
   const router = useRouter();
@@ -120,6 +123,17 @@ export function SettingsClient({
   const [ibFolder, setIbFolder] = useState(initialImagebed.uploadFolder);
   const [ibBusy, setIbBusy] = useState(false);
   const [testingIb, setTestingIb] = useState(false);
+
+  // GitHub OAuth comment login settings (default off, manually enabled)
+  const [gh, setGh] = useState<GithubOAuthSettingsView>(initialGithubOAuth);
+  const [ghEnabled, setGhEnabled] = useState(initialGithubOAuth.enabled);
+  const [ghClientId, setGhClientId] = useState(initialGithubOAuth.clientId);
+  const [ghClientSecret, setGhClientSecret] = useState("");
+  const [ghClearSecret, setGhClearSecret] = useState(false);
+  const [ghCallbackUrl, setGhCallbackUrl] = useState(
+    initialGithubOAuth.callbackUrl,
+  );
+  const [ghBusy, setGhBusy] = useState(false);
 
   // Password change
   const [currentPassword, setCurrentPassword] = useState("");
@@ -479,6 +493,47 @@ export function SettingsClient({
       });
     } finally {
       setNavBusy(false);
+    }
+  }
+
+  async function onSaveGithubOAuth(e: FormEvent) {
+    e.preventDefault();
+    setNotice(null);
+    setGhBusy(true);
+    try {
+      const updated = await adminApi.put<GithubOAuthSettingsView>(
+        "/api/admin/github-auth",
+        {
+          enabled: ghEnabled,
+          clientId: ghClientId.trim(),
+          clientSecret: ghClientSecret.trim(),
+          clearClientSecret: ghClearSecret,
+          callbackUrl: ghCallbackUrl.trim(),
+        },
+      );
+      setGh(updated);
+      setGhEnabled(updated.enabled);
+      setGhClientId(updated.clientId);
+      setGhCallbackUrl(updated.callbackUrl);
+      setGhClientSecret("");
+      setGhClearSecret(false);
+      setNotice({
+        type: "ok",
+        text: updated.enabled
+          ? "GitHub OAuth 登录评论配置已加密保存并开启"
+          : "GitHub OAuth 登录评论配置已保存（当前为关闭状态）",
+      });
+      router.refresh();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text:
+          err instanceof ApiClientError
+            ? err.message
+            : "保存 GitHub OAuth 配置失败",
+      });
+    } finally {
+      setGhBusy(false);
     }
   }
 
@@ -1496,6 +1551,128 @@ export function SettingsClient({
               </div>
             </div>
           </div>
+        </section>
+
+        {/* GitHub OAuth Comment Login Config */}
+        <section id="github-oauth" className="admin-card">
+          <h2 className="admin-card-title">
+            <span>评论 GitHub OAuth 登录配置</span>
+            <span
+              className={
+                gh.enabled && gh.secretConfigured
+                  ? "admin-badge admin-badge-ok"
+                  : "admin-badge"
+              }
+            >
+              {gh.enabled && gh.secretConfigured ? "已开启" : "未开启（默认关闭）"}
+            </span>
+          </h2>
+
+          <form onSubmit={onSaveGithubOAuth} className="admin-form-grid-2">
+            <div className="admin-form-span-2">
+              <label className="admin-checkbox">
+                <input
+                  type="checkbox"
+                  checked={ghEnabled}
+                  onChange={(e) => setGhEnabled(e.target.checked)}
+                />
+                <span>
+                  启用 GitHub 登录评论（开启后，访客只需登录一次 GitHub 即可在留言板、文章、碎碎念与照片墙直接评论，无需重复填写资料；关闭时使用访客昵称留言）
+                </span>
+              </label>
+            </div>
+
+            <div className="admin-field">
+              <label className="admin-label">Client ID</label>
+              <input
+                className="admin-input admin-mono"
+                placeholder="Ov23li..."
+                value={ghClientId}
+                onChange={(e) => setGhClientId(e.target.value)}
+              />
+              <span className="admin-help">
+                在 GitHub Settings → Developer settings → OAuth Apps 中创建应用获取
+              </span>
+            </div>
+
+            <div className="admin-field">
+              <label className="admin-label">
+                Client Secret
+                {gh.secretConfigured ? (
+                  <span
+                    className="admin-badge admin-badge-ok"
+                    style={{ marginLeft: 8 }}
+                  >
+                    已加密存储
+                  </span>
+                ) : null}
+              </label>
+              <input
+                type="password"
+                className="admin-input admin-mono"
+                placeholder={
+                  gh.secretConfigured
+                    ? "已保存（留空则保持原 Secret 不变）"
+                    : "粘贴 GitHub OAuth App 的 Client Secret"
+                }
+                value={ghClientSecret}
+                disabled={ghClearSecret}
+                onChange={(e) => setGhClientSecret(e.target.value)}
+              />
+              {gh.secretConfigured ? (
+                <label className="admin-checkbox" style={{ marginTop: 4 }}>
+                  <input
+                    type="checkbox"
+                    checked={ghClearSecret}
+                    onChange={(e) => {
+                      setGhClearSecret(e.target.checked);
+                      if (e.target.checked) setGhClientSecret("");
+                    }}
+                  />
+                  <span style={{ color: "var(--danger)" }}>
+                    清除已保存的 Client Secret 并停用 GitHub 登录
+                  </span>
+                </label>
+              ) : null}
+            </div>
+
+            <div className="admin-field admin-form-span-2">
+              <label className="admin-label">
+                回调地址（Authorization callback URL，留空使用默认）
+              </label>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <input
+                  className="admin-input admin-mono"
+                  style={{ flex: 1, minWidth: 240 }}
+                  placeholder={gh.defaultCallbackUrl}
+                  value={ghCallbackUrl}
+                  onChange={(e) => setGhCallbackUrl(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="admin-btn"
+                  onClick={() => setGhCallbackUrl(gh.defaultCallbackUrl)}
+                >
+                  填入默认回调地址
+                </button>
+              </div>
+              <span className="admin-help">
+                需与 GitHub OAuth App 中填写的 Authorization callback URL 完全一致，默认值为{" "}
+                <code>{gh.defaultCallbackUrl}</code>
+              </span>
+            </div>
+
+            <div className="admin-form-span-2">
+              <button
+                type="submit"
+                className="admin-btn admin-btn-primary"
+                disabled={ghBusy}
+              >
+                <Save size={14} />
+                <span>{ghBusy ? "保存中…" : "保存 GitHub OAuth 配置"}</span>
+              </button>
+            </div>
+          </form>
         </section>
 
         {/* CloudFlare-ImgBed Config */}

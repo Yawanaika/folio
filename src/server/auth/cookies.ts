@@ -1,5 +1,12 @@
 import { env } from "@/server/env";
-import { ADMIN_COOKIE, ADMIN_SESSION_TTL_SECONDS } from "./constants";
+import {
+  ADMIN_COOKIE,
+  ADMIN_SESSION_TTL_SECONDS,
+  GITHUB_COOKIE,
+  GITHUB_SESSION_TTL_SECONDS,
+  GITHUB_STATE_COOKIE,
+  GITHUB_STATE_TTL_SECONDS,
+} from "./constants";
 
 function serializeCookie(
   name: string,
@@ -15,6 +22,27 @@ function serializeCookie(
   if (options.httpOnly) parts.push("HttpOnly");
   if (options.secure) parts.push("Secure");
   return parts.join("; ");
+}
+
+export function readCookieFromRequest(
+  request: Request,
+  name: string,
+): string | null {
+  const raw = request.headers.get("cookie");
+  if (!raw) return null;
+  for (const part of raw.split(";")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key !== name) continue;
+    const value = part.slice(eqIdx + 1).trim();
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+  return null;
 }
 
 export function buildAdminCookieHeader(token: string): string {
@@ -33,6 +61,46 @@ export function clearAdminCookieHeader(): string {
     httpOnly: true,
     sameSite: "Lax",
     path: "/",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function buildGithubCookieHeader(token: string): string {
+  return serializeCookie(GITHUB_COOKIE, token, {
+    maxAge: GITHUB_SESSION_TTL_SECONDS,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function clearGithubCookieHeader(): string {
+  return serializeCookie(GITHUB_COOKIE, "", {
+    maxAge: 0,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function buildGithubStateCookieHeader(state: string): string {
+  return serializeCookie(GITHUB_STATE_COOKIE, state, {
+    maxAge: GITHUB_STATE_TTL_SECONDS,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/api/auth/github",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function clearGithubStateCookieHeader(): string {
+  return serializeCookie(GITHUB_STATE_COOKIE, "", {
+    maxAge: 0,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/api/auth/github",
     secure: env.NODE_ENV === "production",
   });
 }

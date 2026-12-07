@@ -5,12 +5,20 @@ import {
   ADMIN_JWT_AUDIENCE,
   ADMIN_JWT_ISSUER,
   ADMIN_SESSION_TTL_SECONDS,
+  GITHUB_JWT_AUDIENCE,
+  GITHUB_SESSION_TTL_SECONDS,
 } from "./constants";
 
 export interface AdminTokenClaims {
   sub: string;
   username: string;
   role: "admin";
+}
+
+export interface GithubTokenClaims {
+  sub: string;
+  login: string;
+  role: "github";
 }
 
 export async function signAdminToken(payload: {
@@ -53,6 +61,54 @@ export async function verifyAdminToken(
       sub: payload.sub,
       username: payload.username,
       role: "admin",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function signGithubToken(payload: {
+  userId: number;
+  login: string;
+}): Promise<string> {
+  return new SignJWT({
+    login: payload.login,
+    role: "github",
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer(ADMIN_JWT_ISSUER)
+    .setAudience(GITHUB_JWT_AUDIENCE)
+    .setSubject(String(payload.userId))
+    .setIssuedAt()
+    .setExpirationTime(`${GITHUB_SESSION_TTL_SECONDS}s`)
+    .sign(getAuthSecret());
+}
+
+export async function verifyGithubToken(
+  token: string,
+): Promise<GithubTokenClaims | null> {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, getAuthSecret(), {
+      algorithms: ["HS256"],
+      issuer: ADMIN_JWT_ISSUER,
+      audience: GITHUB_JWT_AUDIENCE,
+    });
+
+    if (
+      payload.role !== "github" ||
+      typeof payload.sub !== "string" ||
+      typeof payload.login !== "string" ||
+      !payload.sub ||
+      !payload.login
+    ) {
+      return null;
+    }
+
+    return {
+      sub: payload.sub,
+      login: payload.login,
+      role: "github",
     };
   } catch {
     return null;

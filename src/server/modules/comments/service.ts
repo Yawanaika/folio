@@ -13,6 +13,7 @@ import {
   type CommentTargetType,
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import type { GithubPublicUser } from "@/server/modules/github-auth/contracts";
 import {
   commentModerationSettingsSchema,
   type AdminCommentDto,
@@ -145,6 +146,7 @@ export function createCommentsService(db: AppDatabase) {
           parentId: row.parentId ?? null,
           authorName: row.authorName,
           authorUrl: row.authorUrl,
+          authorAvatar: row.authorAvatar,
           avatarHash: row.avatarHash,
           content: row.content,
           isAdmin: row.isAdmin,
@@ -174,11 +176,52 @@ export function createCommentsService(db: AppDatabase) {
 
     createPublic(
       input: CreateCommentInput,
-      context: { visitorKey: string; isAdmin?: boolean },
+      context: {
+        visitorKey: string;
+        isAdmin?: boolean;
+        adminName?: string;
+        githubUser?: GithubPublicUser | null;
+        requireGithubAuth?: boolean;
+      },
     ): { comment: PublicCommentDto; status: CommentStatus } {
       const normalizedTargetId =
         input.targetType === "guestbook" ? 0 : input.targetId;
       assertTargetExists(input.targetType, normalizedTargetId);
+
+      // Resolve commenter identity: GitHub user > Admin > Guest
+      let authorName = "";
+      let authorEmail = "";
+      let authorUrl = "";
+      let authorAvatar = "";
+      let githubUserId: number | null = null;
+
+      if (context.githubUser) {
+        authorName = (
+          context.githubUser.name ||
+          context.githubUser.login
+        ).slice(0, 40);
+        authorUrl = context.githubUser.profileUrl;
+        authorAvatar = context.githubUser.avatar;
+        githubUserId = context.githubUser.id;
+      } else if (context.isAdmin) {
+        authorName = (
+          input.authorName.trim() ||
+          context.adminName?.trim() ||
+          "博主"
+        ).slice(0, 40);
+        authorEmail = input.authorEmail;
+        authorUrl = input.authorUrl;
+      } else {
+        if (context.requireGithubAuth) {
+          throw errors.unauthorized("请先使用 GitHub 登录后再发表评论");
+        }
+        authorName = input.authorName.trim();
+        if (!authorName) {
+          throw errors.validation("请填写昵称");
+        }
+        authorEmail = input.authorEmail;
+        authorUrl = input.authorUrl;
+      }
 
       // Honeypot filled by bot -> silently mark as spam
       const isBotHoneypot = Boolean(input.honeypot?.trim());
@@ -217,10 +260,12 @@ export function createCommentsService(db: AppDatabase) {
           targetType: input.targetType,
           targetId: normalizedTargetId,
           parentId,
-          authorName: input.authorName,
-          authorEmail: input.authorEmail,
-          authorUrl: input.authorUrl,
-          avatarHash: hashEmail(input.authorEmail),
+          githubUserId,
+          authorName,
+          authorEmail,
+          authorUrl,
+          authorAvatar,
+          avatarHash: hashEmail(authorEmail),
           content: input.content,
           status,
           isAdmin: Boolean(context.isAdmin),
@@ -245,6 +290,7 @@ export function createCommentsService(db: AppDatabase) {
           parentId: created.parentId ?? null,
           authorName: created.authorName,
           authorUrl: created.authorUrl,
+          authorAvatar: created.authorAvatar,
           avatarHash: created.avatarHash,
           content: created.content,
           isAdmin: created.isAdmin,
@@ -466,6 +512,7 @@ export function createCommentsService(db: AppDatabase) {
         parentId: created.parentId ?? null,
         authorName: created.authorName,
         authorUrl: created.authorUrl,
+        authorAvatar: created.authorAvatar,
         avatarHash: created.avatarHash,
         content: created.content,
         isAdmin: created.isAdmin,

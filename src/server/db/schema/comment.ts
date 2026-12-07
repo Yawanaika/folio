@@ -6,6 +6,7 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 import { booleanColumn, createdAt, updatedAt } from "./columns";
+import { githubUser } from "./github-user";
 
 export type CommentTargetType = "guestbook" | "post" | "memo" | "photo";
 export type CommentStatus = "approved" | "pending" | "spam";
@@ -19,9 +20,13 @@ export const comment = sqliteTable(
     parentId: integer("parent_id").references((): AnySQLiteColumn => comment.id, {
       onDelete: "cascade",
     }),
+    githubUserId: integer("github_user_id").references(() => githubUser.id, {
+      onDelete: "set null",
+    }),
     authorName: text("author_name").notNull(),
     authorEmail: text("author_email").notNull().default(""),
     authorUrl: text("author_url").notNull().default(""),
+    authorAvatar: text("author_avatar").notNull().default(""),
     avatarHash: text("avatar_hash").notNull().default(""),
     content: text("content").notNull(),
     status: text("status").$type<CommentStatus>().notNull().default("approved"),
@@ -39,5 +44,6 @@ export const comment = sqliteTable(
     ),
     index("idx_comment_status_created").on(t.status, t.createdAt),
     index("idx_comment_parent").on(t.parentId),
+    index("idx_comment_github_user").on(t.githubUserId),
   ],
 );

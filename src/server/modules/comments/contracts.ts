@@ -42,8 +42,9 @@ export const createCommentInput = z.object({
   authorName: z
     .string()
     .trim()
-    .min(1, "请填写昵称")
-    .max(40, "昵称不能超过 40 字"),
+    .max(40, "昵称不能超过 40 字")
+    .optional()
+    .default(""),
   authorEmail: optionalEmailSchema,
   authorUrl: optionalAuthorUrlSchema,
   content: z
@@ -81,6 +82,7 @@ export interface PublicCommentDto {
   parentId: number | null;
   authorName: string;
   authorUrl: string;
+  authorAvatar: string;
   avatarHash: string;
   content: string;
   isAdmin: boolean;

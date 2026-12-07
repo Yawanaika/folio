@@ -143,14 +143,19 @@ export function CommentsAdminClient({
             {pendingCount > 0 ? ` · 待审 ${pendingCount} 条` : ""}
           </p>
         </div>
-        <label className="admin-checkbox">
-          <input
-            type="checkbox"
-            checked={requireApproval}
-            onChange={(e) => void onToggleApprovalMode(e.target.checked)}
-          />
-          <span>开启先审后发</span>
-        </label>
+        <div className="admin-actions">
+          <Link href="/admin/settings#github-oauth" className="admin-btn admin-btn-sm">
+            GitHub 登录设置
+          </Link>
+          <label className="admin-checkbox">
+            <input
+              type="checkbox"
+              checked={requireApproval}
+              onChange={(e) => void onToggleApprovalMode(e.target.checked)}
+            />
+            <span>开启先审后发</span>
+          </label>
+        </div>
       </header>
 
       {notice ? (

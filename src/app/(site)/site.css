@@ -2971,6 +2971,7 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   border-radius: 3px;
   border: 1px solid var(--rule-strong);
   background: var(--paper-inset);
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2978,6 +2979,144 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   font-size: 0.9rem;
   font-weight: 700;
   color: var(--ink-secondary);
+}
+
+.comment-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.comment-login-gate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 20px;
+  flex-wrap: wrap;
+  padding: 18px 20px;
+  margin-bottom: 24px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--paper-elevated);
+}
+
+.comments-block.compact .comment-login-gate {
+  padding: 12px 14px;
+  margin-bottom: 16px;
+}
+
+.comment-login-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.comment-login-title {
+  margin: 0 0 2px;
+  font-family: var(--font-serif);
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.comment-login-desc {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+  line-height: 1.5;
+}
+
+.comment-github-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease;
+}
+
+.comment-github-btn:hover {
+  background: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
+}
+
+.comment-identity-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--rule);
+}
+
+.comment-identity-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.comment-identity-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 3px;
+  border: 1px solid var(--rule-strong);
+  background: var(--paper-inset);
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+}
+
+.comment-identity-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.comment-identity-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.comment-identity-handle {
+  font-family: var(--font-code);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.comment-logout-btn {
+  padding: 3px 9px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 2px;
+  background: var(--paper);
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.comment-logout-btn:hover {
+  color: var(--vermilion);
+  border-color: var(--vermilion);
 }
 
 .comment-body {
