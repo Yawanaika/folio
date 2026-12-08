@@ -4,13 +4,14 @@ import { getPostsService } from "@/server/modules/posts";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
 import { formatEditorialDate, postHref } from "../_components/format";
+import { PostsPageHeader } from "../_components/PostsPageHeader";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
   return buildPageMetadata({
     title: "文章",
-    description: "全部已发布长文目录",
+    description: "全部已发布文章目录与时间归档",
     path: "/posts",
   });
 }
@@ -29,7 +30,6 @@ export default async function PostsIndexPage({
     .filter((c) => c.postCount > 0);
 
   const result = getPostsService().listPublic({
-    kind: "post",
     category: activeCategory,
     page,
     size: 12,
@@ -45,12 +45,10 @@ export default async function PostsIndexPage({
 
   return (
     <div className="sheet-enter">
-      <header className="page-head">
-        <h1 className="page-title">文章</h1>
-        <p className="page-desc">
-          较完整成篇的思考、工程实践与长周期主题记录，共 {result.total} 篇。
-        </p>
-      </header>
+      <PostsPageHeader
+        activeView="list"
+        description={`记录思考、工程实践与日常写作，共 ${result.total} 篇。`}
+      />
 
       {categories.length > 0 ? (
         <nav className="filter-tabs" aria-label="按分类筛选">

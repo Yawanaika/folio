@@ -325,6 +325,16 @@ export function createSearchService(sqlite: DatabaseConnection) {
         };
       }
 
+      if (params.kind === "article") {
+        const items = searchPosts(params.q, ftsQuery, undefined, params.limit);
+        return {
+          query: params.q,
+          strategy,
+          total: items.length,
+          items,
+        };
+      }
+
       if (params.kind === "post" || params.kind === "note") {
         const items = searchPosts(params.q, ftsQuery, params.kind, params.limit);
         return {

@@ -8,8 +8,10 @@ import {
   DEFAULT_NAV_TABS,
   DEFAULT_TWITTER_CARD,
   homeHeroSchema,
+  isLegacyDefaultNavTabs,
   navTabsSchema,
   normalizeTwitterHandle,
+  resolveNavTabGroup,
   twitterCardSchema,
   type HomeHeroConfig,
   type NavTabItem,
@@ -53,9 +55,15 @@ function parseTwitterCard(value: unknown): TwitterCardType {
 }
 
 function parseNavTabs(value: unknown): NavTabItem[] {
+  if (isLegacyDefaultNavTabs(value)) {
+    return DEFAULT_NAV_TABS;
+  }
   const parsed = navTabsSchema.safeParse(value);
   if (parsed.success && parsed.data.length > 0) {
-    return parsed.data;
+    return parsed.data.map((item) => ({
+      ...item,
+      group: resolveNavTabGroup(item),
+    }));
   }
   return DEFAULT_NAV_TABS;
 }
@@ -142,7 +150,13 @@ export function createSettingsService(db: AppDatabase) {
               parsed.error.issues[0]?.message ?? "导航 Tab 配置格式无效",
             );
           }
-          validatedEntries.push([key, parsed.data]);
+          validatedEntries.push([
+            key,
+            parsed.data.map((item) => ({
+              ...item,
+              group: resolveNavTabGroup(item),
+            })),
+          ]);
           continue;
         }
         if (key === "site.hero") {

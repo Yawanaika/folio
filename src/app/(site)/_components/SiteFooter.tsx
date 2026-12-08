@@ -80,9 +80,9 @@ export function SiteFooter({
 
   const year = new Date().getFullYear();
   const displayOwner = author.trim() || title.trim() || "Folio";
-  const { moreTabs } = splitSiteNavTabs(navTabs);
-  const hasRss = moreTabs.some((t) => t.href === "/rss.xml");
-  const hasAdmin = moreTabs.some((t) => t.href === "/admin");
+  const { footerTabs } = splitSiteNavTabs(navTabs);
+  const hasRss = footerTabs.some((t) => t.href === "/rss.xml");
+  const hasAdmin = footerTabs.some((t) => t.href === "/admin");
 
   return (
     <footer className="site-footer">
@@ -110,7 +110,7 @@ export function SiteFooter({
           </span>
         </div>
         <div className="site-footer-links">
-          {moreTabs.map((item) => {
+          {footerTabs.map((item) => {
             const isExternal =
               item.href.startsWith("http://") ||
               item.href.startsWith("https://");

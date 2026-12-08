@@ -121,7 +121,7 @@ export function MusicStudyClient() {
                 ? [currentSong.artist, currentSong.album]
                     .filter(Boolean)
                     .join(" · ")
-                : "在下方曲目单中择一首播放，切换至文章或花园阅读时不会中断。"}
+                : "在下方曲目单中择一首播放，切换至文章阅读时不会中断。"}
             </p>
           </div>
 

@@ -38,7 +38,7 @@ export async function generateMetadata({
       modifiedTime: note.updatedAt,
       authors: settings.author ? [settings.author] : undefined,
       tags: note.tags.map((t) => t.name),
-      section: note.category?.name ?? "数字花园",
+      section: note.category?.name ?? "文章",
     },
   });
 }

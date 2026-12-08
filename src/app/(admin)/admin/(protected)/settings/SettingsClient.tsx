@@ -31,11 +31,16 @@ import {
   DEFAULT_HERO_SOCIALS,
   DEFAULT_NAV_TABS,
   HERO_SOCIAL_PLATFORMS,
+  NAV_TAB_GROUP_LABELS,
+  NAV_TAB_GROUPS,
   NAV_TAB_ICONS,
   normalizeTwitterHandle,
+  resolveNavTabGroup,
+  splitSiteNavTabs,
   type HeroSignatureConfig,
   type HeroSocialItem,
   type HeroSocialPlatform,
+  type NavTabGroup,
   type NavTabIcon,
   type NavTabItem,
   type PublicSiteSettings,
@@ -468,6 +473,7 @@ export function SettingsClient({
         href: "/",
         icon: "none",
         enabled: true,
+        group: "primary",
       },
     ]);
   }
@@ -1049,7 +1055,7 @@ export function SettingsClient({
         {/* Top Navigation Tabs Customization */}
         <section className="admin-card">
           <h2 className="admin-card-title">
-            <span>顶部导航 Tab 配置（名称 / 图标 / 排序 / 显隐）</span>
+            <span>全站导航配置（名称 / 分组 / 图标 / 排序 / 显隐）</span>
             <div style={{ display: "flex", gap: 6 }}>
               <button
                 type="button"
@@ -1070,120 +1076,158 @@ export function SettingsClient({
             </div>
           </h2>
 
+          <p className="admin-help" style={{ marginBottom: 12 }}>
+            归属「顶栏」直接作为一级入口展示；归属「藏馆」自动收拢至顶栏「藏馆 ⌄」下拉菜单（下拉菜单位置随列表中首个藏馆条目决定）；归属「页脚」展示在全站底部；
+            <code>/search</code> 固定渲染为顶栏右侧 <code>⌘K</code> 按钮。
+            {splitSiteNavTabs(navTabs).headerItems.length > 6 ? (
+              <span style={{ color: "var(--accent)", marginLeft: 6 }}>
+                当前顶栏共 {splitSiteNavTabs(navTabs).headerItems.length} 个入口，建议保持在 5–6 个以内以维持克制感。
+              </span>
+            ) : null}
+          </p>
+
           <div className="admin-table-wrap">
             <table className="admin-table">
               <thead>
                 <tr>
                   <th>显示</th>
                   <th>名称</th>
+                  <th>归属分组</th>
                   <th>图标</th>
                   <th>跳转路径</th>
                   <th style={{ textAlign: "right" }}>排序 / 删除</th>
                 </tr>
               </thead>
               <tbody>
-                {navTabs.map((tab, idx) => (
-                  <tr key={tab.id}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={tab.enabled}
-                        onChange={(e) =>
-                          updateTab(idx, { enabled: e.target.checked })
-                        }
-                        aria-label={`启用 ${tab.label}`}
-                      />
-                    </td>
-                    <td style={{ minWidth: 120 }}>
-                      <input
-                        className="admin-input"
-                        value={tab.label}
-                        onChange={(e) =>
-                          updateTab(idx, { label: e.target.value })
-                        }
-                      />
-                    </td>
-                    <td style={{ minWidth: 170 }}>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 8,
-                        }}
-                      >
-                        <span
+                {navTabs.map((tab, idx) => {
+                  const isSearchSlot =
+                    tab.href === "/search" || tab.id === "search";
+                  const currentGroup = resolveNavTabGroup(tab);
+                  return (
+                    <tr key={tab.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={tab.enabled}
+                          onChange={(e) =>
+                            updateTab(idx, { enabled: e.target.checked })
+                          }
+                          aria-label={`启用 ${tab.label}`}
+                        />
+                      </td>
+                      <td style={{ minWidth: 110 }}>
+                        <input
+                          className="admin-input"
+                          value={tab.label}
+                          onChange={(e) =>
+                            updateTab(idx, { label: e.target.value })
+                          }
+                        />
+                      </td>
+                      <td style={{ minWidth: 112 }}>
+                        {isSearchSlot ? (
+                          <span className="admin-badge">搜索 ⌘K</span>
+                        ) : (
+                          <select
+                            className="admin-select"
+                            value={currentGroup}
+                            onChange={(e) =>
+                              updateTab(idx, {
+                                group: e.target.value as NavTabGroup,
+                              })
+                            }
+                            aria-label={`${tab.label} 归属分组`}
+                          >
+                            {NAV_TAB_GROUPS.map((groupKey) => (
+                              <option key={groupKey} value={groupKey}>
+                                {NAV_TAB_GROUP_LABELS[groupKey]}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td style={{ minWidth: 165 }}>
+                        <div
                           style={{
-                            width: 24,
-                            height: 24,
-                            display: "inline-flex",
+                            display: "flex",
                             alignItems: "center",
-                            justifyContent: "center",
-                            border: "1px solid var(--border)",
-                            borderRadius: 3,
-                            background: "var(--paper)",
-                            flexShrink: 0,
+                            gap: 8,
                           }}
                         >
-                          <NavTabIconSvg icon={tab.icon} size={14} />
-                        </span>
-                        <select
-                          className="admin-select"
-                          value={tab.icon}
+                          <span
+                            style={{
+                              width: 24,
+                              height: 24,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              border: "1px solid var(--border)",
+                              borderRadius: 3,
+                              background: "var(--paper)",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <NavTabIconSvg icon={tab.icon} size={14} />
+                          </span>
+                          <select
+                            className="admin-select"
+                            value={tab.icon}
+                            onChange={(e) =>
+                              updateTab(idx, {
+                                icon: e.target.value as NavTabIcon,
+                              })
+                            }
+                          >
+                            {NAV_TAB_ICONS.map((iconKey) => (
+                              <option key={iconKey} value={iconKey}>
+                                {NAV_TAB_ICON_LABELS[iconKey]}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </td>
+                      <td style={{ minWidth: 150 }}>
+                        <input
+                          className="admin-input admin-mono"
+                          value={tab.href}
                           onChange={(e) =>
-                            updateTab(idx, {
-                              icon: e.target.value as NavTabIcon,
-                            })
+                            updateTab(idx, { href: e.target.value })
                           }
-                        >
-                          {NAV_TAB_ICONS.map((iconKey) => (
-                            <option key={iconKey} value={iconKey}>
-                              {NAV_TAB_ICON_LABELS[iconKey]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </td>
-                    <td style={{ minWidth: 160 }}>
-                      <input
-                        className="admin-input admin-mono"
-                        value={tab.href}
-                        onChange={(e) =>
-                          updateTab(idx, { href: e.target.value })
-                        }
-                      />
-                    </td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                      <div style={{ display: "inline-flex", gap: 4 }}>
-                        <button
-                          type="button"
-                          className="admin-btn admin-btn-sm"
-                          disabled={idx === 0}
-                          onClick={() => moveTab(idx, -1)}
-                          aria-label="上移"
-                        >
-                          <ArrowUp size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="admin-btn admin-btn-sm"
-                          disabled={idx === navTabs.length - 1}
-                          onClick={() => moveTab(idx, 1)}
-                          aria-label="下移"
-                        >
-                          <ArrowDown size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="admin-btn admin-btn-sm admin-btn-danger"
-                          onClick={() => removeTab(idx)}
-                          aria-label="删除"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                        />
+                      </td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <div style={{ display: "inline-flex", gap: 4 }}>
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm"
+                            disabled={idx === 0}
+                            onClick={() => moveTab(idx, -1)}
+                            aria-label="上移"
+                          >
+                            <ArrowUp size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm"
+                            disabled={idx === navTabs.length - 1}
+                            onClick={() => moveTab(idx, 1)}
+                            aria-label="下移"
+                          >
+                            <ArrowDown size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm admin-btn-danger"
+                            onClick={() => removeTab(idx)}
+                            aria-label="删除"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

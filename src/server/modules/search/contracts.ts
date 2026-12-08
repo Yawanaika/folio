@@ -5,7 +5,7 @@ export type SearchHitKind = PostKind | "bookmark";
 
 export const searchQuerySchema = z.object({
   q: z.string().trim().min(1, "请输入搜索关键词").max(100),
-  kind: z.enum(["post", "note", "bookmark"]).optional(),
+  kind: z.enum(["article", "post", "note", "bookmark"]).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 

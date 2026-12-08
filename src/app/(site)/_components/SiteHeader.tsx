@@ -20,10 +20,18 @@ interface ExternalLinkGroup {
   items: ExternalLinkDto[];
 }
 
-type DropdownKey = "more" | "external";
+type DropdownKey = "collection" | "external";
 
 function isTabActive(pathname: string, href: string): boolean {
   if (href.startsWith("http://") || href.startsWith("https://")) return false;
+  if (
+    href === "/posts" &&
+    (pathname === "/archive" ||
+      pathname === "/notes" ||
+      pathname.startsWith("/notes/"))
+  ) {
+    return true;
+  }
   return pathname === href || (href !== "/" && pathname.startsWith(`${href}/`));
 }
 
@@ -73,7 +81,7 @@ export function SiteHeader({
   const router = useRouter();
   const isHomeHeroPage = pathname === "/" && heroEnabled;
 
-  const { primaryTabs, moreTabs, searchTab } = useMemo(
+  const { headerItems, collectionTabs, searchTab } = useMemo(
     () => splitSiteNavTabs(navTabs),
     [navTabs],
   );
@@ -161,16 +169,18 @@ export function SiteHeader({
     pinned: boolean;
   } | null>(null);
 
-  const moreDropdownRef = useRef<HTMLDivElement | null>(null);
-  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const collectionDropdownRef = useRef<HTMLDivElement | null>(null);
+  const collectionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const extDropdownRef = useRef<HTMLDivElement | null>(null);
   const extTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const activeDropdown: DropdownKey | null =
     openState && openState.path === pathname ? openState.key : null;
-  const moreOpen = activeDropdown === "more";
+  const collectionOpen = activeDropdown === "collection";
   const extOpen = activeDropdown === "external";
-  const moreHasActive = moreTabs.some((tab) => isTabActive(pathname, tab.href));
+  const collectionHasActive = collectionTabs.some((tab) =>
+    isTabActive(pathname, tab.href),
+  );
   const searchActive = searchTab ? isTabActive(pathname, searchTab.href) : false;
 
   const groupedLinks = useMemo(
@@ -215,8 +225,8 @@ export function SiteHeader({
 
     function onPointerDown(e: PointerEvent) {
       const container =
-        activeDropdown === "more"
-          ? moreDropdownRef.current
+        activeDropdown === "collection"
+          ? collectionDropdownRef.current
           : extDropdownRef.current;
       if (container && !container.contains(e.target as Node)) {
         setOpenState(null);
@@ -226,8 +236,8 @@ export function SiteHeader({
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         const trigger =
-          activeDropdown === "more"
-            ? moreTriggerRef.current
+          activeDropdown === "collection"
+            ? collectionTriggerRef.current
             : extTriggerRef.current;
         setOpenState(null);
         trigger?.focus();
@@ -353,135 +363,139 @@ export function SiteHeader({
         </Link>
 
         <nav className="site-nav" aria-label="主导航">
-          {primaryTabs.map((item) => {
-            const isExternal =
-              item.href.startsWith("http://") ||
-              item.href.startsWith("https://");
-            const active = isTabActive(pathname, item.href);
+          {headerItems.map((entry) => {
+            if (entry.kind === "link") {
+              const item = entry.tab;
+              const isExternal =
+                item.href.startsWith("http://") ||
+                item.href.startsWith("https://");
+              const active = isTabActive(pathname, item.href);
 
-            if (isExternal) {
+              if (isExternal) {
+                return (
+                  <a
+                    key={item.id}
+                    href={item.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="site-nav-link"
+                  >
+                    <NavTabIconSvg icon={item.icon} size={14} />
+                    <span>{item.label}</span>
+                  </a>
+                );
+              }
+
               return (
-                <a
+                <Link
                   key={item.id}
                   href={item.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="site-nav-link"
+                  className={`site-nav-link${active ? " active" : ""}`}
                 >
                   <NavTabIconSvg icon={item.icon} size={14} />
                   <span>{item.label}</span>
-                </a>
+                </Link>
               );
             }
 
             return (
-              <Link
-                key={item.id}
-                href={item.href}
-                className={`site-nav-link${active ? " active" : ""}`}
+              <div
+                key="nav-collection"
+                ref={collectionDropdownRef}
+                className={`site-nav-dropdown${collectionOpen ? " open" : ""}`}
+                onPointerEnter={(e) => {
+                  if (e.pointerType === "mouse") openHover("collection");
+                }}
+                onPointerLeave={(e) => {
+                  if (e.pointerType === "mouse") leaveHover("collection");
+                }}
               >
-                <NavTabIconSvg icon={item.icon} size={14} />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-
-          {moreTabs.length > 0 ? (
-            <div
-              ref={moreDropdownRef}
-              className={`site-nav-dropdown${moreOpen ? " open" : ""}`}
-              onPointerEnter={(e) => {
-                if (e.pointerType === "mouse") openHover("more");
-              }}
-              onPointerLeave={(e) => {
-                if (e.pointerType === "mouse") leaveHover("more");
-              }}
-            >
-              <button
-                ref={moreTriggerRef}
-                type="button"
-                className={`site-nav-link site-nav-dropdown-trigger${moreHasActive || moreOpen ? " active" : ""}`}
-                aria-expanded={moreOpen}
-                aria-haspopup="menu"
-                onClick={() => toggleDropdown("more")}
-              >
-                <span>更多</span>
-                <svg
-                  className="site-nav-dropdown-chevron"
-                  width={11}
-                  height={11}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.75}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
+                <button
+                  ref={collectionTriggerRef}
+                  type="button"
+                  className={`site-nav-link site-nav-dropdown-trigger${collectionHasActive || collectionOpen ? " active" : ""}`}
+                  aria-expanded={collectionOpen}
+                  aria-haspopup="menu"
+                  onClick={() => toggleDropdown("collection")}
                 >
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
-              </button>
-
-              {moreOpen ? (
-                <div className="site-nav-dropdown-menu-wrap">
-                  <div
-                    className="site-nav-dropdown-panel site-nav-more-panel"
-                    role="menu"
-                    aria-label="更多栏目"
+                  <span>{entry.label}</span>
+                  <svg
+                    className="site-nav-dropdown-chevron"
+                    width={11}
+                    height={11}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.75}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
                   >
-                    <div className="site-nav-dropdown-list">
-                      {moreTabs.map((item) => {
-                        const isExternal =
-                          item.href.startsWith("http://") ||
-                          item.href.startsWith("https://");
-                        const active = isTabActive(pathname, item.href);
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
 
-                        if (isExternal) {
+                {collectionOpen ? (
+                  <div className="site-nav-dropdown-menu-wrap">
+                    <div
+                      className="site-nav-dropdown-panel site-nav-more-panel"
+                      role="menu"
+                      aria-label={`${entry.label}栏目`}
+                    >
+                      <div className="site-nav-dropdown-list">
+                        {entry.tabs.map((item) => {
+                          const isExternal =
+                            item.href.startsWith("http://") ||
+                            item.href.startsWith("https://");
+                          const active = isTabActive(pathname, item.href);
+
+                          if (isExternal) {
+                            return (
+                              <a
+                                key={item.id}
+                                role="menuitem"
+                                href={item.href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="site-nav-more-item"
+                                onClick={closeMenu}
+                              >
+                                <span className="site-nav-more-item-main">
+                                  <NavTabIconSvg icon={item.icon} size={14} />
+                                  <span>{item.label}</span>
+                                </span>
+                              </a>
+                            );
+                          }
+
                           return (
-                            <a
+                            <Link
                               key={item.id}
                               role="menuitem"
                               href={item.href}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="site-nav-more-item"
+                              className={`site-nav-more-item${active ? " active" : ""}`}
                               onClick={closeMenu}
                             >
                               <span className="site-nav-more-item-main">
                                 <NavTabIconSvg icon={item.icon} size={14} />
                                 <span>{item.label}</span>
                               </span>
-                            </a>
+                              {active ? (
+                                <span
+                                  className="site-nav-more-dot"
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                            </Link>
                           );
-                        }
-
-                        return (
-                          <Link
-                            key={item.id}
-                            role="menuitem"
-                            href={item.href}
-                            className={`site-nav-more-item${active ? " active" : ""}`}
-                            onClick={closeMenu}
-                          >
-                            <span className="site-nav-more-item-main">
-                              <NavTabIconSvg icon={item.icon} size={14} />
-                              <span>{item.label}</span>
-                            </span>
-                            {active ? (
-                              <span
-                                className="site-nav-more-dot"
-                                aria-hidden="true"
-                              />
-                            ) : null}
-                          </Link>
-                        );
-                      })}
+                        })}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+                ) : null}
+              </div>
+            );
+          })}
 
           {showExternalMenu ? (
             <div

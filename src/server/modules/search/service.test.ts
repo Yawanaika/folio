@@ -48,6 +48,30 @@ describe("search service (FTS5 trigram + LIKE fallback)", () => {
       expect(shortHit.strategy).toBe("like");
       expect(shortHit.total).toBe(1);
       expect(shortHit.items[0]?.slug).toBe("garden-search-practice");
+
+      posts.create({
+        kind: "note",
+        maturity: "seedling",
+        title: "数字花园补充记录",
+        summary: "",
+        content: "统一归入文章搜索验证。",
+        cover: "",
+        slug: "garden-note-entry",
+        tags: [],
+        status: "published",
+        isPinned: false,
+      });
+
+      const unifiedHit = search.search({
+        q: "数字花园",
+        kind: "article",
+        limit: 10,
+      });
+      expect(unifiedHit.total).toBe(2);
+      expect(unifiedHit.items.map((item) => item.slug).sort()).toEqual([
+        "garden-note-entry",
+        "garden-search-practice",
+      ]);
     } finally {
       sqlite.close();
     }

@@ -5,12 +5,11 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { SearchResult } from "@/server/modules/search/contracts";
 import { formatEditorialDate, postHref } from "../_components/format";
 
-type SearchFilterKind = "" | "post" | "note" | "bookmark";
+type SearchFilterKind = "" | "article" | "bookmark";
 
 const KIND_TABS: Array<{ key: SearchFilterKind; label: string }> = [
   { key: "", label: "全部" },
-  { key: "post", label: "长文" },
-  { key: "note", label: "数字花园" },
+  { key: "article", label: "文章" },
   { key: "bookmark", label: "书签" },
 ];
 
@@ -132,7 +131,7 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
           </p>
 
           {result.items.length === 0 ? (
-            <div className="empty-sheet">未找到匹配的文章、笔记或书签，换个关键词试试。</div>
+            <div className="empty-sheet">未找到匹配的文章或书签，换个关键词试试。</div>
           ) : (
             <ul className="entry-list">
               {result.items.map((item) => {
@@ -170,9 +169,7 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
                         <span>
                           {isBookmark
                             ? `书签${item.category ? ` · ${item.category}` : ""}`
-                            : item.kind === "note"
-                              ? "数字花园笔记"
-                              : "长文"}
+                            : "文章"}
                         </span>
                         {isBookmark && item.url ? (
                           <>

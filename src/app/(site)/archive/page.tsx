@@ -3,13 +3,14 @@ import Link from "next/link";
 import { getPostsService, type PostSummaryDto } from "@/server/modules/posts";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { formatMonthDay, postHref } from "../_components/format";
+import { PostsPageHeader } from "../_components/PostsPageHeader";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
   return buildPageMetadata({
-    title: "归档",
-    description: "按年份排列的全站文章与笔记索引",
+    title: "归档 · 文章",
+    description: "按年份排列的全部文章时间轴索引",
     path: "/archive",
   });
 }
@@ -30,12 +31,10 @@ export default function ArchivePage() {
 
   return (
     <div className="sheet-enter">
-      <header className="page-head">
-        <h1 className="page-title">归档</h1>
-        <p className="page-desc">
-          全站已公开的长文与数字花园笔记年表，共收录 {all.length} 篇。
-        </p>
-      </header>
+      <PostsPageHeader
+        activeView="archive"
+        description={`按年份排列的全部文章时间轴，共收录 ${all.length} 篇。`}
+      />
 
       {years.length === 0 ? (
         <div className="empty-sheet">暂无已归档的内容。</div>
@@ -59,9 +58,9 @@ export default function ArchivePage() {
                     >
                       {item.title}
                     </Link>
-                    <span className="archive-kind">
-                      {item.kind === "note" ? "笔记" : "文章"}
-                    </span>
+                    {item.category ? (
+                      <span className="archive-kind">{item.category.name}</span>
+                    ) : null}
                   </li>
                 ))}
               </ul>

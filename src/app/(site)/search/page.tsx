@@ -23,7 +23,7 @@ export default async function SearchPage({
       <header className="page-head">
         <h1 className="page-title">搜索</h1>
         <p className="page-desc">
-          全文索引覆盖所有已公开的长文、数字花园笔记与书签收藏，支持中英文子串匹配。
+          全文索引覆盖所有已公开的文章与书签收藏，支持中英文子串匹配。
         </p>
       </header>
       <SearchClient initialQuery={sp.q ?? ""} />

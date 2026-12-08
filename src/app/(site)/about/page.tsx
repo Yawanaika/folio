@@ -54,7 +54,7 @@ export default async function AboutPage() {
       </header>
       <div className="prose">
         <p>
-          你好，这里是 {settings.author} 的个人书房与数字花园。长文收录相对成形的写作，数字花园则保存正在演化、彼此连结的笔记片段。
+          你好，这里是 {settings.author} 的个人书房。这里收录成形的文章、日常动态、精选藏馆与正在打磨的项目。
         </p>
         <p>
           你可以在管理后台新建一篇 Slug 为 <code>about</code>、类型为「独立页面」并发布的文档，此处就会自动展示你的自定义关于页内容。

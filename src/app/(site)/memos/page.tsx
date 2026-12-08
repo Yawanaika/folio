@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
   return buildPageMetadata({
-    title: "碎碎念",
-    description: "不成篇的灵光一闪、日常吐槽、阅读摘录与技术备忘",
+    title: "动态",
+    description: "不成篇的灵光一闪、日常近况、阅读摘录与技术备忘",
     path: "/memos",
   });
 }
@@ -35,7 +35,7 @@ export default async function MemosPage({
   return (
     <div className="sheet-enter">
       <header className="page-head">
-        <h1 className="page-title">碎碎念</h1>
+        <h1 className="page-title">动态</h1>
         <p className="page-desc">
           一两句话的灵感切片、技术备忘与生活日常，共记录 {initialData.total} 条动态。
         </p>

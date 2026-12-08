@@ -20,6 +20,17 @@ export const NAV_TAB_ICONS = [
 
 export type NavTabIcon = (typeof NAV_TAB_ICONS)[number];
 
+export const NAV_TAB_GROUPS = ["primary", "collection", "footer"] as const;
+export type NavTabGroup = (typeof NAV_TAB_GROUPS)[number];
+
+export const NAV_TAB_GROUP_LABELS: Record<NavTabGroup, string> = {
+  primary: "顶栏",
+  collection: "藏馆",
+  footer: "页脚",
+};
+
+export const COLLECTION_NAV_LABEL = "藏馆";
+
 export const navTabItemSchema = z.object({
   id: z.string().trim().min(1).max(40),
   label: z.string().trim().min(1, "导航名称不能为空").max(24, "导航名称过长"),
@@ -34,6 +45,7 @@ export const navTabItemSchema = z.object({
     ),
   icon: z.enum(NAV_TAB_ICONS).default("none"),
   enabled: z.boolean().default(true),
+  group: z.enum(NAV_TAB_GROUPS).optional(),
 });
 
 export const navTabsSchema = z.array(navTabItemSchema).max(20);
@@ -261,6 +273,39 @@ export const DEFAULT_HOME_HERO: HomeHeroConfig = {
 };
 
 export const DEFAULT_NAV_TABS: NavTabItem[] = [
+  { id: "posts", label: "文章", href: "/posts", icon: "none", enabled: true, group: "primary" },
+  { id: "memos", label: "动态", href: "/memos", icon: "none", enabled: true, group: "primary" },
+  { id: "projects", label: "项目", href: "/projects", icon: "none", enabled: true, group: "primary" },
+  { id: "bookmarks", label: "书签", href: "/bookmarks", icon: "none", enabled: true, group: "collection" },
+  { id: "photos", label: "照片墙", href: "/photos", icon: "none", enabled: true, group: "collection" },
+  { id: "music", label: "音乐", href: "/music", icon: "none", enabled: true, group: "collection" },
+  { id: "now", label: "此刻", href: "/now", icon: "none", enabled: true, group: "primary" },
+  { id: "guestbook", label: "留言板", href: "/guestbook", icon: "none", enabled: true, group: "footer" },
+  { id: "friends", label: "友链", href: "/friends", icon: "none", enabled: true, group: "footer" },
+  { id: "about", label: "关于", href: "/about", icon: "none", enabled: true, group: "footer" },
+  { id: "search", label: "搜索", href: "/search", icon: "none", enabled: true, group: "primary" },
+];
+
+export const PRIMARY_NAV_HREFS = new Set([
+  "/posts",
+  "/memos",
+  "/projects",
+  "/now",
+]);
+
+export const COLLECTION_NAV_HREFS = new Set([
+  "/bookmarks",
+  "/photos",
+  "/music",
+]);
+
+const LEGACY_DEFAULT_NAV_SNAPSHOT: ReadonlyArray<{
+  id: string;
+  label: string;
+  href: string;
+  icon: NavTabIcon;
+  enabled: boolean;
+}> = [
   { id: "posts", label: "文章", href: "/posts", icon: "none", enabled: true },
   { id: "notes", label: "花园", href: "/notes", icon: "none", enabled: true },
   { id: "projects", label: "项目", href: "/projects", icon: "none", enabled: true },
@@ -276,25 +321,90 @@ export const DEFAULT_NAV_TABS: NavTabItem[] = [
   { id: "about", label: "关于", href: "/about", icon: "none", enabled: true },
 ];
 
-export const PRIMARY_NAV_HREFS = new Set([
-  "/posts",
-  "/notes",
-  "/projects",
-  "/about",
-]);
+export function resolveNavTabGroup(
+  tab: Pick<NavTabItem, "href" | "group">,
+): NavTabGroup {
+  if (tab.group) return tab.group;
+  if (PRIMARY_NAV_HREFS.has(tab.href)) return "primary";
+  if (COLLECTION_NAV_HREFS.has(tab.href)) return "collection";
+  return "footer";
+}
+
+/**
+ * Detect the untouched legacy 13-item default navigation list (no explicit `group` field)
+ * so existing installations seamlessly adopt the new semantic-group navigation.
+ */
+export function isLegacyDefaultNavTabs(raw: unknown): boolean {
+  if (!Array.isArray(raw) || raw.length !== LEGACY_DEFAULT_NAV_SNAPSHOT.length) {
+    return false;
+  }
+  return raw.every((entry, idx) => {
+    if (!entry || typeof entry !== "object") return false;
+    const obj = entry as Record<string, unknown>;
+    if ("group" in obj && obj.group !== undefined) return false;
+    const expected = LEGACY_DEFAULT_NAV_SNAPSHOT[idx]!;
+    return (
+      obj.id === expected.id &&
+      obj.label === expected.label &&
+      obj.href === expected.href &&
+      (obj.icon === undefined || obj.icon === expected.icon) &&
+      (obj.enabled === undefined || obj.enabled === expected.enabled)
+    );
+  });
+}
+
+export type SiteHeaderNavItem =
+  | { kind: "link"; tab: NavTabItem }
+  | { kind: "collection"; label: string; tabs: NavTabItem[] };
 
 export function splitSiteNavTabs(navTabs: NavTabItem[]): {
+  headerItems: SiteHeaderNavItem[];
   primaryTabs: NavTabItem[];
-  moreTabs: NavTabItem[];
+  collectionTabs: NavTabItem[];
+  footerTabs: NavTabItem[];
   searchTab: NavTabItem | null;
 } {
   const enabledTabs = navTabs.filter((tab) => tab.enabled);
   const searchTab =
     enabledTabs.find((t) => t.href === "/search" || t.id === "search") ?? null;
   const rest = enabledTabs.filter((t) => t !== searchTab);
-  const primaryTabs = rest.filter((t) => PRIMARY_NAV_HREFS.has(t.href));
-  const moreTabs = rest.filter((t) => !PRIMARY_NAV_HREFS.has(t.href));
-  return { primaryTabs, moreTabs, searchTab };
+
+  const primaryTabs: NavTabItem[] = [];
+  const collectionTabs: NavTabItem[] = [];
+  const footerTabs: NavTabItem[] = [];
+
+  for (const tab of rest) {
+    const group = resolveNavTabGroup(tab);
+    if (group === "primary") {
+      primaryTabs.push(tab);
+    } else if (group === "collection") {
+      collectionTabs.push(tab);
+    } else {
+      footerTabs.push(tab);
+    }
+  }
+
+  const headerItems: SiteHeaderNavItem[] = [];
+  let insertedCollection = false;
+  for (const tab of rest) {
+    const group = resolveNavTabGroup(tab);
+    if (group === "primary") {
+      headerItems.push({ kind: "link", tab });
+    } else if (
+      group === "collection" &&
+      !insertedCollection &&
+      collectionTabs.length > 0
+    ) {
+      insertedCollection = true;
+      headerItems.push({
+        kind: "collection",
+        label: COLLECTION_NAV_LABEL,
+        tabs: collectionTabs,
+      });
+    }
+  }
+
+  return { headerItems, primaryTabs, collectionTabs, footerTabs, searchTab };
 }
 
 const settingKeySchema = z

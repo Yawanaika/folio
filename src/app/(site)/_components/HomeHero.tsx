@@ -25,7 +25,7 @@ export interface HomeHeroProps {
   hero: HomeHeroConfig;
   stats: {
     posts: number;
-    notes: number;
+    memos: number;
     projects: number;
   };
   latestUpdate?: {
@@ -374,11 +374,11 @@ export function HomeHero({
                           <strong className="home-hero-stat-num">
                             {stats.posts}
                           </strong>{" "}
-                          篇长文 ·{" "}
+                          篇文章 ·{" "}
                           <strong className="home-hero-stat-num">
-                            {stats.notes}
+                            {stats.memos}
                           </strong>{" "}
-                          篇花园
+                          条动态
                           {stats.projects > 0 ? (
                             <>
                               {" "}
@@ -529,13 +529,22 @@ export function HomeHero({
             <div className="home-hero-compact-index">INDEX</div>
             <p className="home-hero-compact-status">
               <span className="home-hero-compact-dot" aria-hidden="true" />
-              {stats.posts + stats.notes > 0 ? (
+              {stats.posts + stats.memos > 0 ? (
                 <span>
                   持续更新 · 共{" "}
                   <strong className="home-hero-compact-count">
-                    {stats.posts + stats.notes}
+                    {stats.posts}
                   </strong>{" "}
-                  篇记录
+                  篇文章
+                  {stats.memos > 0 ? (
+                    <>
+                      {" · "}
+                      <strong className="home-hero-compact-count">
+                        {stats.memos}
+                      </strong>{" "}
+                      条动态
+                    </>
+                  ) : null}
                 </span>
               ) : (
                 <span>书房整理中 · 持续更新</span>

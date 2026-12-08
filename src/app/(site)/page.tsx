@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { getMemosService } from "@/server/modules/memos";
 import { getPostsService } from "@/server/modules/posts";
 import { getProjectsService } from "@/server/modules/projects";
 import {
@@ -8,7 +9,7 @@ import {
 } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
 import { HomeHero } from "./_components/HomeHero";
-import { formatEditorialDate, maturityText, postHref } from "./_components/format";
+import { formatEditorialDate, postHref } from "./_components/format";
 
 export const dynamic = "force-dynamic";
 
@@ -22,17 +23,15 @@ export default function HomePage() {
   const taxonomyService = getTaxonomyService();
 
   const recentPostsRes = postsService.listPublic({
-    kind: "post",
     page: 1,
     size: 9,
   });
-  const recentNotesRes = postsService.listPublic({
-    kind: "note",
+  const recentMemosRes = getMemosService().listPublic({
     page: 1,
-    size: 6,
+    size: 5,
   });
   const recentPosts = recentPostsRes.items;
-  const recentNotes = recentNotesRes.items;
+  const recentMemos = recentMemosRes.items;
   const projectCount = getProjectsService().listPublic().length;
   const categories = taxonomyService
     .listCategories()
@@ -43,13 +42,12 @@ export default function HomePage() {
     .slice(0, 18);
 
   const [leadPost, ...restPosts] = recentPosts;
-  const latestEntry = leadPost ?? recentNotes[0] ?? null;
-  const latestUpdate = latestEntry
+  const latestUpdate = leadPost
     ? {
-        title: latestEntry.title,
-        href: postHref(latestEntry.kind, latestEntry.slug),
+        title: leadPost.title,
+        href: postHref(leadPost.kind, leadPost.slug),
         date: formatEditorialDate(
-          latestEntry.publishedAt ?? latestEntry.updatedAt,
+          leadPost.publishedAt ?? leadPost.updatedAt,
         )
           .slice(0, 7)
           .replace(".", "-"),
@@ -65,7 +63,7 @@ export default function HomePage() {
         hero={settings.hero}
         stats={{
           posts: recentPostsRes.total,
-          notes: recentNotesRes.total,
+          memos: recentMemosRes.total,
           projects: projectCount,
         }}
         latestUpdate={latestUpdate}
@@ -83,7 +81,7 @@ export default function HomePage() {
 
           {!leadPost ? (
             <div className="empty-sheet">
-              <p style={{ margin: "0 0 8px" }}>书桌尚空，还未发布第一篇长文。</p>
+              <p style={{ margin: "0 0 8px" }}>书桌尚空，还未发布第一篇文章。</p>
             </div>
           ) : (
             <>
@@ -178,49 +176,62 @@ export default function HomePage() {
           )}
         </div>
 
-        {/* Right Sidebar: Digital Garden Notes + Index */}
+        {/* Right Sidebar: Recent Memos + Index */}
         <aside className="spread-sidebar">
           <section>
             <h2 className="section-heading">
-              <span>数字花园</span>
-              <Link href="/notes" className="section-more">
-                全部笔记 →
+              <span>最新动态</span>
+              <Link href="/memos" className="section-more">
+                全部动态 →
               </Link>
             </h2>
 
-            {recentNotes.length === 0 ? (
+            {recentMemos.length === 0 ? (
               <p className="spread-colophon">
-                这里用来记录尚未成篇的思考、摘录与随时生长的笔记。
+                这里用来记录不成篇的灵感切片、生活近况与技术备忘。
               </p>
             ) : (
               <ul className="garden-list">
-                {recentNotes.map((note) => {
-                  const mat = maturityText(note.maturity);
-                  return (
-                    <li key={note.id} className="garden-item">
-                      <Link
-                        href={postHref(note.kind, note.slug)}
-                        className="garden-item-title"
-                      >
-                        {note.title}
-                      </Link>
-                      <div className="meta-line">
-                        {mat ? (
-                          <span
-                            className={`maturity-label maturity-${note.maturity}`}
-                          >
-                            <span className="maturity-dot" aria-hidden="true" />
-                            <span>{mat}</span>
-                          </span>
+                {recentMemos.map((memo) => (
+                  <li key={memo.id} className="garden-item">
+                    <Link href="/memos" className="memo-sidebar-link">
+                      <p className="memo-sidebar-excerpt">
+                        {memo.isPinned ? (
+                          <span className="memo-sidebar-pin">置顶</span>
                         ) : null}
-                        {mat ? <span className="meta-sep">/</span> : null}
-                        <time dateTime={note.updatedAt}>
-                          {formatEditorialDate(note.updatedAt)}
-                        </time>
-                      </div>
-                    </li>
-                  );
-                })}
+                        {memo.content}
+                      </p>
+                    </Link>
+                    <div className="meta-line">
+                      <time dateTime={memo.createdAt}>
+                        {formatEditorialDate(memo.createdAt)}
+                      </time>
+                      {memo.mood ? (
+                        <>
+                          <span className="meta-sep">/</span>
+                          <span>{memo.mood}</span>
+                        </>
+                      ) : null}
+                      {memo.images.length > 0 ? (
+                        <>
+                          <span className="meta-sep">/</span>
+                          <span>{memo.images.length} 张图</span>
+                        </>
+                      ) : null}
+                      {memo.tagList.length > 0 ? (
+                        <>
+                          <span className="meta-sep">/</span>
+                          <span>
+                            {memo.tagList
+                              .slice(0, 2)
+                              .map((t) => `#${t}`)
+                              .join(" ")}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
               </ul>
             )}
           </section>

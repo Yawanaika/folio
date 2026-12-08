@@ -14,6 +14,8 @@ import { createMusicService } from "./music";
 import { createProjectInput, createProjectsService } from "./projects";
 import {
   createSettingsService,
+  DEFAULT_NAV_TABS,
+  isLegacyDefaultNavTabs,
   splitSiteNavTabs,
   upsertSettingsInput,
 } from "./settings";
@@ -313,18 +315,54 @@ describe("albums, friends, music, and nav-tab settings modules", () => {
         animate: true,
       });
 
-      // Nav tab splitting keeps only /posts, /notes, /projects, /about in primary bar
-      // and folds all other/custom tabs into moreTabs (also synced to footer)
+      // Default navigation uses semantic groups:
+      // 文章 / 动态 / 项目 / 藏馆(书签·照片墙·音乐) / 此刻 + 页脚(留言板·友链·关于)
+      const defaultSplit = splitSiteNavTabs(DEFAULT_NAV_TABS);
+      expect(
+        defaultSplit.headerItems.map((item) =>
+          item.kind === "collection" ? `${item.label}(${item.tabs.map((t) => t.label).join(",")})` : item.tab.label,
+        ),
+      ).toEqual(["文章", "动态", "项目", "藏馆(书签,照片墙,音乐)", "此刻"]);
+      expect(defaultSplit.footerTabs.map((t) => t.href)).toEqual([
+        "/guestbook",
+        "/friends",
+        "/about",
+      ]);
+      expect(defaultSplit.searchTab?.href).toBe("/search");
+
+      // Custom explicit groups + fallback inference for legacy tabs without explicit group
       const split = splitSiteNavTabs([
         { id: "posts", label: "文章", href: "/posts", icon: "none", enabled: true },
-        { id: "notes", label: "花园", href: "/notes", icon: "none", enabled: true },
-        { id: "custom-books", label: "书单", href: "/books", icon: "none", enabled: true },
+        { id: "photos", label: "照片墙", href: "/photos", icon: "none", enabled: true },
+        { id: "custom-books", label: "书单", href: "/books", icon: "none", enabled: true, group: "collection" },
+        { id: "custom-more", label: "说明", href: "/guide", icon: "none", enabled: true },
         { id: "search", label: "搜索", href: "/search", icon: "none", enabled: true },
-        { id: "hidden-tab", label: "隐藏", href: "/hidden", icon: "none", enabled: false },
+        { id: "hidden-tab", label: "隐藏", href: "/hidden", icon: "none", enabled: false, group: "primary" },
       ]);
-      expect(split.primaryTabs.map((t) => t.href)).toEqual(["/posts", "/notes"]);
-      expect(split.moreTabs.map((t) => t.href)).toEqual(["/books"]);
+      expect(split.primaryTabs.map((t) => t.href)).toEqual(["/posts"]);
+      expect(split.collectionTabs.map((t) => t.href)).toEqual(["/photos", "/books"]);
+      expect(split.footerTabs.map((t) => t.href)).toEqual(["/guide"]);
       expect(split.searchTab?.href).toBe("/search");
+
+      // Legacy 13-item default snapshot is detected and upgraded transparently
+      expect(
+        isLegacyDefaultNavTabs([
+          { id: "posts", label: "文章", href: "/posts", icon: "none", enabled: true },
+          { id: "notes", label: "花园", href: "/notes", icon: "none", enabled: true },
+          { id: "projects", label: "项目", href: "/projects", icon: "none", enabled: true },
+          { id: "memos", label: "碎碎念", href: "/memos", icon: "none", enabled: true },
+          { id: "bookmarks", label: "书签", href: "/bookmarks", icon: "none", enabled: true },
+          { id: "photos", label: "照片墙", href: "/photos", icon: "none", enabled: true },
+          { id: "music", label: "音乐", href: "/music", icon: "none", enabled: true },
+          { id: "now", label: "此刻", href: "/now", icon: "none", enabled: true },
+          { id: "guestbook", label: "留言板", href: "/guestbook", icon: "none", enabled: true },
+          { id: "friends", label: "友链", href: "/friends", icon: "none", enabled: true },
+          { id: "archive", label: "归档", href: "/archive", icon: "none", enabled: true },
+          { id: "search", label: "搜索", href: "/search", icon: "none", enabled: true },
+          { id: "about", label: "关于", href: "/about", icon: "none", enabled: true },
+        ]),
+      ).toBe(true);
+      expect(isLegacyDefaultNavTabs(DEFAULT_NAV_TABS)).toBe(false);
 
       // Dynamic signature engine reflects live Masthead title & keeps monogram stroke identical to first full stroke
       const ySig = generateSignatureFromTitle("Yawanaika", "A", "dot");
