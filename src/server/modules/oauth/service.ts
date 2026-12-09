@@ -1,0 +1,630 @@
+import "server-only";
+import crypto from "node:crypto";
+import { and, desc, eq } from "drizzle-orm";
+import { GITHUB_COOKIE, OAUTH_COOKIE } from "@/server/auth/constants";
+import { readCookieFromRequest } from "@/server/auth/cookies";
+import {
+  signAdminToken,
+  signOAuthStateToken,
+  signOAuthToken,
+  verifyGithubToken,
+  verifyOAuthStateToken,
+  verifyOAuthToken,
+} from "@/server/auth/session";
+import type { AppDatabase } from "@/server/db/client";
+import {
+  githubUser,
+  oauthAccount,
+  siteSetting,
+  user as adminUserTable,
+} from "@/server/db/schema";
+import { env, getPublicSiteUrl } from "@/server/env";
+import { errors } from "@/server/http/errors";
+import {
+  buildProviderProfileUrl,
+  OAUTH_PROVIDER_LABELS,
+  OAUTH_PROVIDERS,
+  oauthProviderSettingsInput,
+  sanitizeReturnTo,
+  telegramAuthPayloadSchema,
+  type OAuthAdminBindingDto,
+  type OAuthLoginIntent,
+  type OAuthProvider,
+  type OAuthProviderSettingsInput,
+  type OAuthProviderSettingsView,
+  type OAuthPublicProviderInfo,
+  type OAuthPublicUser,
+  type TelegramAuthPayload,
+} from "./contracts";
+import {
+  buildAuthorizeUrl,
+  exchangeCodeForProfile,
+  generatePkcePair,
+  providerRequiresPkce,
+  verifyTelegramAuthPayload,
+  type NormalizedOAuthProfile,
+  type RuntimeProviderConfig,
+} from "./providers";
+import { decryptOAuthSecret, encryptOAuthSecret } from "./secrets";
+
+const OAUTH_PROVIDERS_SETTING_KEY = "private.oauthProviders";
+const LEGACY_GITHUB_SETTING_KEY = "private.githubOauth";
+
+interface StoredProviderConfig {
+  enabled: boolean;
+  clientId: string;
+  clientSecretEnc: string;
+  callbackUrl: string;
+}
+
+type StoredProvidersMap = Partial<Record<OAuthProvider, StoredProviderConfig>>;
+
+export interface OAuthServiceOptions {
+  siteUrl?: string;
+  fetchImpl?: typeof fetch;
+}
+
+export type OAuthCallbackOutcome =
+  | {
+      intent: "visitor";
+      user: OAuthPublicUser;
+      token: string;
+      returnTo: string;
+    }
+  | {
+      intent: "bind_admin";
+      user: OAuthPublicUser;
+      returnTo: string;
+    }
+  | {
+      intent: "admin";
+      adminUser: { id: number; username: string; displayName: string };
+      adminToken: string;
+      returnTo: string;
+    };
+
+function emptyStoredConfig(): StoredProviderConfig {
+  return {
+    enabled: false,
+    clientId: "",
+    clientSecretEnc: "",
+    callbackUrl: "",
+  };
+}
+
+function parseStoredProvider(raw: unknown): StoredProviderConfig {
+  if (typeof raw !== "object" || raw === null) return emptyStoredConfig();
+  const obj = raw as Record<string, unknown>;
+  return {
+    enabled: obj.enabled === true,
+    clientId: typeof obj.clientId === "string" ? obj.clientId.trim() : "",
+    clientSecretEnc:
+      typeof obj.clientSecretEnc === "string" ? obj.clientSecretEnc : "",
+    callbackUrl:
+      typeof obj.callbackUrl === "string" ? obj.callbackUrl.trim() : "",
+  };
+}
+
+function toPublicUser(row: typeof oauthAccount.$inferSelect): OAuthPublicUser {
+  return {
+    id: row.id,
+    provider: row.provider,
+    providerUserId: row.providerUserId,
+    username: row.username,
+    displayName: row.displayName || row.username,
+    avatar: row.avatar,
+    profileUrl:
+      row.profileUrl || buildProviderProfileUrl(row.provider, row.username),
+    bio: row.bio,
+  };
+}
+
+function toAdminBindingDto(
+  row: typeof oauthAccount.$inferSelect,
+): OAuthAdminBindingDto {
+  return {
+    id: row.id,
+    provider: row.provider,
+    providerLabel: OAUTH_PROVIDER_LABELS[row.provider],
+    providerUserId: row.providerUserId,
+    username: row.username,
+    displayName: row.displayName || row.username,
+    email: row.email,
+    avatar: row.avatar,
+    profileUrl:
+      row.profileUrl || buildProviderProfileUrl(row.provider, row.username),
+    lastLoginAt: row.lastLoginAt ? row.lastLoginAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function createOAuthService(
+  db: AppDatabase,
+  options: OAuthServiceOptions = {},
+) {
+  const siteUrl = (options.siteUrl ?? getPublicSiteUrl()).replace(/\/+$/, "");
+  const fetchImpl = options.fetchImpl ?? fetch;
+
+  function defaultCallbackUrlFor(provider: OAuthProvider): string {
+    return `${siteUrl}/api/auth/oauth/${provider}/callback`;
+  }
+
+  function readAllStored(): Record<OAuthProvider, StoredProviderConfig> {
+    const unifiedRow = db
+      .select()
+      .from(siteSetting)
+      .where(eq(siteSetting.key, OAUTH_PROVIDERS_SETTING_KEY))
+      .get();
+
+    const mapObj =
+      typeof unifiedRow?.valueJson === "object" &&
+      unifiedRow?.valueJson !== null
+        ? (unifiedRow.valueJson as StoredProvidersMap)
+        : {};
+
+    const result = {} as Record<OAuthProvider, StoredProviderConfig>;
+    for (const provider of OAUTH_PROVIDERS) {
+      if (mapObj[provider]) {
+        result[provider] = parseStoredProvider(mapObj[provider]);
+      } else if (provider === "github") {
+        // Fallback to legacy GitHub OAuth setting seamlessly
+        const legacyRow = db
+          .select()
+          .from(siteSetting)
+          .where(eq(siteSetting.key, LEGACY_GITHUB_SETTING_KEY))
+          .get();
+        result.github = parseStoredProvider(legacyRow?.valueJson);
+      } else {
+        result[provider] = emptyStoredConfig();
+      }
+    }
+    return result;
+  }
+
+  function writeAllStored(next: Record<OAuthProvider, StoredProviderConfig>) {
+    const now = new Date();
+    db.insert(siteSetting)
+      .values({
+        key: OAUTH_PROVIDERS_SETTING_KEY,
+        valueJson: next,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: siteSetting.key,
+        set: { valueJson: next, updatedAt: now },
+      })
+      .run();
+  }
+
+  function toView(
+    provider: OAuthProvider,
+    stored: StoredProviderConfig,
+  ): OAuthProviderSettingsView {
+    return {
+      provider,
+      label: OAUTH_PROVIDER_LABELS[provider],
+      enabled: stored.enabled,
+      clientId: stored.clientId,
+      callbackUrl: stored.callbackUrl,
+      defaultCallbackUrl: defaultCallbackUrlFor(provider),
+      secretConfigured: stored.clientSecretEnc.length > 0,
+    };
+  }
+
+  function getRuntimeConfig(
+    provider: OAuthProvider,
+  ): RuntimeProviderConfig | null {
+    const stored = readAllStored()[provider];
+    if (!stored.enabled || !stored.clientId || !stored.clientSecretEnc) {
+      return null;
+    }
+    return {
+      provider,
+      clientId:
+        provider === "telegram"
+          ? stored.clientId.replace(/^@/, "")
+          : stored.clientId,
+      clientSecret: decryptOAuthSecret(stored.clientSecretEnc),
+      callbackUrl: stored.callbackUrl || defaultCallbackUrlFor(provider),
+    };
+  }
+
+  function upsertAccount(
+    profile: NormalizedOAuthProfile,
+  ): typeof oauthAccount.$inferSelect {
+    const now = new Date();
+    const existing = db
+      .select()
+      .from(oauthAccount)
+      .where(
+        and(
+          eq(oauthAccount.provider, profile.provider),
+          eq(oauthAccount.providerUserId, profile.providerUserId),
+        ),
+      )
+      .get();
+
+    if (existing) {
+      const updated = db
+        .update(oauthAccount)
+        .set({
+          username: profile.username,
+          displayName: profile.displayName,
+          email: profile.email || existing.email,
+          avatar: profile.avatar || existing.avatar,
+          profileUrl: profile.profileUrl,
+          bio: profile.bio || existing.bio,
+          lastLoginAt: now,
+          updatedAt: now,
+        })
+        .where(eq(oauthAccount.id, existing.id))
+        .returning()
+        .get();
+      if (!updated) throw errors.internal("更新第三方账号信息失败");
+      return updated;
+    }
+
+    const created = db
+      .insert(oauthAccount)
+      .values({
+        provider: profile.provider,
+        providerUserId: profile.providerUserId,
+        username: profile.username,
+        displayName: profile.displayName,
+        email: profile.email,
+        avatar: profile.avatar,
+        profileUrl: profile.profileUrl,
+        bio: profile.bio,
+        lastLoginAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+      .get();
+    if (!created) throw errors.internal("保存第三方账号信息失败");
+    return created;
+  }
+
+  async function finalizeIdentity(params: {
+    account: typeof oauthAccount.$inferSelect;
+    intent: OAuthLoginIntent;
+    returnTo: string;
+    currentAdminId?: number | null;
+  }): Promise<OAuthCallbackOutcome> {
+    const { account, intent, returnTo, currentAdminId } = params;
+
+    if (intent === "bind_admin") {
+      if (!currentAdminId) {
+        throw errors.unauthorized("请先登录管理后台后再执行账号绑定");
+      }
+      if (account.adminUserId && account.adminUserId !== currentAdminId) {
+        throw errors.conflict("该第三方账号已绑定其他管理员");
+      }
+      const updated = db
+        .update(oauthAccount)
+        .set({ adminUserId: currentAdminId, updatedAt: new Date() })
+        .where(eq(oauthAccount.id, account.id))
+        .returning()
+        .get();
+      return {
+        intent: "bind_admin",
+        user: toPublicUser(updated ?? account),
+        returnTo: sanitizeReturnTo(returnTo, "/admin/settings#oauth"),
+      };
+    }
+
+    if (intent === "admin") {
+      if (!account.adminUserId) {
+        throw errors.forbidden(
+          "该第三方账号尚未绑定本站管理员，请先使用账号密码登录后台并在设置中绑定",
+        );
+      }
+      const adminRow = db
+        .select()
+        .from(adminUserTable)
+        .where(eq(adminUserTable.id, account.adminUserId))
+        .get();
+      if (!adminRow || !adminRow.isAdmin) {
+        throw errors.forbidden("关联的管理员账号无效或已被禁用");
+      }
+      const adminToken = await signAdminToken({
+        userId: adminRow.id,
+        username: adminRow.username,
+      });
+      return {
+        intent: "admin",
+        adminUser: {
+          id: adminRow.id,
+          username: adminRow.username,
+          displayName: adminRow.displayName,
+        },
+        adminToken,
+        returnTo: sanitizeReturnTo(returnTo, "/admin"),
+      };
+    }
+
+    const token = await signOAuthToken({
+      accountId: account.id,
+      provider: account.provider,
+    });
+    return {
+      intent: "visitor",
+      user: toPublicUser(account),
+      token,
+      returnTo: sanitizeReturnTo(returnTo, "/"),
+    };
+  }
+
+  return {
+    getAllSettings(): OAuthProviderSettingsView[] {
+      const stored = readAllStored();
+      return OAUTH_PROVIDERS.map((provider) =>
+        toView(provider, stored[provider]),
+      );
+    },
+
+    saveProviderSettings(
+      provider: OAuthProvider,
+      input: OAuthProviderSettingsInput,
+    ): OAuthProviderSettingsView {
+      const parsed = oauthProviderSettingsInput.parse(input);
+      const all = readAllStored();
+      const current = all[provider];
+
+      if (parsed.clearClientSecret && parsed.clientSecret) {
+        throw errors.validation("清除密钥时不能同时提交新的 Secret / Token");
+      }
+
+      const clientSecretEnc = parsed.clearClientSecret
+        ? ""
+        : parsed.clientSecret
+          ? encryptOAuthSecret(parsed.clientSecret)
+          : current.clientSecretEnc;
+
+      const enabled = parsed.clearClientSecret ? false : parsed.enabled;
+      const clientId =
+        provider === "telegram"
+          ? parsed.clientId.trim().replace(/^@/, "")
+          : parsed.clientId.trim();
+      const callbackUrl = parsed.callbackUrl.trim();
+
+      if (enabled) {
+        if (!env.AUTH_SECRET || env.AUTH_SECRET.length < 32) {
+          throw errors.validation(
+            "请先配置至少 32 个字符的 AUTH_SECRET，再启用第三方登录",
+          );
+        }
+        if (!clientId || !clientSecretEnc) {
+          throw errors.validation(
+            provider === "telegram"
+              ? "启用 Telegram 登录前必须填写 Bot 用户名和 Bot Token"
+              : `启用 ${OAUTH_PROVIDER_LABELS[provider]} 登录前必须填写 Client ID 和 Client Secret`,
+          );
+        }
+      }
+
+      all[provider] = {
+        enabled,
+        clientId,
+        clientSecretEnc,
+        callbackUrl,
+      };
+      writeAllStored(all);
+
+      return toView(provider, all[provider]);
+    },
+
+    listEnabledProviders(): OAuthPublicProviderInfo[] {
+      const all = readAllStored();
+      const list: OAuthPublicProviderInfo[] = [];
+      for (const provider of OAUTH_PROVIDERS) {
+        const cfg = all[provider];
+        if (!cfg.enabled || !cfg.clientId || !cfg.clientSecretEnc) continue;
+        list.push({
+          provider,
+          label: OAUTH_PROVIDER_LABELS[provider],
+          ...(provider === "telegram"
+            ? { telegramBotUsername: cfg.clientId.replace(/^@/, "") }
+            : {}),
+        });
+      }
+      return list;
+    },
+
+    async createAuthorizationRequest(params: {
+      provider: OAuthProvider;
+      intent: OAuthLoginIntent;
+      returnTo: string;
+    }): Promise<{ authorizeUrl: string; stateToken: string }> {
+      const config = getRuntimeConfig(params.provider);
+      if (!config) {
+        throw errors.badRequest(
+          `站长尚未开启 ${OAUTH_PROVIDER_LABELS[params.provider]} 登录`,
+        );
+      }
+
+      const nonce = crypto.randomBytes(24).toString("base64url");
+      const pkce = providerRequiresPkce(params.provider)
+        ? generatePkcePair()
+        : null;
+
+      const stateToken = await signOAuthStateToken({
+        nonce,
+        provider: params.provider,
+        intent: params.intent,
+        returnTo: sanitizeReturnTo(
+          params.returnTo,
+          params.intent === "admin"
+            ? "/admin"
+            : params.intent === "bind_admin"
+              ? "/admin/settings#oauth"
+              : "/",
+        ),
+        codeVerifier: pkce?.codeVerifier,
+      });
+
+      const authorizeUrl = buildAuthorizeUrl({
+        config,
+        state: nonce,
+        codeChallenge: pkce?.codeChallenge,
+      });
+
+      return { authorizeUrl, stateToken };
+    },
+
+    async completeOAuthCallback(params: {
+      provider: OAuthProvider;
+      code: string;
+      state: string;
+      stateCookieToken: string | null;
+      currentAdminId?: number | null;
+    }): Promise<OAuthCallbackOutcome> {
+      const config = getRuntimeConfig(params.provider);
+      if (!config) {
+        throw errors.badRequest(
+          `站长尚未开启 ${OAUTH_PROVIDER_LABELS[params.provider]} 登录`,
+        );
+      }
+
+      if (!params.stateCookieToken) {
+        throw errors.unauthorized("登录状态已失效，请重新发起授权");
+      }
+      const stateClaims = await verifyOAuthStateToken(params.stateCookieToken);
+      if (
+        !stateClaims ||
+        stateClaims.provider !== params.provider ||
+        stateClaims.nonce !== params.state
+      ) {
+        throw errors.unauthorized("OAuth 状态校验失败，请重新发起登录");
+      }
+
+      const profile = await exchangeCodeForProfile({
+        config,
+        code: params.code,
+        codeVerifier: stateClaims.codeVerifier,
+        fetchImpl,
+      });
+
+      const account = upsertAccount(profile);
+      return finalizeIdentity({
+        account,
+        intent: stateClaims.intent,
+        returnTo: stateClaims.returnTo,
+        currentAdminId: params.currentAdminId,
+      });
+    },
+
+    async completeTelegramAuth(params: {
+      payload: TelegramAuthPayload;
+      intent: OAuthLoginIntent;
+      returnTo: string;
+      currentAdminId?: number | null;
+      nowSeconds?: number;
+    }): Promise<OAuthCallbackOutcome> {
+      const config = getRuntimeConfig("telegram");
+      if (!config) {
+        throw errors.badRequest("站长尚未开启 Telegram 登录");
+      }
+      const parsed = telegramAuthPayloadSchema.parse(params.payload);
+      const profile = verifyTelegramAuthPayload(
+        parsed,
+        config.clientSecret,
+        params.nowSeconds,
+      );
+      const account = upsertAccount(profile);
+      return finalizeIdentity({
+        account,
+        intent: params.intent,
+        returnTo: params.returnTo,
+        currentAdminId: params.currentAdminId,
+      });
+    },
+
+    async userFromRequest(request: Request): Promise<OAuthPublicUser | null> {
+      const oauthToken = readCookieFromRequest(request, OAUTH_COOKIE);
+      if (oauthToken) {
+        const claims = await verifyOAuthToken(oauthToken);
+        if (claims) {
+          const id = Number(claims.sub);
+          if (Number.isSafeInteger(id) && id > 0) {
+            const row = db
+              .select()
+              .from(oauthAccount)
+              .where(eq(oauthAccount.id, id))
+              .get();
+            if (row) return toPublicUser(row);
+          }
+        }
+      }
+
+      // Backward compatibility for visitors still holding legacy folio_github cookie
+      const legacyToken = readCookieFromRequest(request, GITHUB_COOKIE);
+      if (legacyToken) {
+        const claims = await verifyGithubToken(legacyToken);
+        if (claims) {
+          const id = Number(claims.sub);
+          if (Number.isSafeInteger(id) && id > 0) {
+            const ghRow = db
+              .select()
+              .from(githubUser)
+              .where(eq(githubUser.id, id))
+              .get();
+            if (ghRow) {
+              const unified = db
+                .select()
+                .from(oauthAccount)
+                .where(
+                  and(
+                    eq(oauthAccount.provider, "github"),
+                    eq(oauthAccount.providerUserId, String(ghRow.githubId)),
+                  ),
+                )
+                .get();
+              if (unified) return toPublicUser(unified);
+              return {
+                id: ghRow.id,
+                provider: "github",
+                providerUserId: String(ghRow.githubId),
+                username: ghRow.login,
+                displayName: ghRow.name || ghRow.login,
+                avatar: ghRow.avatar,
+                profileUrl:
+                  ghRow.profileUrl ||
+                  buildProviderProfileUrl("github", ghRow.login),
+                bio: ghRow.bio,
+              };
+            }
+          }
+        }
+      }
+
+      return null;
+    },
+
+    listAdminBindings(adminUserId: number): OAuthAdminBindingDto[] {
+      return db
+        .select()
+        .from(oauthAccount)
+        .where(eq(oauthAccount.adminUserId, adminUserId))
+        .orderBy(desc(oauthAccount.updatedAt))
+        .all()
+        .map(toAdminBindingDto);
+    },
+
+    unbindAdminAccount(adminUserId: number, accountId: number): void {
+      const res = db
+        .update(oauthAccount)
+        .set({ adminUserId: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(oauthAccount.id, accountId),
+            eq(oauthAccount.adminUserId, adminUserId),
+          ),
+        )
+        .run();
+      if (res.changes === 0) {
+        throw errors.notFound("未找到对应的管理员绑定记录");
+      }
+    },
+  };
+}

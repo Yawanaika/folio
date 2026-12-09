@@ -8,6 +8,8 @@ import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 
 import { isVideoUrl, stripVideoHintHash } from "@/lib/media-type";
+import { getDb } from "@/server/db/client";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 
 export interface TocEntry {
   level: 2 | 3;
@@ -243,13 +245,48 @@ function rehypeVideoEmbeds() {
   };
 }
 
-function createPipeline(toc?: TocEntry[]) {
+function getDefaultMediaRewriter(): (url: string) => string {
+  try {
+    return createPublicMediaRewriter(getDb());
+  } catch {
+    return (url: string) => url;
+  }
+}
+
+function rehypeRewriteMediaUrls(rewriteUrl: (url: string) => string) {
+  return (tree: HastNode) => {
+    const walk = (node: HastNode) => {
+      if (node.type === "element" && node.properties) {
+        if (
+          (node.tagName === "img" ||
+            node.tagName === "video" ||
+            node.tagName === "source") &&
+          typeof node.properties.src === "string"
+        ) {
+          node.properties.src = rewriteUrl(node.properties.src);
+        }
+        if (node.tagName === "a" && typeof node.properties.href === "string") {
+          node.properties.href = rewriteUrl(node.properties.href);
+        }
+      }
+      node.children?.forEach(walk);
+    };
+    walk(tree);
+  };
+}
+
+function createPipeline(
+  toc?: TocEntry[],
+  resolveMediaUrl?: (url: string) => string,
+) {
+  const rewriteUrl = resolveMediaUrl ?? getDefaultMediaRewriter();
   const pipeline = unified()
     .use(remarkParse)
     .use(remarkGfm)
     .use(remarkRehype)
     .use(rehypeSanitize)
-    .use(rehypeVideoEmbeds);
+    .use(rehypeVideoEmbeds)
+    .use(rehypeRewriteMediaUrls, rewriteUrl);
   if (toc) {
     pipeline.use(rehypeHeadingAnchors, toc);
   }
@@ -259,25 +296,29 @@ function createPipeline(toc?: TocEntry[]) {
 export async function renderMarkdown(
   markdown: string,
   resolveWikiLink: (slug: string) => string = (slug) => `/posts/${slug}`,
+  resolveMediaUrl?: (url: string) => string,
 ): Promise<string> {
   if (!markdown) return "";
   const prepared = preprocessVideoTags(
     preprocessWikiLinks(markdown, resolveWikiLink),
   );
-  const file = await createPipeline().process(prepared);
+  const file = await createPipeline(undefined, resolveMediaUrl).process(
+    prepared,
+  );
   return String(file);
 }
 
 export async function renderMarkdownWithToc(
   markdown: string,
   resolveWikiLink: (slug: string) => string = (slug) => `/posts/${slug}`,
+  resolveMediaUrl?: (url: string) => string,
 ): Promise<RenderedMarkdown> {
   if (!markdown) return { html: "", toc: [] };
   const toc: TocEntry[] = [];
   const prepared = preprocessVideoTags(
     preprocessWikiLinks(markdown, resolveWikiLink),
   );
-  const file = await createPipeline(toc).process(prepared);
+  const file = await createPipeline(toc, resolveMediaUrl).process(prepared);
   return { html: String(file), toc };
 }
 

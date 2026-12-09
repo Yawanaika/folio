@@ -3,6 +3,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { album, photo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import type {
   AlbumDto,
   CreateAlbumInput,
@@ -20,48 +21,50 @@ function isUniqueError(error: unknown): boolean {
   return code === "SQLITE_CONSTRAINT_UNIQUE" || code === "SQLITE_CONSTRAINT";
 }
 
-function toAlbumDto(row: typeof album.$inferSelect): AlbumDto {
-  return {
-    id: row.id,
-    title: row.title,
-    slug: row.slug,
-    description: row.description,
-    cover: row.cover,
-    photoCount: row.photoCount,
-    sortOrder: row.sortOrder,
-    isPublic: row.isPublic,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-function toPhotoDto(
-  row: typeof photo.$inferSelect,
-  albumInfo?: { title: string; slug: string },
-): PhotoDto {
-  return {
-    id: row.id,
-    albumId: row.albumId,
-    ...(albumInfo
-      ? { albumTitle: albumInfo.title, albumSlug: albumInfo.slug }
-      : {}),
-    title: row.title,
-    caption: row.caption,
-    url: row.url,
-    remotePath: row.remotePath,
-    width: row.width,
-    height: row.height,
-    sizeBytes: row.sizeBytes,
-    mime: row.mime,
-    location: row.location,
-    camera: row.camera,
-    takenAt: row.takenAt,
-    sortOrder: row.sortOrder,
-    createdAt: row.createdAt.toISOString(),
-  };
-}
-
 export function createAlbumsService(db: AppDatabase) {
+  function toAlbumDto(row: typeof album.$inferSelect): AlbumDto {
+    const rw = createPublicMediaRewriter(db);
+    return {
+      id: row.id,
+      title: row.title,
+      slug: row.slug,
+      description: row.description,
+      cover: row.cover ? rw(row.cover) : "",
+      photoCount: row.photoCount,
+      sortOrder: row.sortOrder,
+      isPublic: row.isPublic,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  function toPhotoDto(
+    row: typeof photo.$inferSelect,
+    albumInfo?: { title: string; slug: string },
+  ): PhotoDto {
+    const rw = createPublicMediaRewriter(db);
+    return {
+      id: row.id,
+      albumId: row.albumId,
+      ...(albumInfo
+        ? { albumTitle: albumInfo.title, albumSlug: albumInfo.slug }
+        : {}),
+      title: row.title,
+      caption: row.caption,
+      url: rw(row.url),
+      remotePath: row.remotePath,
+      width: row.width,
+      height: row.height,
+      sizeBytes: row.sizeBytes,
+      mime: row.mime,
+      location: row.location,
+      camera: row.camera,
+      takenAt: row.takenAt,
+      sortOrder: row.sortOrder,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
   function syncAlbumCount(
     tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
     albumId: number,

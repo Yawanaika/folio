@@ -6,7 +6,9 @@ import { env } from "@/server/env";
 import { errors } from "@/server/http/errors";
 import {
   IMAGEBED_CHANNELS,
+  imagebedSettingsInput,
   normalizeImagebedBaseUrl,
+  normalizePublicBaseUrl,
   type ImagebedRuntimeConfig,
   type ImagebedSettingsInput,
   type ImagebedSettingsView,
@@ -28,6 +30,9 @@ function loadEnvFallbackConfig(): ImagebedRuntimeConfig | null {
   if (!env.IMAGEBED_BASE_URL || !env.IMAGEBED_API_SECRET) return null;
   return {
     baseUrl: normalizeImagebedBaseUrl(env.IMAGEBED_BASE_URL),
+    publicBaseUrl: env.IMAGEBED_PUBLIC_BASE_URL
+      ? normalizePublicBaseUrl(env.IMAGEBED_PUBLIC_BASE_URL)
+      : "",
     authMode: env.IMAGEBED_AUTH_MODE ?? "token",
     apiSecret: env.IMAGEBED_API_SECRET,
     uploadChannel: parseChannel(env.IMAGEBED_UPLOAD_CHANNEL),
@@ -50,6 +55,7 @@ export function createImagebedService(db: AppDatabase) {
           id: 1,
           enabled: false,
           baseUrl: "",
+          publicBaseUrl: "",
           authMode: "token",
           apiSecretEnc: "",
           uploadChannel: "default",
@@ -69,6 +75,11 @@ export function createImagebedService(db: AppDatabase) {
       return {
         enabled: true,
         baseUrl: row.baseUrl,
+        publicBaseUrl:
+          row.publicBaseUrl ||
+          (env.IMAGEBED_PUBLIC_BASE_URL
+            ? normalizePublicBaseUrl(env.IMAGEBED_PUBLIC_BASE_URL)
+            : ""),
         authMode: row.authMode,
         uploadChannel: parseChannel(row.uploadChannel),
         channelName: row.channelName,
@@ -82,6 +93,7 @@ export function createImagebedService(db: AppDatabase) {
       return {
         enabled: true,
         baseUrl: envFallback.baseUrl,
+        publicBaseUrl: envFallback.publicBaseUrl ?? "",
         authMode: envFallback.authMode,
         uploadChannel: envFallback.uploadChannel,
         channelName: envFallback.channelName,
@@ -94,6 +106,7 @@ export function createImagebedService(db: AppDatabase) {
     return {
       enabled: row.enabled,
       baseUrl: row.baseUrl,
+      publicBaseUrl: row.publicBaseUrl,
       authMode: row.authMode,
       uploadChannel: parseChannel(row.uploadChannel),
       channelName: row.channelName,
@@ -108,7 +121,8 @@ export function createImagebedService(db: AppDatabase) {
       return toView(ensureRow());
     },
 
-    saveSettings(input: ImagebedSettingsInput): ImagebedSettingsView {
+    saveSettings(rawInput: ImagebedSettingsInput): ImagebedSettingsView {
+      const input = imagebedSettingsInput.parse(rawInput);
       const current = ensureRow();
       if (input.clearApiSecret && input.apiSecret) {
         throw errors.validation("清除密钥时不能同时提交新密钥");
@@ -122,6 +136,7 @@ export function createImagebedService(db: AppDatabase) {
 
       const enabled = input.clearApiSecret ? false : input.enabled;
       const baseUrl = normalizeImagebedBaseUrl(input.baseUrl);
+      const publicBaseUrl = normalizePublicBaseUrl(input.publicBaseUrl ?? "");
 
       if (enabled) {
         if (!env.AUTH_SECRET || env.AUTH_SECRET.length < 32) {
@@ -139,6 +154,7 @@ export function createImagebedService(db: AppDatabase) {
         .set({
           enabled,
           baseUrl,
+          publicBaseUrl,
           authMode: input.authMode,
           apiSecretEnc,
           uploadChannel: input.uploadChannel,
@@ -162,6 +178,11 @@ export function createImagebedService(db: AppDatabase) {
         }
         return {
           baseUrl: normalizeImagebedBaseUrl(row.baseUrl),
+          publicBaseUrl: row.publicBaseUrl
+            ? normalizePublicBaseUrl(row.publicBaseUrl)
+            : env.IMAGEBED_PUBLIC_BASE_URL
+              ? normalizePublicBaseUrl(env.IMAGEBED_PUBLIC_BASE_URL)
+              : "",
           authMode: row.authMode,
           apiSecret: decryptImagebedSecret(row.apiSecretEnc),
           uploadChannel: parseChannel(row.uploadChannel),

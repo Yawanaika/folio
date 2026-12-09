@@ -12,7 +12,7 @@ import {
   createCommentInput,
   getCommentsService,
 } from "@/server/modules/comments";
-import { getGithubAuthService } from "@/server/modules/github-auth";
+import { getOAuthService } from "@/server/modules/oauth";
 
 export const dynamic = "force-dynamic";
 
@@ -44,17 +44,22 @@ export async function POST(request: Request) {
       enforceRateLimit(request, rateLimits.comment);
 
       const input = await parseJsonBody(request, createCommentInput);
-      const githubAuth = getGithubAuthService();
-      const [githubUser, admin] = await Promise.all([
-        githubAuth.userFromRequest(request),
+      const oauth = getOAuthService();
+      const commentsService = getCommentsService();
+      const [oauthUser, admin] = await Promise.all([
+        oauth.userFromRequest(request),
         getAdminSession(),
       ]);
-      const result = getCommentsService().createPublic(input, {
+      const moderation = commentsService.getModerationSettings();
+      const hasEnabledOAuth = oauth.listEnabledProviders().length > 0;
+      const requireOAuthAuth = hasEnabledOAuth && !moderation.allowGuestComments;
+
+      const result = commentsService.createPublic(input, {
         visitorKey: buildVisitorKey(request),
         isAdmin: Boolean(admin),
         adminName: admin ? admin.displayName || admin.username : undefined,
-        githubUser,
-        requireGithubAuth: githubAuth.isConfigured(),
+        oauthUser,
+        requireOAuthAuth,
       });
       revalidateComments();
       return Response.json(result, { status: 201 });

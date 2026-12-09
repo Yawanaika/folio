@@ -33,6 +33,7 @@ export const imagebedSetting = sqliteTable("imagebed_setting", {
   id: integer("id").primaryKey(),
   enabled: booleanColumn("enabled", false),
   baseUrl: text("base_url").notNull().default(""),
+  publicBaseUrl: text("public_base_url").notNull().default(""),
   authMode: text("auth_mode")
     .$type<ImagebedAuthMode>()
     .notNull()

@@ -23,6 +23,7 @@ import {
   tag,
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import { computeTextMetrics, extractInternalLinks } from "@/server/markdown";
 import type {
   AdminPostListQuery,
@@ -119,6 +120,8 @@ export function createPostsService(db: AppDatabase) {
       tagsByPost.set(row.postId, list);
     }
 
+    const rewriteMedia = createPublicMediaRewriter(db);
+
     return rows.map((row) => ({
       id: row.id,
       kind: row.kind,
@@ -126,7 +129,7 @@ export function createPostsService(db: AppDatabase) {
       title: row.title,
       slug: row.slug,
       summary: row.summary,
-      cover: row.cover,
+      cover: row.cover ? rewriteMedia(row.cover) : "",
       category:
         row.categoryId !== null
           ? (categoryMap.get(row.categoryId) ?? null)

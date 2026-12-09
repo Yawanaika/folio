@@ -6,6 +6,10 @@ import {
   GITHUB_SESSION_TTL_SECONDS,
   GITHUB_STATE_COOKIE,
   GITHUB_STATE_TTL_SECONDS,
+  OAUTH_COOKIE,
+  OAUTH_SESSION_TTL_SECONDS,
+  OAUTH_STATE_COOKIE,
+  OAUTH_STATE_TTL_SECONDS,
 } from "./constants";
 
 function serializeCookie(
@@ -101,6 +105,46 @@ export function clearGithubStateCookieHeader(): string {
     httpOnly: true,
     sameSite: "Lax",
     path: "/api/auth/github",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function buildOAuthCookieHeader(token: string): string {
+  return serializeCookie(OAUTH_COOKIE, token, {
+    maxAge: OAUTH_SESSION_TTL_SECONDS,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function clearOAuthCookieHeader(): string {
+  return serializeCookie(OAUTH_COOKIE, "", {
+    maxAge: 0,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function buildOAuthStateCookieHeader(token: string): string {
+  return serializeCookie(OAUTH_STATE_COOKIE, token, {
+    maxAge: OAUTH_STATE_TTL_SECONDS,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/api/auth",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function clearOAuthStateCookieHeader(): string {
+  return serializeCookie(OAUTH_STATE_COOKIE, "", {
+    maxAge: 0,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/api/auth",
     secure: env.NODE_ENV === "production",
   });
 }

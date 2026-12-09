@@ -7,6 +7,10 @@ import {
   ADMIN_SESSION_TTL_SECONDS,
   GITHUB_JWT_AUDIENCE,
   GITHUB_SESSION_TTL_SECONDS,
+  OAUTH_JWT_AUDIENCE,
+  OAUTH_SESSION_TTL_SECONDS,
+  OAUTH_STATE_JWT_AUDIENCE,
+  OAUTH_STATE_TTL_SECONDS,
 } from "./constants";
 
 export interface AdminTokenClaims {
@@ -19,6 +23,20 @@ export interface GithubTokenClaims {
   sub: string;
   login: string;
   role: "github";
+}
+
+export interface OAuthTokenClaims {
+  sub: string;
+  provider: string;
+  role: "oauth";
+}
+
+export interface OAuthStateClaims {
+  nonce: string;
+  provider: string;
+  intent: "visitor" | "admin" | "bind_admin";
+  returnTo: string;
+  codeVerifier?: string;
 }
 
 export async function signAdminToken(payload: {
@@ -109,6 +127,107 @@ export async function verifyGithubToken(
       sub: payload.sub,
       login: payload.login,
       role: "github",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function signOAuthToken(payload: {
+  accountId: number;
+  provider: string;
+}): Promise<string> {
+  return new SignJWT({
+    provider: payload.provider,
+    role: "oauth",
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer(ADMIN_JWT_ISSUER)
+    .setAudience(OAUTH_JWT_AUDIENCE)
+    .setSubject(String(payload.accountId))
+    .setIssuedAt()
+    .setExpirationTime(`${OAUTH_SESSION_TTL_SECONDS}s`)
+    .sign(getAuthSecret());
+}
+
+export async function verifyOAuthToken(
+  token: string,
+): Promise<OAuthTokenClaims | null> {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, getAuthSecret(), {
+      algorithms: ["HS256"],
+      issuer: ADMIN_JWT_ISSUER,
+      audience: OAUTH_JWT_AUDIENCE,
+    });
+
+    if (
+      payload.role !== "oauth" ||
+      typeof payload.sub !== "string" ||
+      typeof payload.provider !== "string" ||
+      !payload.sub ||
+      !payload.provider
+    ) {
+      return null;
+    }
+
+    return {
+      sub: payload.sub,
+      provider: payload.provider,
+      role: "oauth",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function signOAuthStateToken(
+  payload: OAuthStateClaims,
+): Promise<string> {
+  return new SignJWT({
+    nonce: payload.nonce,
+    provider: payload.provider,
+    intent: payload.intent,
+    returnTo: payload.returnTo,
+    ...(payload.codeVerifier ? { codeVerifier: payload.codeVerifier } : {}),
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer(ADMIN_JWT_ISSUER)
+    .setAudience(OAUTH_STATE_JWT_AUDIENCE)
+    .setIssuedAt()
+    .setExpirationTime(`${OAUTH_STATE_TTL_SECONDS}s`)
+    .sign(getAuthSecret());
+}
+
+export async function verifyOAuthStateToken(
+  token: string,
+): Promise<OAuthStateClaims | null> {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, getAuthSecret(), {
+      algorithms: ["HS256"],
+      issuer: ADMIN_JWT_ISSUER,
+      audience: OAUTH_STATE_JWT_AUDIENCE,
+    });
+    if (
+      typeof payload.nonce !== "string" ||
+      typeof payload.provider !== "string" ||
+      (payload.intent !== "visitor" &&
+        payload.intent !== "admin" &&
+        payload.intent !== "bind_admin") ||
+      typeof payload.returnTo !== "string"
+    ) {
+      return null;
+    }
+    return {
+      nonce: payload.nonce,
+      provider: payload.provider,
+      intent: payload.intent,
+      returnTo: payload.returnTo,
+      codeVerifier:
+        typeof payload.codeVerifier === "string"
+          ? payload.codeVerifier
+          : undefined,
     };
   } catch {
     return null;

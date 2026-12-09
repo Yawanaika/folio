@@ -33,6 +33,9 @@ export function CommentsAdminClient({
   const [requireApproval, setRequireApproval] = useState(
     initialData.settings.requireApproval,
   );
+  const [allowGuestComments, setAllowGuestComments] = useState(
+    initialData.settings.allowGuestComments,
+  );
   const [statusFilter, setStatusFilter] = useState<"" | CommentStatus>("");
   const [targetFilter, setTargetFilter] = useState<"" | CommentTargetType>("");
   const [replyingId, setReplyingId] = useState<number | null>(null);
@@ -57,25 +60,26 @@ export function CommentsAdminClient({
     setItems(res.items);
     setPendingCount(res.pendingCount);
     setRequireApproval(res.settings.requireApproval);
+    setAllowGuestComments(res.settings.allowGuestComments);
   }
 
-  async function onToggleApprovalMode(checked: boolean) {
+  async function onSaveModerationSettings(next: {
+    requireApproval: boolean;
+    allowGuestComments: boolean;
+  }) {
     setNotice(null);
     try {
-      await adminApi.put("/api/admin/comments/settings", {
-        requireApproval: checked,
-      });
-      setRequireApproval(checked);
+      await adminApi.put("/api/admin/comments/settings", next);
+      setRequireApproval(next.requireApproval);
+      setAllowGuestComments(next.allowGuestComments);
       setNotice({
         type: "ok",
-        text: checked
-          ? "已开启评论先审后发（新评论将进入待审核队列）"
-          : "已关闭先审后发（新评论将直接公开展示）",
+        text: "评论审核与游客开关设置已保存",
       });
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存审核设置失败",
+        text: err instanceof ApiClientError ? err.message : "保存评论设置失败",
       });
     }
   }
@@ -144,14 +148,32 @@ export function CommentsAdminClient({
           </p>
         </div>
         <div className="admin-actions">
-          <Link href="/admin/settings#github-oauth" className="admin-btn admin-btn-sm">
-            GitHub 登录设置
+          <Link href="/admin/settings#oauth" className="admin-btn admin-btn-sm">
+            第三方登录设置
           </Link>
           <label className="admin-checkbox">
             <input
               type="checkbox"
+              checked={allowGuestComments}
+              onChange={(e) =>
+                void onSaveModerationSettings({
+                  requireApproval,
+                  allowGuestComments: e.target.checked,
+                })
+              }
+            />
+            <span>允许匿名/表单游客评论</span>
+          </label>
+          <label className="admin-checkbox">
+            <input
+              type="checkbox"
               checked={requireApproval}
-              onChange={(e) => void onToggleApprovalMode(e.target.checked)}
+              onChange={(e) =>
+                void onSaveModerationSettings({
+                  requireApproval: e.target.checked,
+                  allowGuestComments,
+                })
+              }
             />
             <span>开启先审后发</span>
           </label>

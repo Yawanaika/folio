@@ -3,6 +3,7 @@ import { and, asc, count, desc, eq, isNull, or } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { musicPlaylist, musicTrack, siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import {
   DEFAULT_MUSIC_CONFIG,
   musicConfigSchema,
@@ -31,44 +32,6 @@ function slugifyPlaylist(raw: string): string {
   return base || `playlist-${Date.now().toString(36)}`;
 }
 
-function toTrackDto(row: typeof musicTrack.$inferSelect): MusicTrackDto {
-  return {
-    id: row.id,
-    playlistId: row.playlistId ?? null,
-    title: row.title,
-    artist: row.artist,
-    album: row.album,
-    cover: row.cover,
-    audioUrl: row.audioUrl,
-    durationSeconds: row.durationSeconds,
-    sortOrder: row.sortOrder,
-    isVisible: row.isVisible,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-function toPlaylistDto(
-  row: typeof musicPlaylist.$inferSelect,
-  trackCount: number,
-): MusicPlaylistDto {
-  return {
-    id: row.id,
-    title: row.title,
-    slug: row.slug,
-    description: row.description,
-    cover: row.cover,
-    sourceMode: row.sourceMode,
-    neteasePlaylistId: row.neteasePlaylistId,
-    neteaseSongIds: row.neteaseSongIds,
-    sortOrder: row.sortOrder,
-    isVisible: row.isVisible,
-    trackCount,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
 function toPublicSummary(pl: MusicPlaylistDto): PublicPlaylistSummary {
   return {
     id: pl.id,
@@ -82,6 +45,46 @@ function toPublicSummary(pl: MusicPlaylistDto): PublicPlaylistSummary {
 }
 
 export function createMusicService(db: AppDatabase) {
+  function toTrackDto(row: typeof musicTrack.$inferSelect): MusicTrackDto {
+    const rw = createPublicMediaRewriter(db);
+    return {
+      id: row.id,
+      playlistId: row.playlistId ?? null,
+      title: row.title,
+      artist: row.artist,
+      album: row.album,
+      cover: row.cover ? rw(row.cover) : "",
+      audioUrl: rw(row.audioUrl),
+      durationSeconds: row.durationSeconds,
+      sortOrder: row.sortOrder,
+      isVisible: row.isVisible,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  function toPlaylistDto(
+    row: typeof musicPlaylist.$inferSelect,
+    trackCount: number,
+  ): MusicPlaylistDto {
+    const rw = createPublicMediaRewriter(db);
+    return {
+      id: row.id,
+      title: row.title,
+      slug: row.slug,
+      description: row.description,
+      cover: row.cover ? rw(row.cover) : "",
+      sourceMode: row.sourceMode,
+      neteasePlaylistId: row.neteasePlaylistId,
+      neteaseSongIds: row.neteaseSongIds,
+      sortOrder: row.sortOrder,
+      isVisible: row.isVisible,
+      trackCount,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
   function readLegacyConfig(): MusicConfig {
     const row = db
       .select()

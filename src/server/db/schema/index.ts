@@ -12,4 +12,5 @@ export * from "./project";
 export * from "./bookmark";
 export * from "./memo";
 export * from "./github-user";
+export * from "./oauth-account";
 export * from "./comment";

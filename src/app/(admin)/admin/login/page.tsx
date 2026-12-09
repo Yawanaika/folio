@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { getAdminSession } from "@/server/auth/guard";
+import { getOAuthService, type OAuthPublicProviderInfo } from "@/server/modules/oauth";
 import { getSettingsService } from "@/server/modules/settings";
 import {
   DEFAULT_HERO_SIGNATURE,
@@ -26,6 +27,14 @@ function loadAdminBrand(): { title: string; signature: HeroSignatureConfig } {
   }
 }
 
+function loadEnabledOAuthProviders(): OAuthPublicProviderInfo[] {
+  try {
+    return getOAuthService().listEnabledProviders();
+  } catch {
+    return [];
+  }
+}
+
 export default async function AdminLoginPage() {
   const session = await getAdminSession();
   if (session) {
@@ -33,6 +42,7 @@ export default async function AdminLoginPage() {
   }
 
   const brand = loadAdminBrand();
+  const enabledProviders = loadEnabledOAuthProviders();
   const brandStrokeWidth = Number(
     Math.max(brand.signature.strokeWidth, 3.6).toFixed(2),
   );
@@ -77,7 +87,7 @@ export default async function AdminLoginPage() {
             请验证管理员身份以进入写作与内容管理台
           </p>
         </div>
-        <LoginForm />
+        <LoginForm providers={enabledProviders} />
       </div>
       <Link href="/" className="admin-login-back">
         ← 返回前台书房

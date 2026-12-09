@@ -3,6 +3,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { bookmark } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import type {
   BookmarkCategorySummary,
   BookmarkDto,
@@ -21,25 +22,26 @@ function splitTagList(raw: string): string[] {
   ].slice(0, 12);
 }
 
-function toDto(row: typeof bookmark.$inferSelect): BookmarkDto {
-  return {
-    id: row.id,
-    title: row.title,
-    url: row.url,
-    description: row.description,
-    category: row.category,
-    icon: row.icon,
-    tags: row.tags,
-    tagList: splitTagList(row.tags),
-    isFeatured: row.isFeatured,
-    sortOrder: row.sortOrder,
-    isVisible: row.isVisible,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
 export function createBookmarksService(db: AppDatabase) {
+  function toDto(row: typeof bookmark.$inferSelect): BookmarkDto {
+    const rw = createPublicMediaRewriter(db);
+    return {
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      description: row.description,
+      category: row.category,
+      icon: row.icon ? rw(row.icon) : "",
+      tags: row.tags,
+      tagList: splitTagList(row.tags),
+      isFeatured: row.isFeatured,
+      sortOrder: row.sortOrder,
+      isVisible: row.isVisible,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
   return {
     listAdmin(): BookmarkDto[] {
       return db

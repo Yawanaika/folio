@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { CommentStatus, CommentTargetType } from "@/server/db/schema";
+import type {
+  CommentStatus,
+  CommentTargetType,
+  OAuthProviderKey,
+} from "@/server/db/schema";
 
 export const commentTargetTypeSchema = z.enum([
   "guestbook",
@@ -66,6 +70,7 @@ export const updateCommentStatusInput = z.object({
 
 export const commentModerationSettingsSchema = z.object({
   requireApproval: z.boolean().default(false),
+  allowGuestComments: z.boolean().default(true),
 });
 
 export type CreateCommentInput = z.infer<typeof createCommentInput>;
@@ -83,6 +88,8 @@ export interface PublicCommentDto {
   authorName: string;
   authorUrl: string;
   authorAvatar: string;
+  authorProvider: OAuthProviderKey | "";
+  authorProfileUrl: string;
   avatarHash: string;
   content: string;
   isAdmin: boolean;
@@ -100,6 +107,8 @@ export interface AdminCommentDto {
   authorName: string;
   authorEmail: string;
   authorUrl: string;
+  authorProvider: OAuthProviderKey | "";
+  authorProfileUrl: string;
   content: string;
   status: CommentStatus;
   isAdmin: boolean;

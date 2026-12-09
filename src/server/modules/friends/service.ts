@@ -3,28 +3,30 @@ import { asc, desc, eq } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { friendLink } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import type {
   CreateFriendInput,
   FriendLinkDto,
   UpdateFriendInput,
 } from "./contracts";
 
-function toDto(row: typeof friendLink.$inferSelect): FriendLinkDto {
-  return {
-    id: row.id,
-    name: row.name,
-    url: row.url,
-    avatar: row.avatar,
-    description: row.description,
-    category: row.category,
-    sortOrder: row.sortOrder,
-    isVisible: row.isVisible,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
 export function createFriendsService(db: AppDatabase) {
+  function toDto(row: typeof friendLink.$inferSelect): FriendLinkDto {
+    const rw = createPublicMediaRewriter(db);
+    return {
+      id: row.id,
+      name: row.name,
+      url: row.url,
+      avatar: row.avatar ? rw(row.avatar) : "",
+      description: row.description,
+      category: row.category,
+      sortOrder: row.sortOrder,
+      isVisible: row.isVisible,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
   return {
     listPublic(): FriendLinkDto[] {
       return db

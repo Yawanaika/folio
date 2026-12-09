@@ -3,6 +3,7 @@ import { asc } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import {
   DEFAULT_HOME_HERO,
   DEFAULT_NAV_TABS,
@@ -105,14 +106,19 @@ export function createSettingsService(db: AppDatabase) {
         return typeof val === "string" && val.trim() ? val.trim() : fallback;
       };
 
+      const rewriteMedia = createPublicMediaRewriter(db);
       const title = str("site.title", "Folio");
       const tabTitle = str("site.tabTitle", title);
-      const favicon = normalizeSiteAssetUrl(map.get("site.favicon"));
-      const ogImage = normalizeSiteAssetUrl(map.get("site.ogImage"));
+      const favicon = rewriteMedia(normalizeSiteAssetUrl(map.get("site.favicon")));
+      const ogImage = rewriteMedia(normalizeSiteAssetUrl(map.get("site.ogImage")));
       const twitterCard = parseTwitterCard(map.get("site.twitterCard"));
       const twitterHandle = normalizeTwitterHandle(map.get("site.twitterHandle"));
       const navTabs = parseNavTabs(map.get("site.navTabs"));
-      const hero = parseHomeHero(map.get("site.hero"));
+      const rawHero = parseHomeHero(map.get("site.hero"));
+      const hero: HomeHeroConfig = {
+        ...rawHero,
+        avatar: rawHero.avatar ? rewriteMedia(rawHero.avatar) : "",
+      };
 
       const extra: Record<string, unknown> = {};
       for (const [k, v] of map.entries()) {

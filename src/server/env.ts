@@ -32,6 +32,7 @@ const envSchema = z.object({
 
   // Optional CloudFlare-ImgBed fallback defaults
   IMAGEBED_BASE_URL: optionalUrl,
+  IMAGEBED_PUBLIC_BASE_URL: optionalString,
   IMAGEBED_AUTH_MODE: z.preprocess(
     (value) =>
       typeof value === "string" && value.trim() === "" ? undefined : value,

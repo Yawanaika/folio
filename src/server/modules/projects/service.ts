@@ -3,6 +3,7 @@ import { and, asc, desc, eq, ne } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { project } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import {
   PROJECT_STATUSES,
   splitTechStack,
@@ -28,29 +29,30 @@ function slugifyTitle(title: string): string {
   return `project-${Date.now().toString(36)}`;
 }
 
-function toDto(row: typeof project.$inferSelect): ProjectDto {
-  return {
-    id: row.id,
-    title: row.title,
-    slug: row.slug,
-    tagline: row.tagline,
-    description: row.description,
-    cover: row.cover,
-    repoUrl: row.repoUrl,
-    demoUrl: row.demoUrl,
-    techStack: row.techStack,
-    techTags: splitTechStack(row.techStack),
-    status: safeStatus(row.status),
-    period: row.period,
-    isFeatured: row.isFeatured,
-    sortOrder: row.sortOrder,
-    isVisible: row.isVisible,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
 export function createProjectsService(db: AppDatabase) {
+  function toDto(row: typeof project.$inferSelect): ProjectDto {
+    const rw = createPublicMediaRewriter(db);
+    return {
+      id: row.id,
+      title: row.title,
+      slug: row.slug,
+      tagline: row.tagline,
+      description: row.description,
+      cover: row.cover ? rw(row.cover) : "",
+      repoUrl: row.repoUrl,
+      demoUrl: row.demoUrl,
+      techStack: row.techStack,
+      techTags: splitTechStack(row.techStack),
+      status: safeStatus(row.status),
+      period: row.period,
+      isFeatured: row.isFeatured,
+      sortOrder: row.sortOrder,
+      isVisible: row.isVisible,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
   function resolveUniqueSlug(
     requestedSlug: string,
     title: string,

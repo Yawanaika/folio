@@ -6,14 +6,17 @@ import {
   album,
   comment,
   memo,
+  oauthAccount,
   photo,
   post,
   siteSetting,
   type CommentStatus,
   type CommentTargetType,
+  type OAuthProviderKey,
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import type { GithubPublicUser } from "@/server/modules/github-auth/contracts";
+import type { OAuthPublicUser } from "@/server/modules/oauth/contracts";
 import {
   commentModerationSettingsSchema,
   type AdminCommentDto,
@@ -30,6 +33,19 @@ function hashEmail(email: string): string {
   const clean = email.trim().toLowerCase();
   if (!clean) return "";
   return crypto.createHash("sha256").update(clean).digest("hex").slice(0, 16);
+}
+
+function normalizeProvider(raw: string): OAuthProviderKey | "" {
+  if (
+    raw === "github" ||
+    raw === "google" ||
+    raw === "x" ||
+    raw === "telegram" ||
+    raw === "linuxdo"
+  ) {
+    return raw;
+  }
+  return "";
 }
 
 export function createCommentsService(db: AppDatabase) {
@@ -97,15 +113,21 @@ export function createCommentsService(db: AppDatabase) {
         .from(siteSetting)
         .where(eq(siteSetting.key, COMMENT_SETTINGS_KEY))
         .get();
-      if (!row) return { requireApproval: false };
+      if (!row) return { requireApproval: false, allowGuestComments: true };
       const parsed = commentModerationSettingsSchema.safeParse(row.valueJson);
-      return parsed.success ? parsed.data : { requireApproval: false };
+      return parsed.success
+        ? parsed.data
+        : { requireApproval: false, allowGuestComments: true };
     },
 
     saveModerationSettings(
-      input: CommentModerationSettings,
+      input: Partial<CommentModerationSettings>,
     ): CommentModerationSettings {
-      const parsed = commentModerationSettingsSchema.parse(input);
+      const current = this.getModerationSettings();
+      const parsed = commentModerationSettingsSchema.parse({
+        ...current,
+        ...input,
+      });
       const now = new Date();
       db.insert(siteSetting)
         .values({ key: COMMENT_SETTINGS_KEY, valueJson: parsed, updatedAt: now })
@@ -147,6 +169,8 @@ export function createCommentsService(db: AppDatabase) {
           authorName: row.authorName,
           authorUrl: row.authorUrl,
           authorAvatar: row.authorAvatar,
+          authorProvider: normalizeProvider(row.authorProvider),
+          authorProfileUrl: row.authorProfileUrl,
           avatarHash: row.avatarHash,
           content: row.content,
           isAdmin: row.isAdmin,
@@ -180,7 +204,9 @@ export function createCommentsService(db: AppDatabase) {
         visitorKey: string;
         isAdmin?: boolean;
         adminName?: string;
+        oauthUser?: OAuthPublicUser | null;
         githubUser?: GithubPublicUser | null;
+        requireOAuthAuth?: boolean;
         requireGithubAuth?: boolean;
       },
     ): { comment: PublicCommentDto; status: CommentStatus } {
@@ -188,20 +214,46 @@ export function createCommentsService(db: AppDatabase) {
         input.targetType === "guestbook" ? 0 : input.targetId;
       assertTargetExists(input.targetType, normalizedTargetId);
 
-      // Resolve commenter identity: GitHub user > Admin > Guest
+      // Resolve commenter identity: Unified OAuth user > Legacy GitHub user > Admin > Guest
       let authorName = "";
       let authorEmail = "";
       let authorUrl = "";
       let authorAvatar = "";
+      let authorProvider: OAuthProviderKey | "" = "";
+      let authorProfileUrl = "";
       let githubUserId: number | null = null;
+      let oauthAccountId: number | null = null;
 
-      if (context.githubUser) {
+      if (context.oauthUser) {
+        authorName = (
+          context.oauthUser.displayName ||
+          context.oauthUser.username ||
+          "访客"
+        ).slice(0, 40);
+        authorProfileUrl = context.oauthUser.profileUrl;
+        authorUrl = input.authorUrl || context.oauthUser.profileUrl;
+        authorAvatar = context.oauthUser.avatar;
+        authorProvider = context.oauthUser.provider;
+        const accountRow = db
+          .select({ id: oauthAccount.id, email: oauthAccount.email })
+          .from(oauthAccount)
+          .where(eq(oauthAccount.id, context.oauthUser.id))
+          .get();
+        if (accountRow) {
+          oauthAccountId = accountRow.id;
+          authorEmail = accountRow.email || input.authorEmail;
+        } else {
+          authorEmail = input.authorEmail;
+        }
+      } else if (context.githubUser) {
         authorName = (
           context.githubUser.name ||
           context.githubUser.login
         ).slice(0, 40);
         authorUrl = context.githubUser.profileUrl;
         authorAvatar = context.githubUser.avatar;
+        authorProvider = "github";
+        authorProfileUrl = context.githubUser.profileUrl;
         githubUserId = context.githubUser.id;
       } else if (context.isAdmin) {
         authorName = (
@@ -212,6 +264,9 @@ export function createCommentsService(db: AppDatabase) {
         authorEmail = input.authorEmail;
         authorUrl = input.authorUrl;
       } else {
+        if (context.requireOAuthAuth) {
+          throw errors.unauthorized("请先使用第三方账号登录后再发表评论");
+        }
         if (context.requireGithubAuth) {
           throw errors.unauthorized("请先使用 GitHub 登录后再发表评论");
         }
@@ -261,6 +316,9 @@ export function createCommentsService(db: AppDatabase) {
           targetId: normalizedTargetId,
           parentId,
           githubUserId,
+          oauthAccountId,
+          authorProvider,
+          authorProfileUrl,
           authorName,
           authorEmail,
           authorUrl,
@@ -291,6 +349,8 @@ export function createCommentsService(db: AppDatabase) {
           authorName: created.authorName,
           authorUrl: created.authorUrl,
           authorAvatar: created.authorAvatar,
+          authorProvider: normalizeProvider(created.authorProvider),
+          authorProfileUrl: created.authorProfileUrl,
           avatarHash: created.avatarHash,
           content: created.content,
           isAdmin: created.isAdmin,
@@ -425,6 +485,8 @@ export function createCommentsService(db: AppDatabase) {
           authorName: row.authorName,
           authorEmail: row.authorEmail,
           authorUrl: row.authorUrl,
+          authorProvider: normalizeProvider(row.authorProvider),
+          authorProfileUrl: row.authorProfileUrl,
           content: row.content,
           status: row.status,
           isAdmin: row.isAdmin,
@@ -513,6 +575,8 @@ export function createCommentsService(db: AppDatabase) {
         authorName: created.authorName,
         authorUrl: created.authorUrl,
         authorAvatar: created.authorAvatar,
+        authorProvider: "",
+        authorProfileUrl: "",
         avatarHash: created.avatarHash,
         content: created.content,
         isAdmin: created.isAdmin,

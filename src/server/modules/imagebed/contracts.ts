@@ -18,6 +18,7 @@ export const IMAGEBED_FOLDER_MAX = 120;
 export interface ImagebedSettingsView {
   enabled: boolean;
   baseUrl: string;
+  publicBaseUrl: string;
   authMode: ImagebedAuthMode;
   uploadChannel: ImagebedUploadChannel;
   channelName: string;
@@ -28,6 +29,7 @@ export interface ImagebedSettingsView {
 
 export interface ImagebedRuntimeConfig {
   baseUrl: string;
+  publicBaseUrl?: string;
   authMode: ImagebedAuthMode;
   apiSecret: string;
   uploadChannel: ImagebedUploadChannel;
@@ -95,6 +97,65 @@ const baseUrlSchema = z
     }
   });
 
+/**
+ * Normalizes the optional public media base URL / same-origin proxy path prefix.
+ * Accepts either a relative path prefix (e.g. `/m` or `/media`) or an absolute
+ * `http(s)://` URL prefix (e.g. `https://blog.example.com/m`).
+ */
+export function normalizePublicBaseUrl(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (trimmed.length > IMAGEBED_BASE_URL_MAX) {
+    throw new Error("对外媒体前缀过长");
+  }
+
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//")) {
+      throw new Error("相对前缀不能以 // 开头");
+    }
+    if (trimmed.includes("?") || trimmed.includes("#") || trimmed.includes("..")) {
+      throw new Error("相对前缀不能包含查询参数、锚点或 ..");
+    }
+    const cleaned = trimmed.replace(/\/+$/, "");
+    if (!cleaned || !/^\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(cleaned)) {
+      throw new Error("相对前缀仅支持字母、数字、连字符、下划线和 / 分段，例如 /m");
+    }
+    return cleaned;
+  }
+
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new Error("对外媒体前缀必须是 / 相对路径（如 /m）或完整的 HTTP(S) URL");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new Error("对外媒体前缀仅支持 HTTP(S) 或 / 相对路径");
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error("对外媒体前缀不能包含认证信息、查询参数或锚点");
+  }
+  url.pathname = url.pathname.replace(/\/+$/, "");
+  return url.toString().replace(/\/$/, "");
+}
+
+const publicBaseUrlSchema = z
+  .string()
+  .trim()
+  .max(IMAGEBED_BASE_URL_MAX)
+  .optional()
+  .default("")
+  .superRefine((value, ctx) => {
+    try {
+      normalizePublicBaseUrl(value);
+    } catch (error) {
+      ctx.addIssue({
+        code: "custom",
+        message: error instanceof Error ? error.message : "对外媒体前缀无效",
+      });
+    }
+  });
+
 const uploadFolderSchema = z
   .string()
   .trim()
@@ -108,6 +169,7 @@ const uploadFolderSchema = z
 export const imagebedSettingsInput = z.object({
   enabled: z.boolean().default(false),
   baseUrl: baseUrlSchema,
+  publicBaseUrl: publicBaseUrlSchema,
   authMode: z.enum(["token", "authCode"]).default("token"),
   apiSecret: z.string().trim().max(4096, "密钥过长").default(""),
   clearApiSecret: z.boolean().default(false),
@@ -116,4 +178,4 @@ export const imagebedSettingsInput = z.object({
   uploadFolder: uploadFolderSchema,
 });
 
-export type ImagebedSettingsInput = z.infer<typeof imagebedSettingsInput>;
+export type ImagebedSettingsInput = z.input<typeof imagebedSettingsInput>;

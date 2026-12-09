@@ -137,6 +137,21 @@ describe("media service + sharp image validation", () => {
       await expect(
         mediaService.uploadMedia(Buffer.from("not a valid media file")),
       ).rejects.toThrow();
+
+      // Same-origin publicBaseUrl ("/m") rewrites newly uploaded & existing media URLs
+      imagebed.saveSettings({
+        enabled: true,
+        baseUrl: "https://img.example.com",
+        publicBaseUrl: "/m",
+        authMode: "token",
+        apiSecret: "",
+        clearApiSecret: false,
+        uploadChannel: "cfr2",
+        channelName: "",
+        uploadFolder: "folio",
+      });
+      const rewrittenList = mediaService.list({ page: 1, size: 10 });
+      expect(rewrittenList.items.every((item) => item.url.startsWith("/m/folio/"))).toBe(true);
     } finally {
       sqlite.close();
     }

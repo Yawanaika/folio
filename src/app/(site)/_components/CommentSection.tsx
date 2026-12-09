@@ -1,20 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  getProviderDisplayName,
+  OAuthProviderIcon,
+} from "@/components/OAuthProviderIcons";
+import { TelegramLoginButton } from "@/components/TelegramLoginButton";
 import type { CommentTargetType } from "@/server/db/schema";
 import type {
   CommentListResult,
   PublicCommentDto,
 } from "@/server/modules/comments/contracts";
 import type {
-  GithubAuthStatusResponse,
-  GithubPublicUser,
-} from "@/server/modules/github-auth/contracts";
+  OAuthPublicProviderInfo,
+  OAuthPublicUser,
+  OAuthStatusResponse,
+} from "@/server/modules/oauth/contracts";
 import { formatEditorialDate } from "./format";
 
 const AUTHOR_STORAGE_KEY = "folio-comment-author";
-const GITHUB_USER_CACHE_KEY = "folio_github_user";
-const GITHUB_REDIRECT_KEY = "folio_github_redirect";
 
 interface SavedAuthor {
   name: string;
@@ -51,18 +55,9 @@ function formatCommentTime(iso: string): string {
   return `${y}.${m}.${day} ${hh}:${mm}`;
 }
 
-function GithubMarkIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
-    </svg>
-  );
+function currentReturnTo(): string {
+  if (typeof window === "undefined") return "/";
+  return `${window.location.pathname}${window.location.search}${window.location.hash}`;
 }
 
 export interface CommentSectionProps {
@@ -91,16 +86,18 @@ export function CommentSection({
   const [total, setTotal] = useState<number>(initialData?.total ?? 0);
   const [loading, setLoading] = useState(!initialData);
 
-  // Auth status (GitHub OAuth & Admin session)
+  // Unified OAuth & Admin auth status
   const [authLoaded, setAuthLoaded] = useState(false);
-  const [githubConfigured, setGithubConfigured] = useState(false);
-  const [githubUser, setGithubUser] = useState<GithubPublicUser | null>(null);
+  const [providers, setProviders] = useState<OAuthPublicProviderInfo[]>([]);
+  const [allowGuestComments, setAllowGuestComments] = useState(true);
+  const [oauthUser, setOauthUser] = useState<OAuthPublicUser | null>(null);
   const [adminUser, setAdminUser] = useState<{
+    id: number;
     displayName: string;
     username: string;
   } | null>(null);
 
-  // Fallback guest fields (only shown when GitHub OAuth is not configured)
+  // Guest form fields
   const [authorName, setAuthorName] = useState("");
   const [authorEmail, setAuthorEmail] = useState("");
   const [authorUrl, setAuthorUrl] = useState("");
@@ -117,43 +114,45 @@ export function CommentSection({
     text: string;
   } | null>(null);
 
-  // Hydrate GitHub/Admin auth status + guest fallback author
-  useEffect(() => {
-    let cancelled = false;
-    void fetch("/api/auth/github/me", { credentials: "same-origin" })
-      .then((res) => (res.ok ? (res.json() as Promise<GithubAuthStatusResponse>) : null))
-      .then((data) => {
-        if (cancelled) return;
-        if (data) {
-          setGithubConfigured(Boolean(data.configured));
-          setGithubUser(data.user ?? null);
-          setAdminUser(data.adminUser ?? null);
-          try {
-            if (data.user) {
-              window.localStorage.setItem(
-                GITHUB_USER_CACHE_KEY,
-                JSON.stringify(data.user),
-              );
-            } else {
-              window.localStorage.removeItem(GITHUB_USER_CACHE_KEY);
-            }
-          } catch {
-            // Ignore storage errors
-          }
-        }
-        const saved = readSavedAuthor();
-        if (saved.name) setAuthorName(saved.name);
-        if (saved.email) setAuthorEmail(saved.email);
-        if (saved.url) setAuthorUrl(saved.url);
-        setAuthLoaded(true);
-      })
-      .catch(() => {
-        if (!cancelled) setAuthLoaded(true);
+  const fetchAuthStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/oauth/status", {
+        credentials: "same-origin",
       });
-    return () => {
-      cancelled = true;
-    };
+      if (!res.ok) return;
+      const data = (await res.json()) as OAuthStatusResponse;
+      setProviders(data.providers ?? []);
+      setAllowGuestComments(data.allowGuestComments !== false);
+      setOauthUser(data.user ?? null);
+      setAdminUser(data.adminUser ?? null);
+    } finally {
+      setAuthLoaded(true);
+    }
   }, []);
+
+  useEffect(() => {
+    const saved = readSavedAuthor();
+    if (saved.name) setAuthorName(saved.name);
+    if (saved.email) setAuthorEmail(saved.email);
+    if (saved.url) setAuthorUrl(saved.url);
+
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const oauthError = params.get("oauth_error");
+      if (oauthError) {
+        setFeedback({ type: "error", text: oauthError });
+        params.delete("oauth_error");
+        const next = params.toString();
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${next ? `?${next}` : ""}${window.location.hash}`,
+        );
+      }
+    }
+
+    void fetchAuthStatus();
+  }, [fetchAuthStatus]);
 
   const fetchComments = useCallback(async () => {
     try {
@@ -202,35 +201,23 @@ export function CommentSection({
     };
   }, [initialData, onCountChange, targetId, targetType]);
 
-  function rememberGithubRedirect() {
-    try {
-      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      window.sessionStorage.setItem(GITHUB_REDIRECT_KEY, current);
-    } catch {
-      // Ignore storage errors
-    }
-  }
-
-  async function handleGithubLogout() {
+  async function handleOAuthLogout() {
     setLoggingOut(true);
     try {
-      await fetch("/api/auth/github/logout", {
+      await fetch("/api/auth/oauth/logout", {
         method: "POST",
         credentials: "same-origin",
       });
-      try {
-        window.localStorage.removeItem(GITHUB_USER_CACHE_KEY);
-      } catch {
-        // Ignore storage errors
-      }
-      setGithubUser(null);
+      setOauthUser(null);
     } finally {
       setLoggingOut(false);
     }
   }
 
-  const isSignedIn = Boolean(githubUser || adminUser);
-  const needsGithubLogin = authLoaded && githubConfigured && !isSignedIn;
+  const isSignedIn = Boolean(oauthUser || adminUser);
+  const hasEnabledOAuth = providers.length > 0;
+  const mustLoginToComment =
+    authLoaded && hasEnabledOAuth && !allowGuestComments && !isSignedIn;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -239,7 +226,7 @@ export function CommentSection({
       setFeedback({ type: "error", text: "请先输入评论内容" });
       return;
     }
-    if (!isSignedIn && !githubConfigured && !authorName.trim()) {
+    if (!isSignedIn && !authorName.trim()) {
       setFeedback({ type: "error", text: "请填写昵称" });
       return;
     }
@@ -278,7 +265,7 @@ export function CommentSection({
         return;
       }
 
-      if (!isSignedIn && !githubConfigured) {
+      if (!isSignedIn) {
         try {
           window.localStorage.setItem(
             AUTHOR_STORAGE_KEY,
@@ -317,8 +304,51 @@ export function CommentSection({
     }
   }
 
+  function renderProviderLoginButtons(compactStyle = false) {
+    const returnTo = currentReturnTo();
+    return (
+      <div className={`comment-oauth-buttons${compactStyle ? " is-compact" : ""}`}>
+        {providers.map((item) =>
+          item.provider === "telegram" && item.telegramBotUsername ? (
+            <TelegramLoginButton
+              key={item.provider}
+              botUsername={item.telegramBotUsername}
+              intent="visitor"
+              returnTo={returnTo}
+              label={item.label}
+              className="comment-oauth-btn"
+              onSuccess={() => {
+                setFeedback({ type: "ok", text: "已通过 Telegram 登录" });
+                void fetchAuthStatus();
+              }}
+              onError={(msg) => setFeedback({ type: "error", text: msg })}
+            />
+          ) : (
+            <a
+              key={item.provider}
+              href={`/api/auth/oauth/${item.provider}/login?intent=visitor&returnTo=${encodeURIComponent(returnTo)}`}
+              className="comment-oauth-btn"
+            >
+              <OAuthProviderIcon provider={item.provider} size={14} />
+              <span>{item.label}</span>
+            </a>
+          ),
+        )}
+      </div>
+    );
+  }
+
   function renderItem(item: PublicCommentDto, isReply = false) {
     const initial = item.authorName.trim().slice(0, 1).toUpperCase() || "访";
+    const providerLabel = item.authorProvider
+      ? getProviderDisplayName(item.authorProvider)
+      : "";
+    const profileHref = item.authorProfileUrl || "";
+    const nameHref =
+      item.authorUrl && item.authorUrl !== profileHref
+        ? item.authorUrl
+        : profileHref;
+
     return (
       <li
         key={item.id}
@@ -335,24 +365,51 @@ export function CommentSection({
         <div className="comment-body">
           <div className="comment-meta">
             <span className="comment-author">
-              {item.authorUrl ? (
+              {nameHref ? (
                 <a
-                  href={item.authorUrl}
+                  href={nameHref}
                   target="_blank"
-                  rel="noopener noreferrer"
+                  rel="noopener noreferrer nofollow"
                 >
-                  {item.authorName} ↗
+                  {item.authorName}
                 </a>
               ) : (
                 item.authorName
               )}
             </span>
+
+            {item.authorProvider ? (
+              profileHref ? (
+                <a
+                  href={profileHref}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  className="comment-provider-badge is-link"
+                  title={`打开 ${item.authorName} 的 ${providerLabel} 主页`}
+                >
+                  <OAuthProviderIcon provider={item.authorProvider} size={11} />
+                  <span>{providerLabel}</span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+              ) : (
+                <span
+                  className="comment-provider-badge"
+                  title={`通过 ${providerLabel} 登录`}
+                >
+                  <OAuthProviderIcon provider={item.authorProvider} size={11} />
+                  <span>{providerLabel}</span>
+                </span>
+              )
+            ) : null}
+
             {item.isAdmin ? (
               <span className="comment-admin-badge">博主</span>
             ) : null}
+
             <time className="comment-time" dateTime={item.createdAt}>
               {formatCommentTime(item.createdAt)}
             </time>
+
             <button
               type="button"
               className="comment-reply-trigger"
@@ -392,24 +449,22 @@ export function CommentSection({
         </div>
       )}
 
-      {needsGithubLogin ? (
+      {mustLoginToComment ? (
         <div className="comment-login-gate">
           <div className="comment-login-copy">
             <p className="comment-login-title">
-              使用 GitHub 登录即可直接{targetType === "guestbook" ? "留言" : "评论"}
+              登录后即可{targetType === "guestbook" ? "留言" : "发表评论"}
             </p>
             <p className="comment-login-desc">
-              一次登录全站通用（留言板、文章、碎碎念与照片墙），自动带入头像与主页，无需每次填写资料。
+              选择任一平台快捷授权，自动带入头像、昵称与个人主页。
             </p>
+            {feedback?.type === "error" ? (
+              <p className="comment-feedback-err" style={{ marginTop: 6 }}>
+                {feedback.text}
+              </p>
+            ) : null}
           </div>
-          <a
-            href="/api/auth/github/login"
-            className="comment-github-btn"
-            onClick={rememberGithubRedirect}
-          >
-            <GithubMarkIcon />
-            <span>使用 GitHub 登录</span>
-          </a>
+          {renderProviderLoginButtons()}
         </div>
       ) : (
         <form className="comment-form" onSubmit={onSubmit}>
@@ -426,23 +481,29 @@ export function CommentSection({
             </div>
           ) : null}
 
-          {githubUser ? (
+          {oauthUser ? (
             <div className="comment-identity-bar">
               <div className="comment-identity-user">
                 <span className="comment-identity-avatar">
-                  {githubUser.avatar ? (
+                  {oauthUser.avatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={githubUser.avatar} alt={githubUser.login} />
+                    <img src={oauthUser.avatar} alt={oauthUser.displayName} />
                   ) : (
-                    githubUser.login.slice(0, 1).toUpperCase()
+                    oauthUser.displayName.slice(0, 1).toUpperCase()
                   )}
                 </span>
                 <span className="comment-identity-name">
-                  {githubUser.name || githubUser.login}
+                  {oauthUser.displayName}
                 </span>
-                <span className="comment-identity-handle">
-                  @{githubUser.login}
+                <span className="comment-provider-badge">
+                  <OAuthProviderIcon provider={oauthUser.provider} size={11} />
+                  <span>{getProviderDisplayName(oauthUser.provider)}</span>
                 </span>
+                {oauthUser.username ? (
+                  <span className="comment-identity-handle">
+                    @{oauthUser.username}
+                  </span>
+                ) : null}
                 {adminUser ? (
                   <span className="comment-admin-badge">博主</span>
                 ) : null}
@@ -451,7 +512,7 @@ export function CommentSection({
                 type="button"
                 className="comment-logout-btn"
                 disabled={loggingOut}
-                onClick={() => void handleGithubLogout()}
+                onClick={() => void handleOAuthLogout()}
               >
                 {loggingOut ? "退出中…" : "退出登录"}
               </button>
@@ -467,47 +528,49 @@ export function CommentSection({
                   @{adminUser.username}
                 </span>
               </div>
-              {githubConfigured ? (
-                <a
-                  href="/api/auth/github/login"
-                  className="comment-logout-btn"
-                  onClick={rememberGithubRedirect}
-                >
-                  绑定 GitHub 账号
-                </a>
-              ) : null}
             </div>
           ) : (
-            <div className="comment-author-grid">
-              <input
-                type="text"
-                className="comment-input"
-                placeholder="昵称 *"
-                required
-                maxLength={40}
-                value={authorName}
-                onChange={(e) => setAuthorName(e.target.value)}
-                aria-label="昵称"
-              />
-              <input
-                type="email"
-                className="comment-input"
-                placeholder="邮箱（选填，不公开）"
-                maxLength={160}
-                value={authorEmail}
-                onChange={(e) => setAuthorEmail(e.target.value)}
-                aria-label="邮箱"
-              />
-              <input
-                type="url"
-                className="comment-input"
-                placeholder="个人主页（选填 https://）"
-                maxLength={500}
-                value={authorUrl}
-                onChange={(e) => setAuthorUrl(e.target.value)}
-                aria-label="个人主页"
-              />
-            </div>
+            <>
+              {hasEnabledOAuth ? (
+                <div className="comment-quick-login-bar">
+                  <span className="comment-quick-login-label">
+                    第三方快捷登录：
+                  </span>
+                  {renderProviderLoginButtons(true)}
+                </div>
+              ) : null}
+
+              <div className="comment-author-grid">
+                <input
+                  type="text"
+                  className="comment-input"
+                  placeholder="昵称 *"
+                  required
+                  maxLength={40}
+                  value={authorName}
+                  onChange={(e) => setAuthorName(e.target.value)}
+                  aria-label="昵称"
+                />
+                <input
+                  type="email"
+                  className="comment-input"
+                  placeholder="邮箱（选填，不公开）"
+                  maxLength={160}
+                  value={authorEmail}
+                  onChange={(e) => setAuthorEmail(e.target.value)}
+                  aria-label="邮箱"
+                />
+                <input
+                  type="url"
+                  className="comment-input"
+                  placeholder="个人主页（选填 https://）"
+                  maxLength={500}
+                  value={authorUrl}
+                  onChange={(e) => setAuthorUrl(e.target.value)}
+                  aria-label="个人主页"
+                />
+              </div>
+            </>
           )}
 
           {/* Honeypot anti-spam trap */}
@@ -559,8 +622,8 @@ export function CommentSection({
                 >
                   {feedback.text}
                 </span>
-              ) : githubUser ? (
-                "已通过 GitHub 登录，一次授权全站直接发表评论。"
+              ) : oauthUser ? (
+                `已通过 ${getProviderDisplayName(oauthUser.provider)} 登录，一次授权全站通用。`
               ) : adminUser ? (
                 "当前以博主身份发言。"
               ) : (

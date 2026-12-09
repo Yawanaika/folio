@@ -3,6 +3,7 @@ import { and, count, desc, eq, like } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { memo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import type {
   CreateMemoInput,
   MemoDto,
@@ -21,26 +22,29 @@ function parseMemoTags(rawTags: string, content: string): string[] {
   return [...new Set([...fromField, ...inlineMatches])].slice(0, 10);
 }
 
-function toDto(row: typeof memo.$inferSelect): MemoDto {
-  const images = Array.isArray(row.imagesJson) ? row.imagesJson : [];
-  const tagList = parseMemoTags(row.tags, row.content);
-  return {
-    id: row.id,
-    content: row.content,
-    images,
-    tags: row.tags,
-    tagList,
-    mood: row.mood,
-    isPinned: row.isPinned,
-    isPublic: row.isPublic,
-    likes: row.likes,
-    commentCount: row.commentCount,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
 export function createMemosService(db: AppDatabase) {
+  function toDto(row: typeof memo.$inferSelect): MemoDto {
+    const rw = createPublicMediaRewriter(db);
+    const images = (Array.isArray(row.imagesJson) ? row.imagesJson : []).map(
+      (url) => rw(url),
+    );
+    const tagList = parseMemoTags(row.tags, row.content);
+    return {
+      id: row.id,
+      content: row.content,
+      images,
+      tags: row.tags,
+      tagList,
+      mood: row.mood,
+      isPinned: row.isPinned,
+      isPublic: row.isPublic,
+      likes: row.likes,
+      commentCount: row.commentCount,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
   function collectPublicTags(): Array<{ name: string; count: number }> {
     const rows = db
       .select({ tags: memo.tags, content: memo.content })

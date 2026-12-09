@@ -4,7 +4,9 @@ import type { AppDatabase } from "@/server/db/client";
 import { media } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import {
+  buildPublicMediaUrl,
   createImagebedService,
+  createPublicMediaRewriter,
   deleteFromImagebed,
   uploadToImagebed,
   type ImagebedDeleteResult,
@@ -29,12 +31,15 @@ export interface MediaServiceDeps {
   ) => Promise<ImagebedDeleteResult>;
 }
 
-function toDto(row: typeof media.$inferSelect): MediaDto {
+function toDto(
+  row: typeof media.$inferSelect,
+  rewriteUrl: (url: string) => string,
+): MediaDto {
   return {
     id: row.id,
     storage: row.storage,
     remotePath: row.remotePath,
-    url: row.url,
+    url: rewriteUrl(row.url),
     uploadChannel: row.uploadChannel,
     uploadFolder: row.uploadFolder,
     mime: row.mime,
@@ -61,13 +66,18 @@ export function createMediaService(
       buffer: inspected.buffer,
       contentType: inspected.mime,
     });
+    const publicUrl = buildPublicMediaUrl(
+      uploaded.remotePath,
+      uploaded.url,
+      config.publicBaseUrl ?? "",
+    );
 
     const created = db
       .insert(media)
       .values({
         storage: "imagebed",
         remotePath: uploaded.remotePath,
-        url: uploaded.url,
+        url: publicUrl,
         uploadChannel: config.uploadChannel,
         uploadFolder: config.uploadFolder,
         mime: inspected.mime,
@@ -78,7 +88,7 @@ export function createMediaService(
       .onConflictDoUpdate({
         target: media.remotePath,
         set: {
-          url: uploaded.url,
+          url: publicUrl,
           mime: inspected.mime,
           width: inspected.width,
           height: inspected.height,
@@ -89,7 +99,7 @@ export function createMediaService(
       .get();
 
     if (!created) throw errors.internal("保存媒体记录失败");
-    return toDto(created);
+    return toDto(created, createPublicMediaRewriter(db));
   }
 
   return {
@@ -119,8 +129,9 @@ export function createMediaService(
         .offset(offset)
         .all();
 
+      const rewriteUrl = createPublicMediaRewriter(db);
       return {
-        items: rows.map(toDto),
+        items: rows.map((row) => toDto(row, rewriteUrl)),
         total,
         page: query.page,
         size: query.size,
