@@ -2,13 +2,18 @@
 
 import Link from "next/link";
 import { useRef, useState, type DragEvent } from "react";
-import { Check, Copy, Trash2, UploadCloud } from "lucide-react";
+import { Check, Copy, Film, Trash2, UploadCloud } from "lucide-react";
 import {
   adminApi,
   ApiClientError,
   formatBytes,
   formatDateTime,
 } from "@/lib/admin-api";
+import {
+  buildMediaMarkdown,
+  isVideoMedia,
+  MEDIA_ACCEPT_ATTR,
+} from "@/lib/media-type";
 import type { ImagebedSettingsView } from "@/server/modules/imagebed";
 import type { MediaDto, PaginatedMediaDto } from "@/server/modules/media";
 
@@ -21,6 +26,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [data, setData] = useState<PaginatedMediaDto>(initialData);
   const [page, setPage] = useState(1);
+  const [filterType, setFilterType] = useState<"all" | "image" | "video">("all");
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [deleteRemote, setDeleteRemote] = useState(true);
@@ -30,12 +36,16 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
     text: string;
   } | null>(null);
 
-  async function loadPage(targetPage: number) {
+  async function loadPage(
+    targetPage: number,
+    nextType: "all" | "image" | "video" = filterType,
+  ) {
     const res = await adminApi.get<PaginatedMediaDto>(
-      `/api/admin/media?page=${targetPage}&size=24`,
+      `/api/admin/media?page=${targetPage}&size=24&type=${nextType}`,
     );
     setData(res);
     setPage(targetPage);
+    setFilterType(nextType);
   }
 
   async function uploadFiles(files: FileList | File[]) {
@@ -53,7 +63,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
       await loadPage(1);
       setNotice({
         type: "ok",
-        text: `成功上传 ${successCount} 张图片至自建图床`,
+        text: `成功上传 ${successCount} 个媒体文件至自建图床`,
       });
     } catch (err) {
       if (successCount > 0) await loadPage(1);
@@ -118,9 +128,9 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
     <div>
       <header className="admin-header">
         <div>
-          <h1 className="admin-title">媒体库</h1>
+          <h1 className="admin-title">媒体库 / 资源库</h1>
           <p className="admin-subtitle">
-            通过服务端代理上传至自建 CloudFlare-ImgBed，自动剥离 EXIF 并记录尺寸台账
+            通过服务端代理上传图片与视频至自建 CloudFlare-ImgBed，图片自动剥离 EXIF 并记录媒体台账
           </p>
         </div>
         <div className="admin-actions">
@@ -137,7 +147,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
 
       {!imagebed.enabled || !imagebed.secretConfigured ? (
         <div className="admin-banner admin-banner-warn">
-          <span>请先完成自建 CloudFlare-ImgBed 图床配置，再执行图片上传。</span>
+          <span>请先完成自建 CloudFlare-ImgBed 图床配置，再执行图片或视频上传。</span>
           <Link href="/admin/settings" className="admin-btn admin-btn-sm">
             去配置图床
           </Link>
@@ -164,22 +174,48 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
       >
         <UploadCloud size={26} style={{ marginBottom: 6, color: "var(--ink-secondary)" }} />
         <div style={{ fontWeight: 600 }}>
-          {uploading ? "正在上传并校验图片…" : "点击选择或拖拽图片到此处上传"}
+          {uploading
+            ? "正在上传并校验媒体文件…"
+            : "点击选择或拖拽图片 / 视频到此处上传"}
         </div>
         <div className="admin-help" style={{ marginTop: 4 }}>
-          支持 PNG / JPEG / WebP / GIF / AVIF，单张上限 10MB（出于安全禁传 SVG）
+          支持图片（PNG / JPEG / WebP / GIF / AVIF，≤ 10MB）及视频（MP4 / WebM / MOV / OGG，≤ 50MB），禁传 SVG
         </div>
         <input
           ref={inputRef}
           type="file"
           multiple
-          accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+          accept={MEDIA_ACCEPT_ATTR}
           hidden
           onChange={(e) => {
             if (e.target.files?.length) void uploadFiles(e.target.files);
             e.target.value = "";
           }}
         />
+      </div>
+
+      <div className="admin-toolbar" style={{ marginBottom: 14 }}>
+        <div style={{ display: "inline-flex", gap: 6 }}>
+          {(
+            [
+              { key: "all", label: "全部资源" },
+              { key: "image", label: "仅图片" },
+              { key: "video", label: "仅视频" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className={`admin-btn admin-btn-sm${filterType === tab.key ? " admin-btn-primary" : ""}`}
+              onClick={() => void loadPage(1, tab.key)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <span className="admin-help admin-num" style={{ marginLeft: "auto" }}>
+          当前筛选共 {data.total} 项
+        </span>
       </div>
 
       {data.items.length === 0 ? (
@@ -192,15 +228,32 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
             {data.items.map((item) => {
               const urlCopied = copiedKey === `url:${item.id}`;
               const mdCopied = copiedKey === `md:${item.id}`;
+              const isVideo = isVideoMedia(item);
               return (
                 <article key={item.id} className="admin-media-card">
                   <div className="admin-media-thumb">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={item.url}
-                      alt={item.remotePath}
-                      loading="lazy"
-                    />
+                    {isVideo ? (
+                      <>
+                        <video
+                          src={item.url}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          controls
+                        />
+                        <span className="admin-media-type-badge">
+                          <Film size={11} />
+                          <span>视频</span>
+                        </span>
+                      </>
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={item.url}
+                        alt={item.remotePath}
+                        loading="lazy"
+                      />
+                    )}
                   </div>
                   <div className="admin-media-body">
                     <div
@@ -216,7 +269,9 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
                       {item.remotePath}
                     </div>
                     <div className="admin-help admin-num">
-                      {item.width}×{item.height} · {formatBytes(item.sizeBytes)}
+                      {isVideo
+                        ? `${item.mime || "video"} · ${formatBytes(item.sizeBytes)}`
+                        : `${item.width}×${item.height} · ${formatBytes(item.sizeBytes)}`}
                     </div>
                     <div className="admin-help admin-num">
                       {item.uploadChannel} · {formatDateTime(item.createdAt)}
@@ -243,7 +298,10 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
                         className="admin-btn admin-btn-sm"
                         style={{ flex: 1 }}
                         onClick={() =>
-                          void copyText(`md:${item.id}`, `![](${item.url})`)
+                          void copyText(
+                            `md:${item.id}`,
+                            buildMediaMarkdown(item.url, "", item.mime),
+                          )
                         }
                       >
                         {mdCopied ? <Check size={12} /> : <Copy size={12} />}
@@ -266,7 +324,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
           {data.totalPages > 1 ? (
             <div className="admin-pagination">
               <span>
-                共 {data.total} 张 · 第 {data.page} / {data.totalPages} 页
+                共 {data.total} 项 · 第 {data.page} / {data.totalPages} 页
               </span>
               <div style={{ display: "flex", gap: 6 }}>
                 <button

@@ -168,9 +168,7 @@ export function ProjectsShowcaseClient({ items }: { items: ProjectDto[] }) {
                           </span>
                         ))}
                       </div>
-                    ) : (
-                      <span />
-                    )}
+                    ) : null}
                     <ProjectActions item={item} />
                   </div>
                 </div>

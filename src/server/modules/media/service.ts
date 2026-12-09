@@ -1,5 +1,5 @@
 import "server-only";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, like, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { media } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -11,8 +11,12 @@ import {
   type ImagebedRuntimeConfig,
   type ImagebedUploadResult,
 } from "@/server/modules/imagebed";
-import { inspectAndSanitizeImage } from "@/server/storage/image";
-import type { MediaDto, MediaListQuery, PaginatedMediaDto } from "./contracts";
+import {
+  inspectAndSanitizeImage,
+  inspectAndSanitizeMedia,
+  type InspectedImage,
+} from "@/server/storage/image";
+import type { MediaDto, PaginatedMediaDto } from "./contracts";
 
 export interface MediaServiceDeps {
   upload?: (
@@ -49,18 +53,67 @@ export function createMediaService(
   const uploadFn = deps.upload ?? uploadToImagebed;
   const deleteRemoteFn = deps.deleteRemote ?? deleteFromImagebed;
 
+  async function persistUploaded(inspected: InspectedImage): Promise<MediaDto> {
+    const config = imagebed.getRuntimeConfig();
+
+    const uploaded = await uploadFn(config, {
+      filename: inspected.filename,
+      buffer: inspected.buffer,
+      contentType: inspected.mime,
+    });
+
+    const created = db
+      .insert(media)
+      .values({
+        storage: "imagebed",
+        remotePath: uploaded.remotePath,
+        url: uploaded.url,
+        uploadChannel: config.uploadChannel,
+        uploadFolder: config.uploadFolder,
+        mime: inspected.mime,
+        width: inspected.width,
+        height: inspected.height,
+        sizeBytes: inspected.sizeBytes,
+      })
+      .onConflictDoUpdate({
+        target: media.remotePath,
+        set: {
+          url: uploaded.url,
+          mime: inspected.mime,
+          width: inspected.width,
+          height: inspected.height,
+          sizeBytes: inspected.sizeBytes,
+        },
+      })
+      .returning()
+      .get();
+
+    if (!created) throw errors.internal("保存媒体记录失败");
+    return toDto(created);
+  }
+
   return {
-    list(query: MediaListQuery): PaginatedMediaDto {
-      const countRow = db
-        .select({ count: sql<number>`count(*)` })
-        .from(media)
-        .get();
+    list(query: { page: number; size: number; type?: "all" | "image" | "video" }): PaginatedMediaDto {
+      const filterType = query.type ?? "all";
+      const whereClause =
+        filterType === "video"
+          ? like(media.mime, "video/%")
+          : filterType === "image"
+            ? like(media.mime, "image/%")
+            : undefined;
+
+      const countRow = whereClause
+        ? db
+            .select({ count: sql<number>`count(*)` })
+            .from(media)
+            .where(whereClause)
+            .get()
+        : db.select({ count: sql<number>`count(*)` }).from(media).get();
       const total = Number(countRow?.count ?? 0);
       const offset = (query.page - 1) * query.size;
 
-      const rows = db
-        .select()
-        .from(media)
+      const baseQuery = db.select().from(media);
+      const rows = (whereClause ? baseQuery.where(whereClause) : baseQuery)
         .orderBy(desc(media.createdAt), desc(media.id))
         .limit(query.size)
         .offset(offset)
@@ -77,42 +130,12 @@ export function createMediaService(
 
     async uploadImage(rawBuffer: Buffer): Promise<MediaDto> {
       const inspected = await inspectAndSanitizeImage(rawBuffer);
-      const config = imagebed.getRuntimeConfig();
+      return persistUploaded(inspected);
+    },
 
-      const uploaded = await uploadFn(config, {
-        filename: inspected.filename,
-        buffer: inspected.buffer,
-        contentType: inspected.mime,
-      });
-
-      const created = db
-        .insert(media)
-        .values({
-          storage: "imagebed",
-          remotePath: uploaded.remotePath,
-          url: uploaded.url,
-          uploadChannel: config.uploadChannel,
-          uploadFolder: config.uploadFolder,
-          mime: inspected.mime,
-          width: inspected.width,
-          height: inspected.height,
-          sizeBytes: inspected.sizeBytes,
-        })
-        .onConflictDoUpdate({
-          target: media.remotePath,
-          set: {
-            url: uploaded.url,
-            mime: inspected.mime,
-            width: inspected.width,
-            height: inspected.height,
-            sizeBytes: inspected.sizeBytes,
-          },
-        })
-        .returning()
-        .get();
-
-      if (!created) throw errors.internal("保存媒体记录失败");
-      return toDto(created);
+    async uploadMedia(rawBuffer: Buffer): Promise<MediaDto> {
+      const inspected = await inspectAndSanitizeMedia(rawBuffer);
+      return persistUploaded(inspected);
     },
 
     async delete(

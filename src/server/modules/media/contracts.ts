@@ -3,6 +3,7 @@ import { z } from "zod";
 export const mediaListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   size: z.coerce.number().int().min(1).max(100).default(24),
+  type: z.enum(["all", "image", "video"]).optional().default("all"),
 });
 
 export type MediaListQuery = z.infer<typeof mediaListQuery>;

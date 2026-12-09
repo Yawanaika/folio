@@ -1,8 +1,13 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import { ImagePlus, Pin, Plus, Trash2, X } from "lucide-react";
+import { Film, ImagePlus, Pin, Plus, Trash2, X } from "lucide-react";
 import { adminApi, ApiClientError, formatDateTime } from "@/lib/admin-api";
+import {
+  isVideoMime,
+  isVideoUrl,
+  MEDIA_ACCEPT_ATTR,
+} from "@/lib/media-type";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import type { MemoDto, MemoListResult } from "@/server/modules/memos/contracts";
 
@@ -32,9 +37,9 @@ export function MemosAdminClient({
     setItems(res.items);
   }
 
-  async function onUploadImage(file: File) {
+  async function onUploadMedia(file: File) {
     if (images.length >= 9) {
-      setNotice({ type: "error", text: "单条碎碎念最多附加 9 张图片" });
+      setNotice({ type: "error", text: "单条碎碎念最多附加 9 个图片或视频" });
       return;
     }
     setUploading(true);
@@ -44,8 +49,16 @@ export function MemosAdminClient({
         "/api/admin/media/upload",
         file,
       );
-      setImages((prev) => [...prev, uploaded.url]);
-      setNotice({ type: "ok", text: "配图已上传至图床" });
+      const isVideo = isVideoMime(uploaded.mime);
+      const finalUrl =
+        isVideo && !isVideoUrl(uploaded.url)
+          ? `${uploaded.url}#video`
+          : uploaded.url;
+      setImages((prev) => [...prev, finalUrl]);
+      setNotice({
+        type: "ok",
+        text: isVideo ? "视频已上传至图床" : "配图已上传至图床",
+      });
     } catch (err) {
       setNotice({
         type: "error",
@@ -146,7 +159,7 @@ export function MemosAdminClient({
         <div>
           <h1 className="admin-title">碎碎念 / 动态</h1>
           <p className="admin-subtitle">
-            随手记下一两句话的灵感、技术备忘或日常碎片，支持正文内联 #标签 与多图配图
+            随手记下一两句话的灵感、技术备忘或日常碎片，支持正文内联 #标签 以及多图/视频附件
           </p>
         </div>
       </header>
@@ -192,12 +205,12 @@ export function MemosAdminClient({
             />
           </div>
           <div className="admin-field admin-form-span-2">
-            <label className="admin-label">配图（最多 9 张，可选）</label>
+            <label className="admin-label">图片 / 视频附件（最多 9 个，可选）</label>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               <input
                 className="admin-input admin-mono"
                 style={{ flex: 1, minWidth: 220 }}
-                placeholder="粘贴图片 URL 后点添加，或直接上传"
+                placeholder="粘贴图片或视频 URL 后点添加，或直接上传（MP4/WebM/MOV/图片）"
                 value={imageUrlDraft}
                 onChange={(e) => setImageUrlDraft(e.target.value)}
               />
@@ -216,38 +229,50 @@ export function MemosAdminClient({
                 onClick={() => imgInputRef.current?.click()}
               >
                 <ImagePlus size={14} />
-                <span>{uploading ? "上传中…" : "上传图片"}</span>
+                <span>{uploading ? "上传中…" : "上传图片/视频"}</span>
               </button>
               <input
                 ref={imgInputRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                accept={MEDIA_ACCEPT_ATTR}
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) void onUploadImage(f);
+                  if (f) void onUploadMedia(f);
                   e.target.value = "";
                 }}
               />
             </div>
             {images.length > 0 ? (
               <div className="admin-memo-thumbs">
-                {images.map((src, idx) => (
-                  <div key={`${src}-${idx}`} className="admin-memo-thumb">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={src} alt="" />
-                    <button
-                      type="button"
-                      className="admin-memo-thumb-rm"
-                      onClick={() =>
-                        setImages((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      aria-label="移除图片"
-                    >
-                      <X size={11} />
-                    </button>
-                  </div>
-                ))}
+                {images.map((src, idx) => {
+                  const isVideo = isVideoUrl(src);
+                  return (
+                    <div key={`${src}-${idx}`} className="admin-memo-thumb">
+                      {isVideo ? (
+                        <>
+                          <video src={src} muted playsInline preload="metadata" />
+                          <span className="admin-memo-thumb-badge" title="视频">
+                            <Film size={10} />
+                          </span>
+                        </>
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={src} alt="" />
+                      )}
+                      <button
+                        type="button"
+                        className="admin-memo-thumb-rm"
+                        onClick={() =>
+                          setImages((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label="移除媒体"
+                      >
+                        <X size={11} />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             ) : null}
           </div>
@@ -313,7 +338,7 @@ export function MemosAdminClient({
                         {item.mood ? `${item.mood} · ` : ""}
                         {item.tagList.map((t) => `#${t}`).join(" ")}
                         {item.images.length > 0
-                          ? ` · ${item.images.length} 张图`
+                          ? ` · ${item.images.length} 个媒体`
                           : ""}
                       </div>
                     </td>

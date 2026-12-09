@@ -7,6 +7,8 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 
+import { isVideoUrl, stripVideoHintHash } from "@/lib/media-type";
+
 export interface TocEntry {
   level: 2 | 3;
   id: string;
@@ -101,12 +103,153 @@ function preprocessWikiLinks(
     .join("");
 }
 
+/**
+ * Converts standalone safe `<video ... src="URL" ...>` tags (outside code
+ * blocks) into a standard markdown image token carrying `#video`, so it passes
+ * through `rehype-sanitize` cleanly before being upgraded to `<video>` by
+ * `rehypeVideoEmbeds`.
+ */
+function preprocessVideoTags(markdown: string): string {
+  const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  return segments
+    .map((segment, index) => {
+      if (index % 2 === 1) return segment;
+      return segment.replace(
+        /<video\b[^>]*?\bsrc=["']([^"'\s]+)["'][^>]*>(?:\s*<\/video>)?/gi,
+        (match, rawSrc: string) => {
+          const src = rawSrc.trim();
+          if (
+            !src.startsWith("/") &&
+            !src.startsWith("https://") &&
+            !src.startsWith("http://")
+          ) {
+            return match;
+          }
+          const target = isVideoUrl(src) ? src : `${src}#video`;
+          return `\n\n![](${target})\n\n`;
+        },
+      );
+    })
+    .join("");
+}
+
+function isSafeMediaHref(src: string): boolean {
+  return (
+    src.startsWith("/") ||
+    src.startsWith("https://") ||
+    src.startsWith("http://")
+  );
+}
+
+function buildVideoFigureNode(src: string, caption: string): HastNode {
+  const cleanSrc = stripVideoHintHash(src);
+  const children: HastNode[] = [
+    {
+      type: "element",
+      tagName: "video",
+      properties: {
+        src: cleanSrc,
+        controls: true,
+        playsInline: true,
+        preload: "metadata",
+      },
+      children: [],
+    },
+  ];
+  if (caption) {
+    children.push({
+      type: "element",
+      tagName: "figcaption",
+      properties: {},
+      children: [{ type: "text", value: caption }],
+    });
+  }
+  return {
+    type: "element",
+    tagName: "figure",
+    properties: { className: ["prose-video"] },
+    children,
+  };
+}
+
+/**
+ * Upgrades sanitized `<img src="...mp4">` / `![video:Title](url)` / `#video`
+ * image elements into responsive `<figure class="prose-video"><video controls>`
+ * elements. Runs AFTER `rehype-sanitize` so no author-injected raw HTML or
+ * unsafe protocols can survive.
+ */
+function rehypeVideoEmbeds() {
+  return (tree: HastNode) => {
+    const extractVideoImg = (node: HastNode): { src: string; caption: string } | null => {
+      if (node.type !== "element" || node.tagName !== "img") return null;
+      const rawSrc =
+        typeof node.properties?.src === "string"
+          ? node.properties.src.trim()
+          : "";
+      if (!rawSrc || !isSafeMediaHref(rawSrc)) return null;
+
+      const rawAlt =
+        typeof node.properties?.alt === "string"
+          ? node.properties.alt.trim()
+          : "";
+      const hasVideoAltPrefix = /^video:/i.test(rawAlt);
+      if (!hasVideoAltPrefix && !isVideoUrl(rawSrc)) return null;
+
+      const caption = hasVideoAltPrefix
+        ? rawAlt.replace(/^video:\s*/i, "").trim()
+        : rawAlt;
+      return { src: rawSrc, caption };
+    };
+
+    const transform = (parent: HastNode) => {
+      if (!parent.children) return;
+      for (let i = 0; i < parent.children.length; i++) {
+        const child = parent.children[i]!;
+        // Unwrap `<p><img src="...mp4"></p>` so `<figure>` is not nested inside `<p>`.
+        if (
+          child.type === "element" &&
+          child.tagName === "p" &&
+          child.children
+        ) {
+          const meaningful = child.children.filter(
+            (n) => !(n.type === "text" && !(n.value ?? "").trim()),
+          );
+          if (meaningful.length === 1) {
+            const videoInfo = extractVideoImg(meaningful[0]!);
+            if (videoInfo) {
+              parent.children[i] = buildVideoFigureNode(
+                videoInfo.src,
+                videoInfo.caption,
+              );
+              continue;
+            }
+          }
+        }
+
+        const directVideo = extractVideoImg(child);
+        if (directVideo) {
+          parent.children[i] = buildVideoFigureNode(
+            directVideo.src,
+            directVideo.caption,
+          );
+          continue;
+        }
+
+        transform(child);
+      }
+    };
+
+    transform(tree);
+  };
+}
+
 function createPipeline(toc?: TocEntry[]) {
   const pipeline = unified()
     .use(remarkParse)
     .use(remarkGfm)
     .use(remarkRehype)
-    .use(rehypeSanitize);
+    .use(rehypeSanitize)
+    .use(rehypeVideoEmbeds);
   if (toc) {
     pipeline.use(rehypeHeadingAnchors, toc);
   }
@@ -118,7 +261,9 @@ export async function renderMarkdown(
   resolveWikiLink: (slug: string) => string = (slug) => `/posts/${slug}`,
 ): Promise<string> {
   if (!markdown) return "";
-  const prepared = preprocessWikiLinks(markdown, resolveWikiLink);
+  const prepared = preprocessVideoTags(
+    preprocessWikiLinks(markdown, resolveWikiLink),
+  );
   const file = await createPipeline().process(prepared);
   return String(file);
 }
@@ -129,7 +274,9 @@ export async function renderMarkdownWithToc(
 ): Promise<RenderedMarkdown> {
   if (!markdown) return { html: "", toc: [] };
   const toc: TocEntry[] = [];
-  const prepared = preprocessWikiLinks(markdown, resolveWikiLink);
+  const prepared = preprocessVideoTags(
+    preprocessWikiLinks(markdown, resolveWikiLink),
+  );
   const file = await createPipeline(toc).process(prepared);
   return { html: String(file), toc };
 }

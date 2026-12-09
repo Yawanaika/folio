@@ -410,10 +410,10 @@ export function MusicAdminClient({
               />
             </div>
             <div className="admin-field">
-              <label className="admin-label">网易云歌单 ID（可选）</label>
+              <label className="admin-label">网易云歌单 ID（支持多个，英文逗号分隔）</label>
               <input
                 className="admin-input admin-mono"
-                placeholder="如：3778678"
+                placeholder="如：3778678, 19723756"
                 value={newPlNeteaseId}
                 onChange={(e) => setNewPlNeteaseId(e.target.value)}
               />
@@ -568,10 +568,10 @@ export function MusicAdminClient({
                 />
               </div>
               <div className="admin-field">
-                <label className="admin-label">网易云歌单 ID（优先）</label>
+                <label className="admin-label">网易云歌单 ID（优先，支持英文逗号分隔多个）</label>
                 <input
                   className="admin-input admin-mono"
-                  placeholder="例如：3778678"
+                  placeholder="例如：3778678, 19723756"
                   value={editNeteasePl}
                   onChange={(e) => setEditNeteasePl(e.target.value)}
                 />

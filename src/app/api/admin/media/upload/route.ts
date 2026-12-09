@@ -5,7 +5,7 @@ import { assertSameOrigin } from "@/server/http/origin";
 import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
 import { assertWritable } from "@/server/http/write-guard";
 import { getMediaService } from "@/server/modules/media";
-import { MAX_IMAGE_BYTES } from "@/server/storage/image";
+import { MAX_MEDIA_BYTES } from "@/server/storage/image";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ export async function POST(request: Request) {
 
       const contentType = request.headers.get("content-type") ?? "";
       if (!contentType.toLowerCase().includes("multipart/form-data")) {
-        throw errors.badRequest("请使用 multipart/form-data 上传图片");
+        throw errors.badRequest("请使用 multipart/form-data 上传媒体文件");
       }
 
       let form: FormData;
@@ -36,12 +36,12 @@ export async function POST(request: Request) {
       if (file.size <= 0) {
         throw errors.badRequest("上传文件为空");
       }
-      if (file.size > MAX_IMAGE_BYTES) {
-        throw errors.payloadTooLarge("图片大小不能超过 10MB");
+      if (file.size > MAX_MEDIA_BYTES) {
+        throw errors.payloadTooLarge("媒体文件大小不能超过 50MB");
       }
 
       const buffer = Buffer.from(await file.arrayBuffer());
-      const created = await getMediaService().uploadImage(buffer);
+      const created = await getMediaService().uploadMedia(buffer);
       return Response.json(created, { status: 201 });
     },
     { request },

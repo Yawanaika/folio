@@ -27,11 +27,32 @@ const optionalCoverSchema = z
 export const musicSourceModeSchema = z.enum(["tracks", "netease", "both"]);
 export type MusicSourceMode = z.infer<typeof musicSourceModeSchema>;
 
+export function parseNeteaseIdList(
+  raw: string | undefined | null,
+  maxCount = 20,
+): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(",")) {
+    const id = part.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+    if (result.length >= maxCount) break;
+  }
+  return result;
+}
+
 const neteasePlaylistIdSchema = z
   .string()
   .trim()
-  .max(30)
-  .regex(/^(?:\d{1,20})?$/, "网易云歌单 ID 必须是纯数字")
+  .max(500)
+  .regex(
+    /^(?:\d{1,20}(?:\s*,\s*\d{1,20})*)?$/,
+    "网易云歌单 ID 请用英文逗号分隔纯数字",
+  )
+  .transform((v) => parseNeteaseIdList(v, 20).join(","))
   .default("");
 
 const neteaseSongIdsSchema = z
@@ -39,6 +60,7 @@ const neteaseSongIdsSchema = z
   .trim()
   .max(500)
   .regex(/^(?:\d{1,20}(?:\s*,\s*\d{1,20})*)?$/, "歌曲 ID 请用英文逗号分隔纯数字")
+  .transform((v) => parseNeteaseIdList(v, 40).join(","))
   .default("");
 
 export const musicConfigSchema = z.object({

@@ -110,34 +110,41 @@ export function BookmarksClient({
                     rel="noopener noreferrer"
                     className={`bookmark-card${item.isFeatured ? " featured" : ""}`}
                   >
-                    <div className="bookmark-icon-box">
-                      {item.icon ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={item.icon} alt="" loading="lazy" />
-                      ) : (
-                        <span className="bookmark-monogram">
-                          {item.title.slice(0, 1).toUpperCase()}
-                        </span>
-                      )}
-                    </div>
-                    <div className="bookmark-body">
-                      <div className="bookmark-head-row">
-                        <span className="bookmark-title">
-                          {item.title}
+                    <div className="bookmark-card-top">
+                      <div className="bookmark-icon-box">
+                        {item.icon ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={item.icon} alt="" loading="lazy" />
+                        ) : (
+                          <span className="bookmark-monogram">
+                            {item.title.slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <div className="bookmark-head-meta">
+                        <div className="bookmark-head-row">
+                          <span className="bookmark-title">{item.title}</span>
                           {item.isFeatured ? (
-                            <span className="bookmark-pin" title="精选">
-                              ★
+                            <span className="bookmark-pin" title="精选收藏">
+                              精选
                             </span>
                           ) : null}
-                        </span>
+                        </div>
                         <span className="bookmark-host">
-                          {hostnameOf(item.url)} ↗
+                          {hostnameOf(item.url)}
                         </span>
                       </div>
-                      {item.description ? (
-                        <p className="bookmark-desc">{item.description}</p>
-                      ) : null}
-                      {item.tagList.length > 0 ? (
+                      <span className="bookmark-arrow" aria-hidden="true">
+                        ↗
+                      </span>
+                    </div>
+
+                    {item.description ? (
+                      <p className="bookmark-desc">{item.description}</p>
+                    ) : null}
+
+                    {item.tagList.length > 0 ? (
+                      <div className="bookmark-footer">
                         <div className="bookmark-tags">
                           {item.tagList.map((tag) => (
                             <span key={tag} className="bookmark-tag">
@@ -145,8 +152,8 @@ export function BookmarksClient({
                             </span>
                           ))}
                         </div>
-                      ) : null}
-                    </div>
+                      </div>
+                    ) : null}
                   </a>
                 ))}
               </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isVideoMedia, stripVideoHintHash } from "@/lib/media-type";
 import type { AlbumDto, PhotoDto } from "@/server/modules/albums/contracts";
 import { CommentSection } from "../_components/CommentSection";
 
@@ -89,34 +90,51 @@ export function PhotoGalleryClient({
         </div>
       ) : (
         <div className="photo-masonry">
-          {visiblePhotos.map((item, idx) => (
-            <figure
-              key={item.id}
-              className="photo-frame"
-              onClick={() => setLightboxIndex(idx)}
-            >
-              <div className="photo-img-box">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={item.url}
-                  alt={item.title || item.caption || "摄影作品"}
-                  loading="lazy"
-                  width={item.width || undefined}
-                  height={item.height || undefined}
-                />
-              </div>
-              <figcaption className="photo-caption-bar">
-                <div className="photo-title">
-                  {item.title || item.albumTitle || "无题"}
+          {visiblePhotos.map((item, idx) => {
+            const isVideo = isVideoMedia(item);
+            return (
+              <figure
+                key={item.id}
+                className="photo-frame"
+                onClick={() => setLightboxIndex(idx)}
+              >
+                <div className="photo-img-box">
+                  {isVideo ? (
+                    <>
+                      <video
+                        src={stripVideoHintHash(item.url)}
+                        muted
+                        playsInline
+                        preload="metadata"
+                      />
+                      <span className="photo-video-badge" aria-hidden="true">
+                        ▶ 视频
+                      </span>
+                    </>
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={item.url}
+                      alt={item.title || item.caption || "摄影作品"}
+                      loading="lazy"
+                      width={item.width || undefined}
+                      height={item.height || undefined}
+                    />
+                  )}
                 </div>
-                <div className="photo-meta">
-                  {[item.location, item.takenAt || item.albumTitle]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </div>
-              </figcaption>
-            </figure>
-          ))}
+                <figcaption className="photo-caption-bar">
+                  <div className="photo-title">
+                    {item.title || item.albumTitle || "无题"}
+                  </div>
+                  <div className="photo-meta">
+                    {[item.location, item.takenAt || item.albumTitle]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                </figcaption>
+              </figure>
+            );
+          })}
         </div>
       )}
 
@@ -133,12 +151,24 @@ export function PhotoGalleryClient({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="lightbox-stage">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={activePhoto.url}
-                alt={activePhoto.title || activePhoto.caption || "摄影作品"}
-                className="lightbox-img"
-              />
+              {isVideoMedia(activePhoto) ? (
+                <video
+                  key={activePhoto.id}
+                  src={stripVideoHintHash(activePhoto.url)}
+                  controls
+                  autoPlay
+                  playsInline
+                  preload="metadata"
+                  className="lightbox-video"
+                />
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={activePhoto.url}
+                  alt={activePhoto.title || activePhoto.caption || "摄影作品"}
+                  className="lightbox-img"
+                />
+              )}
             </div>
 
             <div className="lightbox-info">

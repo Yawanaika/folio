@@ -89,31 +89,34 @@ export default function FriendsPage() {
                     rel="noopener noreferrer"
                     className="friend-card"
                   >
-                    <div className="friend-avatar-box">
-                      {friend.avatar ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={friend.avatar}
-                          alt={friend.name}
-                          loading="lazy"
-                        />
-                      ) : (
-                        <span className="friend-monogram">
-                          {friend.name.slice(0, 1)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="friend-body">
-                      <div className="friend-name-row">
+                    <div className="friend-card-top">
+                      <div className="friend-avatar-box">
+                        {friend.avatar ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={friend.avatar}
+                            alt={friend.name}
+                            loading="lazy"
+                          />
+                        ) : (
+                          <span className="friend-monogram">
+                            {friend.name.slice(0, 1)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="friend-identity">
                         <span className="friend-name">{friend.name}</span>
                         <span className="friend-host">
-                          {hostnameOf(friend.url)} ↗
+                          {hostnameOf(friend.url)}
                         </span>
                       </div>
-                      {friend.description ? (
-                        <p className="friend-desc">{friend.description}</p>
-                      ) : null}
+                      <span className="friend-arrow" aria-hidden="true">
+                        ↗
+                      </span>
                     </div>
+                    {friend.description ? (
+                      <p className="friend-desc">{friend.description}</p>
+                    ) : null}
                   </a>
                 ))}
               </div>

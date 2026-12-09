@@ -69,4 +69,76 @@ describe("media service + sharp image validation", () => {
       sqlite.close();
     }
   });
+
+  it("validates MP4 and WebM video uploads via magic bytes and filters media by type", async () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const imagebed = createImagebedService(db);
+      imagebed.saveSettings({
+        enabled: true,
+        baseUrl: "https://img.example.com",
+        authMode: "token",
+        apiSecret: "token-abc",
+        clearApiSecret: false,
+        uploadChannel: "cfr2",
+        channelName: "",
+        uploadFolder: "folio",
+      });
+
+      const mediaService = createMediaService(db, {
+        upload: async (_config, input) => ({
+          url: `https://img.example.com/file/folio/${input.filename}`,
+          remotePath: `folio/${input.filename}`,
+        }),
+      });
+
+      const pngBuffer = await sharp({
+        create: {
+          width: 4,
+          height: 3,
+          channels: 4,
+          background: { r: 20, g: 40, b: 80, alpha: 1 },
+        },
+      })
+        .png()
+        .toBuffer();
+
+      const mp4Buffer = Buffer.from([
+        0x00, 0x00, 0x00, 0x18, // box size 24
+        0x66, 0x74, 0x79, 0x70, // "ftyp"
+        0x69, 0x73, 0x6f, 0x6d, // "isom"
+        0x00, 0x00, 0x02, 0x00,
+        0x69, 0x73, 0x6f, 0x6d,
+        0x6d, 0x70, 0x34, 0x31,
+      ]);
+
+      const webmBuffer = Buffer.concat([
+        Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01]),
+        Buffer.from("webm"),
+        Buffer.alloc(16),
+      ]);
+
+      const uploadedImg = await mediaService.uploadMedia(pngBuffer);
+      const uploadedMp4 = await mediaService.uploadMedia(mp4Buffer);
+      const uploadedWebm = await mediaService.uploadMedia(webmBuffer);
+
+      expect(uploadedImg.mime).toBe("image/png");
+      expect(uploadedMp4.mime).toBe("video/mp4");
+      expect(uploadedMp4.url).toMatch(/\.mp4$/);
+      expect(uploadedWebm.mime).toBe("video/webm");
+      expect(uploadedWebm.url).toMatch(/\.webm$/);
+
+      expect(mediaService.list({ page: 1, size: 10, type: "all" }).total).toBe(3);
+      expect(mediaService.list({ page: 1, size: 10, type: "image" }).total).toBe(1);
+      expect(mediaService.list({ page: 1, size: 10, type: "video" }).total).toBe(2);
+
+      await expect(
+        mediaService.uploadMedia(Buffer.from("not a valid media file")),
+      ).rejects.toThrow();
+    } finally {
+      sqlite.close();
+    }
+  });
 });

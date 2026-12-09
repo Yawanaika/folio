@@ -122,30 +122,44 @@ describe("albums, friends, music, and nav-tab settings modules", () => {
 
       service.saveConfig({
         mode: "both",
-        neteasePlaylistId: "3778678",
+        neteasePlaylistId: "3778678, 19723756, 3778678",
         neteaseSongIds: "",
       });
 
-      const playlist = await service.getPlayablePlaylist(async () => ({
-        songs: [
-          {
-            id: "netease:1001",
-            title: "Cloud Track",
-            artist: "Cloud Artist",
-            album: "",
-            cover: "",
-            src: "https://music.example.com/1001.mp3",
-            source: "netease",
-          },
-        ],
-        total: 1,
-        skipped: 0,
-        message: "",
-      }));
+      expect(service.getConfig().neteasePlaylistId).toBe("3778678,19723756");
 
+      let receivedPlaylistIds: string[] | undefined;
+      const playlist = await service.getPlayablePlaylist(async (params) => {
+        receivedPlaylistIds = params.playlistIds;
+        return {
+          songs: [
+            {
+              id: "netease:1001",
+              title: "Cloud Track",
+              artist: "Cloud Artist",
+              album: "",
+              cover: "",
+              src: "https://music.example.com/1001.mp3",
+              source: "netease",
+            },
+          ],
+          total: 1,
+          skipped: 0,
+          message: "",
+        };
+      });
+
+      expect(receivedPlaylistIds).toEqual(["3778678", "19723756"]);
       expect(playlist.songs).toHaveLength(2);
       expect(playlist.songs[0]?.source).toBe("custom");
       expect(playlist.songs[1]?.source).toBe("netease");
+      expect(() =>
+        service.saveConfig({
+          mode: "netease",
+          neteasePlaylistId: "3778678，19723756",
+          neteaseSongIds: "",
+        }),
+      ).toThrow();
     } finally {
       sqlite.close();
     }

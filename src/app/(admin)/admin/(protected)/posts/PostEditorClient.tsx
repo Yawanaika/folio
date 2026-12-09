@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Columns2,
   Eye,
+  Film,
   History,
   ImagePlus,
   Link2,
@@ -28,6 +29,12 @@ import {
   formatDateTime,
   toSlugCandidate,
 } from "@/lib/admin-api";
+import {
+  buildMediaMarkdown,
+  IMAGE_ACCEPT_ATTR,
+  isVideoMime,
+  VIDEO_ACCEPT_ATTR,
+} from "@/lib/media-type";
 import type { PostKind, PostMaturity, PostStatus } from "@/server/db/schema";
 import type { MediaDto } from "@/server/modules/media";
 import type {
@@ -68,6 +75,7 @@ export function PostEditorClient({
   const router = useRouter();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
 
   const [title, setTitle] = useState(initialPost?.title ?? "");
@@ -309,7 +317,7 @@ export function PostEditorClient({
     });
   }
 
-  async function uploadImageToEditor(file: File) {
+  async function uploadMediaToEditor(file: File) {
     setUploading(true);
     setNotice(null);
     try {
@@ -318,12 +326,18 @@ export function PostEditorClient({
         file,
       );
       const alt = file.name.replace(/\.[^.]+$/, "");
-      insertAtCursor(`![${alt}](${uploaded.url})`);
-      setNotice({ type: "ok", text: "图片已上传至自建图床并插入正文" });
+      const isVideo = isVideoMime(uploaded.mime);
+      insertAtCursor(buildMediaMarkdown(uploaded.url, alt, uploaded.mime));
+      setNotice({
+        type: "ok",
+        text: isVideo
+          ? "视频已上传至自建图床并插入正文"
+          : "图片已上传至自建图床并插入正文",
+      });
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "图片上传失败",
+        text: err instanceof ApiClientError ? err.message : "媒体上传失败",
       });
     } finally {
       setUploading(false);
@@ -354,11 +368,11 @@ export function PostEditorClient({
     const items = event.clipboardData?.items;
     if (!items) return;
     for (const item of items) {
-      if (item.type.startsWith("image/")) {
+      if (item.type.startsWith("image/") || item.type.startsWith("video/")) {
         const file = item.getAsFile();
         if (file) {
           event.preventDefault();
-          void uploadImageToEditor(file);
+          void uploadMediaToEditor(file);
           return;
         }
       }
@@ -367,9 +381,12 @@ export function PostEditorClient({
 
   function onDrop(event: DragEvent<HTMLTextAreaElement>) {
     const file = event.dataTransfer?.files?.[0];
-    if (file && file.type.startsWith("image/")) {
+    if (
+      file &&
+      (file.type.startsWith("image/") || file.type.startsWith("video/"))
+    ) {
       event.preventDefault();
-      void uploadImageToEditor(file);
+      void uploadMediaToEditor(file);
     }
   }
 
@@ -464,7 +481,7 @@ export function PostEditorClient({
             <p className="admin-subtitle">{draftState}</p>
           ) : (
             <p className="admin-subtitle">
-              支持 Markdown / GFM / 双向链接 <code>[[slug]]</code> / 粘贴或拖拽图片直传图床
+              支持 Markdown / GFM / 双向链接 <code>[[slug]]</code> / 粘贴或拖拽图片与视频直传图床
             </p>
           )}
         </div>
@@ -742,11 +759,32 @@ export function PostEditorClient({
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+          accept={IMAGE_ACCEPT_ATTR}
           hidden
           onChange={(e) => {
             const file = e.target.files?.[0];
-            if (file) void uploadImageToEditor(file);
+            if (file) void uploadMediaToEditor(file);
+            e.target.value = "";
+          }}
+        />
+
+        <button
+          type="button"
+          className="admin-btn admin-btn-sm"
+          disabled={uploading}
+          onClick={() => videoInputRef.current?.click()}
+        >
+          <Film size={13} />
+          <span>{uploading ? "上传图床中…" : "插入视频"}</span>
+        </button>
+        <input
+          ref={videoInputRef}
+          type="file"
+          accept={VIDEO_ACCEPT_ATTR}
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void uploadMediaToEditor(file);
             e.target.value = "";
           }}
         />
@@ -761,7 +799,7 @@ export function PostEditorClient({
           <div className="admin-editor-pane">
             <div className="admin-editor-bar">
               <span>Markdown 正文</span>
-              <span className="admin-help">支持直接粘贴 / 拖拽图片</span>
+              <span className="admin-help">支持直接粘贴 / 拖拽图片或视频</span>
             </div>
             <textarea
               ref={textareaRef}

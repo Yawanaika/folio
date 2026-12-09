@@ -9,7 +9,7 @@ import { revalidatePhotos } from "@/server/http/revalidate";
 import { assertWritable } from "@/server/http/write-guard";
 import { createPhotoInput, getAlbumsService } from "@/server/modules/albums";
 import { getMediaService } from "@/server/modules/media";
-import { MAX_IMAGE_BYTES } from "@/server/storage/image";
+import { MAX_MEDIA_BYTES } from "@/server/storage/image";
 
 export const dynamic = "force-dynamic";
 
@@ -33,14 +33,14 @@ export async function POST(
         const form = await request.formData();
         const file = form.get("file");
         if (!(file instanceof File) || file.size <= 0) {
-          throw errors.badRequest("请选择要上传的照片文件");
+          throw errors.badRequest("请选择要上传的图片或视频文件");
         }
-        if (file.size > MAX_IMAGE_BYTES) {
-          throw errors.payloadTooLarge("图片大小不能超过 10MB");
+        if (file.size > MAX_MEDIA_BYTES) {
+          throw errors.payloadTooLarge("媒体文件大小不能超过 50MB");
         }
 
         const buffer = Buffer.from(await file.arrayBuffer());
-        const uploaded = await getMediaService().uploadImage(buffer);
+        const uploaded = await getMediaService().uploadMedia(buffer);
 
         const created = getAlbumsService().addPhoto(
           createPhotoInput.parse({

@@ -11,6 +11,8 @@ import {
 } from "./contracts";
 
 const REQUEST_TIMEOUT_MS = 15_000;
+const LARGE_UPLOAD_TIMEOUT_MS = 60_000;
+const LARGE_UPLOAD_THRESHOLD_BYTES = 2 * 1024 * 1024;
 const RESPONSE_MAX_BYTES = 64 * 1024;
 
 const IPV4_BLOCKED = [
@@ -230,12 +232,16 @@ function sendPinnedRequest(
       },
     );
 
+    const timeoutMs =
+      request.body && request.body.length >= LARGE_UPLOAD_THRESHOLD_BYTES
+        ? LARGE_UPLOAD_TIMEOUT_MS
+        : REQUEST_TIMEOUT_MS;
     const deadline = setTimeout(
       () => req.destroy(new Error("ImgBed request timed out")),
-      REQUEST_TIMEOUT_MS,
+      timeoutMs,
     );
     req.once("close", () => clearTimeout(deadline));
-    req.setTimeout(REQUEST_TIMEOUT_MS, () =>
+    req.setTimeout(timeoutMs, () =>
       req.destroy(new Error("ImgBed request timed out")),
     );
     req.on("error", reject);

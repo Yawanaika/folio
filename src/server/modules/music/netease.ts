@@ -1,7 +1,7 @@
 import "server-only";
 import Meting from "@meting/core";
 import { TtlCache } from "@/server/http/ttl-cache";
-import type { PlayableSong } from "./contracts";
+import { parseNeteaseIdList, type PlayableSong } from "./contracts";
 
 interface RawMetingTrack {
   id: string;
@@ -20,7 +20,8 @@ export interface NeteaseResolveResult {
 }
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
-const MAX_TRACKS = 60;
+const MAX_PLAYLISTS = 10;
+const MAX_TRACKS = 100;
 const CONCURRENCY = 5;
 const FALLBACK_API = "https://api.injahow.cn/meting";
 const PROBE_TIMEOUT_MS = 6_000;
@@ -78,17 +79,25 @@ async function fallbackPlayable(
 
 export async function resolveNeteaseSongs(params: {
   playlistId?: string;
+  playlistIds?: string[];
   songIds?: string[];
 }): Promise<NeteaseResolveResult> {
-  const playlistId = params.playlistId?.trim() || "";
+  const playlistIds = Array.from(
+    new Set([
+      ...parseNeteaseIdList(params.playlistId, MAX_PLAYLISTS),
+      ...(params.playlistIds ?? [])
+        .flatMap((id) => parseNeteaseIdList(id, MAX_PLAYLISTS)),
+    ]),
+  ).slice(0, MAX_PLAYLISTS);
   const songIds = (params.songIds ?? []).filter(Boolean).slice(0, 40);
-  if (!playlistId && songIds.length === 0) {
+  if (playlistIds.length === 0 && songIds.length === 0) {
     return { songs: [], total: 0, skipped: 0, message: "" };
   }
 
-  const cacheKey = playlistId
-    ? `pl:${playlistId}`
-    : `ids:${songIds.join(",")}`;
+  const cacheKey =
+    playlistIds.length > 0
+      ? `pls:${playlistIds.join(",")}`
+      : `ids:${songIds.join(",")}`;
   const cached = cache.get(cacheKey);
   if (cached) return cached;
 
@@ -96,11 +105,39 @@ export async function resolveNeteaseSongs(params: {
   meting.format(true);
 
   let rawTracks: RawMetingTrack[] = [];
+  let failedPlaylists = 0;
   try {
-    if (playlistId) {
-      const raw = await meting.playlist(playlistId);
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) rawTracks = parsed as RawMetingTrack[];
+    if (playlistIds.length > 0) {
+      const batches = await mapWithConcurrency(
+        playlistIds,
+        Math.min(CONCURRENCY, playlistIds.length),
+        async (plId) => {
+          try {
+            const raw = await meting.playlist(plId);
+            const parsed = JSON.parse(raw) as unknown;
+            if (Array.isArray(parsed)) return parsed as RawMetingTrack[];
+            return [] as RawMetingTrack[];
+          } catch {
+            failedPlaylists++;
+            return [] as RawMetingTrack[];
+          }
+        },
+      );
+      const seenTrackIds = new Set<string>();
+      for (const track of batches.flat()) {
+        const trackId = String(track.id ?? "");
+        if (trackId && seenTrackIds.has(trackId)) continue;
+        if (trackId) seenTrackIds.add(trackId);
+        rawTracks.push(track);
+      }
+      if (rawTracks.length === 0 && failedPlaylists === playlistIds.length) {
+        return {
+          songs: [],
+          total: 0,
+          skipped: 0,
+          message: "网易云音乐接口暂时不可达，已优先展示自定义曲目。",
+        };
+      }
     } else {
       const batch = await mapWithConcurrency(songIds, CONCURRENCY, async (id) => {
         try {
@@ -166,12 +203,18 @@ export async function resolveNeteaseSongs(params: {
   const songs = resolved.filter((item) => item.src.length > 0);
   const skipped = resolved.length - songs.length;
 
-  let message = "";
-  if (songs.length === 0 && total > 0) {
-    message = `网易云返回 ${total} 首曲目，但当前服务器地区或版权限制下均不可播放。`;
-  } else if (skipped > 0) {
-    message = `已跳过 ${skipped} 首受版权限制的网易云曲目。`;
+  const notices: string[] = [];
+  if (failedPlaylists > 0 && playlistIds.length > 1) {
+    notices.push(`有 ${failedPlaylists} 个网易云歌单拉取失败，已展示其余歌单。`);
   }
+  if (songs.length === 0 && total > 0) {
+    notices.push(
+      `网易云返回 ${total} 首曲目，但当前服务器地区或版权限制下均不可播放。`,
+    );
+  } else if (skipped > 0) {
+    notices.push(`已跳过 ${skipped} 首受版权限制的网易云曲目。`);
+  }
+  const message = notices.join(" ");
 
   const result: NeteaseResolveResult = { songs, total, skipped, message };
   if (songs.length > 0) {

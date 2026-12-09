@@ -6,6 +6,7 @@ import { errors } from "@/server/http/errors";
 import {
   DEFAULT_MUSIC_CONFIG,
   musicConfigSchema,
+  parseNeteaseIdList,
   type CreateMusicPlaylistInput,
   type CreateMusicTrackInput,
   type MusicConfig,
@@ -498,15 +499,12 @@ export function createMusicService(db: AppDatabase) {
       let message = "";
 
       if (active.sourceMode === "netease" || active.sourceMode === "both") {
-        const songIds = active.neteaseSongIds
-          ? active.neteaseSongIds
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : [];
+        const playlistIds = parseNeteaseIdList(active.neteasePlaylistId, 10);
+        const songIds = parseNeteaseIdList(active.neteaseSongIds, 40);
         const resolved = await resolveNetease({
-          playlistId: active.neteasePlaylistId || undefined,
-          songIds: active.neteasePlaylistId ? undefined : songIds,
+          playlistId: playlistIds.length > 0 ? playlistIds.join(",") : undefined,
+          playlistIds: playlistIds.length > 0 ? playlistIds : undefined,
+          songIds: playlistIds.length > 0 ? undefined : songIds,
         });
         neteaseSongs = resolved.songs;
         neteaseTotal = resolved.total;

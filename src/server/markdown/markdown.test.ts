@@ -55,4 +55,26 @@ describe("Markdown pipeline", () => {
     expect(metrics.wordCount).toBe(11); // 9 CJK chars + 2 Latin words
     expect(metrics.readingTime).toBe(1);
   });
+
+  it("renders markdown and safe HTML video embeds while blocking unsafe video protocols", async () => {
+    const md = [
+      "![演示视频](https://cdn.example.com/demo.mp4)",
+      "",
+      "![video:无后缀流](https://cdn.example.com/stream/42)",
+      "",
+      '<video src="https://cdn.example.com/clip.webm" controls></video>',
+      "",
+      '<video src="javascript:alert(1)" onerror="alert(2)"></video>',
+    ].join("\n");
+
+    const { html } = await renderMarkdownWithToc(md);
+    expect(html).toContain('<figure class="prose-video">');
+    expect(html).toContain('src="https://cdn.example.com/demo.mp4"');
+    expect(html).toContain("<figcaption>演示视频</figcaption>");
+    expect(html).toContain('src="https://cdn.example.com/stream/42"');
+    expect(html).toContain("<figcaption>无后缀流</figcaption>");
+    expect(html).toContain('src="https://cdn.example.com/clip.webm"');
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("onerror");
+  });
 });

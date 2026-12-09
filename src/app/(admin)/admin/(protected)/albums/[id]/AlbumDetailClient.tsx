@@ -2,8 +2,17 @@
 
 import Link from "next/link";
 import { useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ImagePlus, Plus, Star, Trash2, UploadCloud } from "lucide-react";
+import {
+  ArrowLeft,
+  Film,
+  ImagePlus,
+  Plus,
+  Star,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
 import { adminApi, ApiClientError } from "@/lib/admin-api";
+import { isVideoMedia, MEDIA_ACCEPT_ATTR } from "@/lib/media-type";
 import type { AlbumDto, PhotoDto } from "@/server/modules/albums/contracts";
 
 interface AlbumDetailClientProps {
@@ -58,12 +67,12 @@ export function AlbumDetailClient({
         okCount++;
       }
       await refresh();
-      setNotice({ type: "ok", text: `成功上传 ${okCount} 张照片至本相册` });
+      setNotice({ type: "ok", text: `成功上传 ${okCount} 份影像至本相册` });
     } catch (err) {
       if (okCount > 0) await refresh();
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "照片上传失败",
+        text: err instanceof ApiClientError ? err.message : "影像上传失败",
       });
     } finally {
       setUploading(false);
@@ -176,16 +185,16 @@ export function AlbumDetailClient({
         <div style={{ fontWeight: 600 }}>
           {uploading
             ? "正在上传至自建图床并写入相册…"
-            : "点击或拖拽多张图片到此处，直传自建图床并加入本相册"}
+            : "点击或拖拽图片 / 视频到此处，直传自建图床并加入本相册"}
         </div>
         <div className="admin-help" style={{ marginTop: 4 }}>
-          支持 PNG / JPEG / WebP / GIF / AVIF，自动读取宽高并剥离 EXIF
+          支持图片（PNG / JPEG / WebP / GIF / AVIF，≤ 10MB）及视频（MP4 / WebM / MOV / OGG，≤ 50MB）
         </div>
         <input
           ref={fileRef}
           type="file"
           multiple
-          accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+          accept={MEDIA_ACCEPT_ATTR}
           hidden
           onChange={(e) => {
             if (e.target.files?.length) void uploadFiles(e.target.files);
@@ -199,16 +208,16 @@ export function AlbumDetailClient({
         <h2 className="admin-card-title">
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <ImagePlus size={15} />
-            通过图片链接添加（附拍摄信息）
+            通过图片 / 视频链接添加（附拍摄信息）
           </span>
         </h2>
         <form onSubmit={onAddByUrl} className="admin-form-grid-2">
           <div className="admin-field admin-form-span-2">
-            <label className="admin-label">图片直链 URL</label>
+            <label className="admin-label">图片或视频直链 URL</label>
             <input
               className="admin-input admin-mono"
               required
-              placeholder="https://..."
+              placeholder="https://... (.jpg/.png/.mp4/.webm 或加 #video 标记)"
               value={photoUrl}
               onChange={(e) => setPhotoUrl(e.target.value)}
             />
@@ -279,15 +288,32 @@ export function AlbumDetailClient({
         <div className="admin-media-grid">
           {photos.map((item) => {
             const isCover = album.cover === item.url;
+            const isVideo = isVideoMedia(item);
             return (
               <article key={item.id} className="admin-media-card">
                 <div className="admin-media-thumb">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={item.url}
-                    alt={item.title || "照片"}
-                    loading="lazy"
-                  />
+                  {isVideo ? (
+                    <>
+                      <video
+                        src={item.url}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        controls
+                      />
+                      <span className="admin-media-type-badge">
+                        <Film size={11} />
+                        <span>视频</span>
+                      </span>
+                    </>
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={item.url}
+                      alt={item.title || "照片"}
+                      loading="lazy"
+                    />
+                  )}
                 </div>
                 <div className="admin-media-body">
                   <div style={{ fontWeight: 600 }}>
@@ -306,11 +332,14 @@ export function AlbumDetailClient({
                       type="button"
                       className="admin-btn admin-btn-sm"
                       style={{ flex: 1 }}
-                      disabled={isCover}
+                      disabled={isCover || isVideo}
+                      title={isVideo ? "视频暂不能设为相册封面" : undefined}
                       onClick={() => void onSetCover(item.url)}
                     >
                       <Star size={12} />
-                      <span>{isCover ? "当前封面" : "设为封面"}</span>
+                      <span>
+                        {isCover ? "当前封面" : isVideo ? "视频作品" : "设为封面"}
+                      </span>
                     </button>
                     <button
                       type="button"

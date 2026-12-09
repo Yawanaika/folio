@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { isVideoUrl, stripVideoHintHash } from "@/lib/media-type";
 import type { MemoDto, MemoListResult } from "@/server/modules/memos/contracts";
 import { CommentSection } from "../_components/CommentSection";
 
@@ -177,18 +178,33 @@ export function MemosTimelineClient({
                   <div
                     className={`memo-images count-${Math.min(item.images.length, 3)}`}
                   >
-                    {item.images.map((src, idx) => (
-                      <button
-                        key={`${item.id}-img-${idx}`}
-                        type="button"
-                        className="memo-image-btn"
-                        onClick={() => setPreviewImg(src)}
-                        aria-label="查看大图"
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={src} alt="" loading="lazy" />
-                      </button>
-                    ))}
+                    {item.images.map((src, idx) =>
+                      isVideoUrl(src) ? (
+                        <div
+                          key={`${item.id}-vid-${idx}`}
+                          className="memo-video-wrap"
+                        >
+                          <video
+                            src={stripVideoHintHash(src)}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            className="memo-video"
+                          />
+                        </div>
+                      ) : (
+                        <button
+                          key={`${item.id}-img-${idx}`}
+                          type="button"
+                          className="memo-image-btn"
+                          onClick={() => setPreviewImg(src)}
+                          aria-label="查看大图"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={src} alt="" loading="lazy" />
+                        </button>
+                      ),
+                    )}
                   </div>
                 ) : null}
 
