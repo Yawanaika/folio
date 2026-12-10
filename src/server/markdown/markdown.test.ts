@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeTextMetrics,
   extractInternalLinks,
+  renderMarkdown,
   renderMarkdownWithToc,
 } from "./index";
 
@@ -76,5 +77,20 @@ describe("Markdown pipeline", () => {
     expect(html).toContain('src="https://cdn.example.com/clip.webm"');
     expect(html).not.toContain("javascript:");
     expect(html).not.toContain("onerror");
+  });
+
+  it("assigns heading anchor IDs in renderMarkdown for standalone pages", async () => {
+    const md = [
+      "Jump to [English Version](#english-version-privacy-policy).",
+      "",
+      "## English Version (Privacy Policy)",
+      "",
+      "## English Version (Terms of Service)",
+    ].join("\n");
+
+    const html = await renderMarkdown(md);
+    expect(html).toContain('href="#english-version-privacy-policy"');
+    expect(html).toContain('<h2 id="english-version-privacy-policy">');
+    expect(html).toContain('<h2 id="english-version-terms-of-service">');
   });
 });

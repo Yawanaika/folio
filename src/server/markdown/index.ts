@@ -46,7 +46,7 @@ function collectText(node: HastNode): string {
  * h2/h3 entries into the TOC. Runs after `rehype-sanitize` so generated IDs
  * are preserved while author-supplied raw HTML remains stripped.
  */
-function rehypeHeadingAnchors(toc: TocEntry[]) {
+function rehypeHeadingAnchors(toc?: TocEntry[]) {
   return (tree: HastNode) => {
     const used = new Map<string, number>();
 
@@ -65,7 +65,7 @@ function rehypeHeadingAnchors(toc: TocEntry[]) {
           used.set(slug, seen + 1);
           const id = seen === 0 ? slug : `${slug}-${seen + 1}`;
           node.properties = { ...(node.properties ?? {}), id };
-          if (level === 2 || level === 3) {
+          if (toc && (level === 2 || level === 3)) {
             toc.push({ level, id, text });
           }
         }
@@ -280,17 +280,16 @@ function createPipeline(
   resolveMediaUrl?: (url: string) => string,
 ) {
   const rewriteUrl = resolveMediaUrl ?? getDefaultMediaRewriter();
-  const pipeline = unified()
+  return unified()
     .use(remarkParse)
     .use(remarkGfm)
     .use(remarkRehype)
     .use(rehypeSanitize)
     .use(rehypeVideoEmbeds)
-    .use(rehypeRewriteMediaUrls, rewriteUrl);
-  if (toc) {
-    pipeline.use(rehypeHeadingAnchors, toc);
-  }
-  return pipeline.use(rehypeHighlight, { detect: false }).use(rehypeStringify);
+    .use(rehypeRewriteMediaUrls, rewriteUrl)
+    .use(rehypeHeadingAnchors, toc)
+    .use(rehypeHighlight, { detect: false })
+    .use(rehypeStringify);
 }
 
 export async function renderMarkdown(
