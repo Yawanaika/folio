@@ -9,7 +9,7 @@ export async function StandalonePageView({ page }: { page: PostDetailDto }) {
   );
 
   return (
-    <article className="sheet-enter">
+    <article className="sheet-enter standalone-page">
       <header className="page-head">
         <h1 className="page-title">{page.title}</h1>
         {page.summary ? <p className="page-desc">{page.summary}</p> : null}

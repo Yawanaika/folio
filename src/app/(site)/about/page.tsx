@@ -36,7 +36,7 @@ export default async function AboutPage() {
   }
 
   return (
-    <article className="sheet-enter">
+    <article className="sheet-enter standalone-page">
       <header className="page-head">
         <h1 className="page-title">关于 {settings.title}</h1>
         <p className="page-desc">{settings.subtitle}</p>

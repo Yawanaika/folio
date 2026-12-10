@@ -3911,6 +3911,10 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   max-width: var(--measure);
 }
 
+.standalone-page .prose {
+  max-width: none;
+}
+
 .prose > *:first-child {
   margin-top: 0;
 }
