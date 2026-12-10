@@ -6,6 +6,7 @@ export const OAUTH_PROVIDERS = [
   "x",
   "telegram",
   "linuxdo",
+  "steam",
 ] as const;
 
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
@@ -18,6 +19,7 @@ export const OAUTH_PROVIDER_LABELS: Record<OAuthProvider, string> = {
   x: "X",
   telegram: "Telegram",
   linuxdo: "LINUX DO",
+  steam: "Steam",
 };
 
 export const oauthLoginIntentSchema = z.enum([
@@ -73,12 +75,14 @@ export interface OAuthProviderSettingsView {
   callbackUrl: string;
   defaultCallbackUrl: string;
   secretConfigured: boolean;
+  telegramBotId?: string;
 }
 
 export interface OAuthPublicProviderInfo {
   provider: OAuthProvider;
   label: string;
   telegramBotUsername?: string;
+  telegramBotId?: string;
 }
 
 export interface OAuthPublicUser {
@@ -167,6 +171,14 @@ export function buildProviderProfileUrl(
       return cleanUser
         ? `https://linux.do/u/${encodeURIComponent(cleanUser)}`
         : "";
+    case "steam":
+      if (cleanExplicit && /^https?:\/\//i.test(cleanExplicit)) {
+        return cleanExplicit;
+      }
+      if (!cleanUser) return "";
+      return /^\d{17}$/.test(cleanUser)
+        ? `https://steamcommunity.com/profiles/${cleanUser}`
+        : `https://steamcommunity.com/id/${encodeURIComponent(cleanUser)}`;
     case "google":
       return "";
   }

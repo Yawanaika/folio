@@ -338,9 +338,10 @@ export function CommentSection({
     return (
       <div className={`comment-oauth-buttons${compactStyle ? " is-compact" : ""}`}>
         {providers.map((item) =>
-          item.provider === "telegram" && item.telegramBotUsername ? (
+          item.provider === "telegram" ? (
             <TelegramLoginButton
               key={item.provider}
+              botId={item.telegramBotId}
               botUsername={item.telegramBotUsername}
               intent="visitor"
               returnTo={returnTo}

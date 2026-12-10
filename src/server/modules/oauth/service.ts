@@ -41,6 +41,7 @@ import {
   exchangeCodeForProfile,
   generatePkcePair,
   providerRequiresPkce,
+  verifySteamOpenIdAndFetchProfile,
   verifyTelegramAuthPayload,
   type NormalizedOAuthProfile,
   type RuntimeProviderConfig,
@@ -196,6 +197,28 @@ export function createOAuthService(
       .run();
   }
 
+  function extractTelegramBotId(secretEnc: string): string | undefined {
+    if (!secretEnc) return undefined;
+    try {
+      const token = decryptOAuthSecret(secretEnc);
+      const colonIdx = token.indexOf(":");
+      if (colonIdx <= 0) return undefined;
+      const candidate = token.slice(0, colonIdx).trim();
+      return /^\d+$/.test(candidate) ? candidate : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function isStoredProviderConfigured(
+    provider: OAuthProvider,
+    stored: StoredProviderConfig,
+  ): boolean {
+    if (!stored.enabled || !stored.clientSecretEnc) return false;
+    if (provider === "steam") return true;
+    return Boolean(stored.clientId);
+  }
+
   function toView(
     provider: OAuthProvider,
     stored: StoredProviderConfig,
@@ -208,6 +231,9 @@ export function createOAuthService(
       callbackUrl: stored.callbackUrl,
       defaultCallbackUrl: defaultCallbackUrlFor(provider),
       secretConfigured: stored.clientSecretEnc.length > 0,
+      ...(provider === "telegram"
+        ? { telegramBotId: extractTelegramBotId(stored.clientSecretEnc) }
+        : {}),
     };
   }
 
@@ -215,7 +241,7 @@ export function createOAuthService(
     provider: OAuthProvider,
   ): RuntimeProviderConfig | null {
     const stored = readAllStored()[provider];
-    if (!stored.enabled || !stored.clientId || !stored.clientSecretEnc) {
+    if (!isStoredProviderConfigured(provider, stored)) {
       return null;
     }
     return {
@@ -394,7 +420,13 @@ export function createOAuthService(
             "请先配置至少 32 个字符的 AUTH_SECRET，再启用第三方登录",
           );
         }
-        if (!clientId || !clientSecretEnc) {
+        if (provider === "steam") {
+          if (!clientSecretEnc) {
+            throw errors.validation(
+              "启用 Steam 登录前必须填写 Steam Web API Key",
+            );
+          }
+        } else if (!clientId || !clientSecretEnc) {
           throw errors.validation(
             provider === "telegram"
               ? "启用 Telegram 登录前必须填写 Bot 用户名和 Bot Token"
@@ -419,12 +451,15 @@ export function createOAuthService(
       const list: OAuthPublicProviderInfo[] = [];
       for (const provider of OAUTH_PROVIDERS) {
         const cfg = all[provider];
-        if (!cfg.enabled || !cfg.clientId || !cfg.clientSecretEnc) continue;
+        if (!isStoredProviderConfigured(provider, cfg)) continue;
         list.push({
           provider,
           label: OAUTH_PROVIDER_LABELS[provider],
           ...(provider === "telegram"
-            ? { telegramBotUsername: cfg.clientId.replace(/^@/, "") }
+            ? {
+                telegramBotUsername: cfg.clientId.replace(/^@/, ""),
+                telegramBotId: extractTelegramBotId(cfg.clientSecretEnc),
+              }
             : {}),
         });
       }
@@ -536,6 +571,44 @@ export function createOAuthService(
         account,
         intent: params.intent,
         returnTo: params.returnTo,
+        currentAdminId: params.currentAdminId,
+      });
+    },
+
+    async completeSteamOpenIdCallback(params: {
+      queryParams: URLSearchParams;
+      stateCookieToken: string | null;
+      currentAdminId?: number | null;
+    }): Promise<OAuthCallbackOutcome> {
+      const config = getRuntimeConfig("steam");
+      if (!config) {
+        throw errors.badRequest("站长尚未开启 Steam 登录");
+      }
+
+      if (!params.stateCookieToken) {
+        throw errors.unauthorized("登录状态已失效，请重新发起授权");
+      }
+      const stateClaims = await verifyOAuthStateToken(params.stateCookieToken);
+      const stateParam = params.queryParams.get("state")?.trim() ?? "";
+      if (
+        !stateClaims ||
+        stateClaims.provider !== "steam" ||
+        !stateParam ||
+        stateClaims.nonce !== stateParam
+      ) {
+        throw errors.unauthorized("Steam 登录状态校验失败，请重新发起登录");
+      }
+
+      const profile = await verifySteamOpenIdAndFetchProfile({
+        config,
+        queryParams: params.queryParams,
+        fetchImpl,
+      });
+      const account = upsertAccount(profile);
+      return finalizeIdentity({
+        account,
+        intent: stateClaims.intent,
+        returnTo: stateClaims.returnTo,
         currentAdminId: params.currentAdminId,
       });
     },

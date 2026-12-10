@@ -109,38 +109,25 @@ export function LoginForm({
       </form>
 
       {providers.length > 0 ? (
-        <div
-          style={{
-            paddingTop: 14,
-            borderTop: "1px dashed var(--border-strong)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-          }}
-        >
-          <div
-            className="admin-help"
-            style={{ textAlign: "center", fontSize: 12 }}
-          >
-            或使用已绑定的第三方账号登录
+        <div className="admin-login-oauth">
+          <div className="admin-login-divider">
+            <span>或使用已绑定的第三方账号登录</span>
           </div>
           <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              justifyContent: "center",
-              gap: 8,
-            }}
+            className="admin-login-oauth-grid"
+            data-count={String(providers.length)}
           >
             {providers.map((item) =>
-              item.provider === "telegram" && item.telegramBotUsername ? (
+              item.provider === "telegram" ? (
                 <TelegramLoginButton
                   key={item.provider}
+                  botId={item.telegramBotId}
                   botUsername={item.telegramBotUsername}
                   intent="admin"
                   returnTo="/admin"
                   label={item.label}
-                  className="admin-btn admin-btn-sm"
+                  className="admin-btn admin-login-oauth-btn"
+                  iconSize={14}
                   onSuccess={() => {
                     router.replace("/admin");
                     router.refresh();
@@ -151,9 +138,9 @@ export function LoginForm({
                 <a
                   key={item.provider}
                   href={`/api/auth/oauth/${item.provider}/login?intent=admin&returnTo=%2Fadmin`}
-                  className="admin-btn admin-btn-sm"
+                  className="admin-btn admin-login-oauth-btn"
                 >
-                  <OAuthProviderIcon provider={item.provider} size={13} />
+                  <OAuthProviderIcon provider={item.provider} size={14} />
                   <span>{item.label}</span>
                 </a>
               ),

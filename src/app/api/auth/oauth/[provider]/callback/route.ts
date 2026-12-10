@@ -124,6 +124,31 @@ export async function GET(
       return new Response(null, { status: 302, headers });
     }
 
+    if (provider === "steam") {
+      const admin = await getAdminSession();
+      const outcome = await getOAuthService().completeSteamOpenIdCallback({
+        queryParams: url.searchParams,
+        stateCookieToken: stateCookie,
+        currentAdminId: admin?.id ?? null,
+      });
+
+      const headers = new Headers({
+        Location: buildRedirectUrl(
+          outcome.returnTo,
+          outcome.intent === "bind_admin" ? { oauth_bound: "steam" } : undefined,
+        ),
+        "Cache-Control": "no-store",
+      });
+      headers.append("Set-Cookie", clearOAuthStateCookieHeader());
+
+      if (outcome.intent === "visitor") {
+        headers.append("Set-Cookie", buildOAuthCookieHeader(outcome.token));
+      } else if (outcome.intent === "admin") {
+        headers.append("Set-Cookie", buildAdminCookieHeader(outcome.adminToken));
+      }
+      return new Response(null, { status: 302, headers });
+    }
+
     const oauthError = url.searchParams.get("error");
     if (oauthError) {
       return redirectWithError("你已取消或拒绝第三方登录授权");

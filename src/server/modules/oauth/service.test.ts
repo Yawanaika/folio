@@ -265,6 +265,103 @@ describe("unified multi-provider OAuth service", () => {
           nowSeconds: nowSec,
         }),
       ).rejects.toThrow(/签名校验失败/);
+
+      // Telegram public provider info exposes numeric bot_id (not secret)
+      const enabledList = oauth.listEnabledProviders();
+      const tgPublic = enabledList.find((p) => p.provider === "telegram");
+      expect(tgPublic?.telegramBotId).toBe("123456");
+
+      // 5. Steam OpenID 2.0 + Steam Web API profile fetch + admin binding
+      const steamFetch: typeof fetch = async (input, init) => {
+        const url = String(input);
+        if (url === "https://steamcommunity.com/openid/login") {
+          expect(init?.method).toBe("POST");
+          const body = String(init?.body ?? "");
+          expect(body).toContain("openid.mode=check_authentication");
+          return new Response("ns:http://specs.openid.net/auth/2.0\nis_valid:true\n", {
+            status: 200,
+            headers: { "Content-Type": "text/plain" },
+          });
+        }
+        if (
+          url.startsWith(
+            "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/",
+          )
+        ) {
+          return new Response(
+            JSON.stringify({
+              response: {
+                players: [
+                  {
+                    steamid: "76561198012345678",
+                    personaname: "TennoOperator",
+                    avatarfull: "https://avatars.steamstatic.com/tenno_full.jpg",
+                    profileurl: "https://steamcommunity.com/id/tenno_op/",
+                  },
+                ],
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected Steam fetch: ${url}`);
+      };
+
+      const steamOAuth = createOAuthService(db, {
+        siteUrl: "https://blog.example.com",
+        fetchImpl: steamFetch,
+      });
+
+      const steamSaved = steamOAuth.saveProviderSettings("steam", {
+        enabled: true,
+        clientId: "",
+        clientSecret: "AABBCCDDEEFF00112233445566778899",
+        clearClientSecret: false,
+        callbackUrl: "",
+      });
+      expect(steamSaved.enabled).toBe(true);
+      expect(steamSaved.secretConfigured).toBe(true);
+
+      const steamStart = await steamOAuth.createAuthorizationRequest({
+        provider: "steam",
+        intent: "bind_admin",
+        returnTo: "/admin/settings#oauth",
+      });
+      const steamAuthUrl = new URL(steamStart.authorizeUrl);
+      expect(steamAuthUrl.origin).toBe("https://steamcommunity.com");
+      expect(steamAuthUrl.searchParams.get("openid.mode")).toBe("checkid_setup");
+      const steamReturnTo = new URL(
+        steamAuthUrl.searchParams.get("openid.return_to")!,
+      );
+      const steamNonce = steamReturnTo.searchParams.get("state")!;
+      expect(steamNonce).toBeTruthy();
+
+      const steamCallbackParams = new URLSearchParams({
+        state: steamNonce,
+        "openid.ns": "http://specs.openid.net/auth/2.0",
+        "openid.mode": "id_res",
+        "openid.op_endpoint": "https://steamcommunity.com/openid/login",
+        "openid.claimed_id":
+          "https://steamcommunity.com/openid/id/76561198012345678",
+        "openid.identity":
+          "https://steamcommunity.com/openid/id/76561198012345678",
+        "openid.return_to": steamReturnTo.toString(),
+        "openid.sig": "mock-sig",
+      });
+
+      const steamBindOutcome = await steamOAuth.completeSteamOpenIdCallback({
+        queryParams: steamCallbackParams,
+        stateCookieToken: steamStart.stateToken,
+        currentAdminId: admin.id,
+      });
+      expect(steamBindOutcome.intent).toBe("bind_admin");
+      if (steamBindOutcome.intent !== "bind_admin") throw new Error("unexpected");
+      expect(steamBindOutcome.user.provider).toBe("steam");
+      expect(steamBindOutcome.user.username).toBe("tenno_op");
+      expect(steamBindOutcome.user.displayName).toBe("TennoOperator");
+      expect(steamBindOutcome.user.profileUrl).toBe(
+        "https://steamcommunity.com/id/tenno_op/",
+      );
     } finally {
       sqlite.close();
     }

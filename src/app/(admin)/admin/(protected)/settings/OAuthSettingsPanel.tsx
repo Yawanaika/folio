@@ -57,6 +57,14 @@ const PROVIDER_HINTS: Record<
     secretPlaceholder: "LINUX DO Connect Client Secret",
     guide: "在 connect.linux.do 创建应用并配置回调地址",
   },
+  steam: {
+    idLabel: "",
+    idPlaceholder: "",
+    secretLabel: "Steam Web API Key",
+    secretPlaceholder: "粘贴 Steam Web API Key（32 位十六进制）",
+    guide:
+      "Steam 使用 OpenID 2.0 无需 Client ID；在 steamcommunity.com/dev/apikey 申请 Web API Key 用于拉取昵称与头像",
+  },
 };
 
 export function OAuthSettingsPanel({
@@ -232,7 +240,7 @@ export function OAuthSettingsPanel({
       </h2>
 
       <p className="admin-help" style={{ marginBottom: 14 }}>
-        支持 GitHub、Google、X、Telegram、LINUX DO 五大平台。开启后访客可在评论区一键登录（登录后留言可直达其 X / Telegram / LINUX DO / GitHub 主页）；管理员可在下方绑定任一已启用的平台账号用于快捷登录后台。
+        支持 GitHub、Google、X、Telegram、LINUX DO、Steam 六大平台。开启后访客可在评论区一键登录（登录后留言可直达其 X / Telegram / LINUX DO / GitHub / Steam 主页）；管理员可在下方绑定任一已启用的平台账号用于快捷登录后台。
       </p>
 
       {/* Provider selector tabs */}
@@ -289,18 +297,26 @@ export function OAuthSettingsPanel({
           </label>
         </div>
 
-        <div className="admin-field">
-          <label className="admin-label">{hint.idLabel}</label>
-          <input
-            className="admin-input admin-mono"
-            placeholder={hint.idPlaceholder}
-            value={clientId}
-            onChange={(e) => setClientId(e.target.value)}
-          />
-          <span className="admin-help">{hint.guide}</span>
-        </div>
+        {activeProvider !== "steam" ? (
+          <div className="admin-field">
+            <label className="admin-label">{hint.idLabel}</label>
+            <input
+              className="admin-input admin-mono"
+              placeholder={hint.idPlaceholder}
+              value={clientId}
+              onChange={(e) => setClientId(e.target.value)}
+            />
+            <span className="admin-help">{hint.guide}</span>
+          </div>
+        ) : null}
 
-        <div className="admin-field">
+        <div
+          className={
+            activeProvider === "steam"
+              ? "admin-field admin-form-span-2"
+              : "admin-field"
+          }
+        >
           <label className="admin-label">
             {hint.secretLabel}
             {current.secretConfigured ? (
@@ -324,6 +340,9 @@ export function OAuthSettingsPanel({
             disabled={clearClientSecret}
             onChange={(e) => setClientSecret(e.target.value)}
           />
+          {activeProvider === "steam" ? (
+            <span className="admin-help">{hint.guide}</span>
+          ) : null}
           {current.secretConfigured ? (
             <label className="admin-checkbox" style={{ marginTop: 4 }}>
               <input
@@ -422,11 +441,13 @@ export function OAuthSettingsPanel({
               item.provider === "telegram" ? (
                 <TelegramLoginButton
                   key={item.provider}
+                  botId={item.telegramBotId}
                   botUsername={item.clientId}
                   intent="bind_admin"
                   returnTo="/admin/settings#oauth"
                   label="绑定 Telegram"
                   className="admin-btn admin-btn-sm"
+                  iconSize={13}
                   onSuccess={() => {
                     onNotice({
                       type: "ok",

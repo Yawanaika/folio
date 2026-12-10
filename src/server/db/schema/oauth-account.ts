@@ -13,7 +13,8 @@ export type OAuthProviderKey =
   | "google"
   | "x"
   | "telegram"
-  | "linuxdo";
+  | "linuxdo"
+  | "steam";
 
 export const oauthAccount = sqliteTable(
   "oauth_account",

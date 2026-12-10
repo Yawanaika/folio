@@ -41,7 +41,8 @@ function normalizeProvider(raw: string): OAuthProviderKey | "" {
     raw === "google" ||
     raw === "x" ||
     raw === "telegram" ||
-    raw === "linuxdo"
+    raw === "linuxdo" ||
+    raw === "steam"
   ) {
     return raw;
   }

@@ -105,6 +105,24 @@ export function buildAuthorizeUrl(params: {
       url.searchParams.set("state", state);
       return url.toString();
     }
+    case "steam": {
+      const returnToUrl = new URL(config.callbackUrl);
+      returnToUrl.searchParams.set("state", state);
+      const url = new URL("https://steamcommunity.com/openid/login");
+      url.searchParams.set("openid.ns", "http://specs.openid.net/auth/2.0");
+      url.searchParams.set("openid.mode", "checkid_setup");
+      url.searchParams.set("openid.return_to", returnToUrl.toString());
+      url.searchParams.set("openid.realm", returnToUrl.origin);
+      url.searchParams.set(
+        "openid.identity",
+        "http://specs.openid.net/auth/2.0/identifier_select",
+      );
+      url.searchParams.set(
+        "openid.claimed_id",
+        "http://specs.openid.net/auth/2.0/identifier_select",
+      );
+      return url.toString();
+    }
     case "telegram": {
       throw errors.badRequest("Telegram 登录请通过登录组件发起");
     }
@@ -461,7 +479,139 @@ export async function exchangeCodeForProfile(params: {
 
     case "telegram":
       throw errors.badRequest("Telegram 回调请使用签名校验流程");
+
+    case "steam":
+      throw errors.badRequest("Steam 回调请使用 OpenID 2.0 校验流程");
   }
+}
+
+/**
+ * Verifies a Steam OpenID 2.0 callback via `check_authentication` against
+ * Steam Community and fetches the player's public summary (nickname, avatar,
+ * profile URL) via Steam Web API.
+ */
+export async function verifySteamOpenIdAndFetchProfile(params: {
+  config: RuntimeProviderConfig;
+  queryParams: URLSearchParams;
+  fetchImpl: typeof fetch;
+}): Promise<NormalizedOAuthProfile> {
+  const { config, queryParams, fetchImpl } = params;
+  const mode = queryParams.get("openid.mode")?.trim() ?? "";
+  if (mode === "cancel") {
+    throw errors.badRequest("你已取消或拒绝 Steam 登录授权");
+  }
+  if (mode !== "id_res") {
+    throw errors.unauthorized("Steam OpenID 回调参数无效");
+  }
+
+  const opEndpoint = queryParams.get("openid.op_endpoint")?.trim() ?? "";
+  if (opEndpoint && opEndpoint !== "https://steamcommunity.com/openid/login") {
+    throw errors.unauthorized("Steam OpenID 服务端点不匹配");
+  }
+
+  const returnTo = queryParams.get("openid.return_to")?.trim() ?? "";
+  if (returnTo) {
+    try {
+      const actualReturn = new URL(returnTo);
+      const expectedReturn = new URL(config.callbackUrl);
+      if (
+        actualReturn.origin !== expectedReturn.origin ||
+        actualReturn.pathname !== expectedReturn.pathname
+      ) {
+        throw errors.unauthorized("Steam OpenID 回调地址校验失败");
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AppError") throw err;
+      throw errors.unauthorized("Steam OpenID 回调地址格式无效");
+    }
+  }
+
+  const claimedId = queryParams.get("openid.claimed_id")?.trim() ?? "";
+  const idMatch = claimedId.match(
+    /^https?:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/i,
+  );
+  if (!idMatch?.[1]) {
+    throw errors.unauthorized("无法识别 Steam 用户 ID");
+  }
+  const steamId64 = idMatch[1];
+
+  const verifyForm = new URLSearchParams();
+  for (const [k, v] of queryParams.entries()) {
+    if (k.startsWith("openid.")) {
+      verifyForm.set(k, v);
+    }
+  }
+  verifyForm.set("openid.mode", "check_authentication");
+
+  let verifyRes: Response;
+  try {
+    verifyRes = await fetchImpl("https://steamcommunity.com/openid/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "text/plain",
+      },
+      body: verifyForm.toString(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    });
+  } catch {
+    throw errors.upstream("无法连接 Steam OpenID 校验服务，请稍后再试");
+  }
+
+  const verifyText = await verifyRes.text().catch(() => "");
+  if (!verifyRes.ok || !/^is_valid\s*:\s*true$/m.test(verifyText)) {
+    throw errors.unauthorized("Steam OpenID 签名校验失败，请重新登录");
+  }
+
+  const summaryUrl = new URL(
+    "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/",
+  );
+  summaryUrl.searchParams.set("key", config.clientSecret);
+  summaryUrl.searchParams.set("steamids", steamId64);
+
+  const summaryPayload = await fetchJsonWithTimeout(
+    fetchImpl,
+    summaryUrl.toString(),
+    { headers: { Accept: "application/json" } },
+    "Steam Web API",
+  );
+
+  const responseObj =
+    typeof summaryPayload.response === "object" && summaryPayload.response !== null
+      ? (summaryPayload.response as Record<string, unknown>)
+      : null;
+  const players = Array.isArray(responseObj?.players)
+    ? (responseObj.players as Array<Record<string, unknown>>)
+    : [];
+  const player = players[0] ?? {};
+
+  const displayName =
+    safeString(player.personaname, 120) || `Steam_${steamId64.slice(-6)}`;
+  const avatar =
+    safeAvatarUrl(player.avatarfull) ||
+    safeAvatarUrl(player.avatarmedium) ||
+    safeAvatarUrl(player.avatar);
+  const profileUrl =
+    safeAvatarUrl(player.profileurl) ||
+    `https://steamcommunity.com/profiles/${steamId64}`;
+  const vanityMatch = profileUrl.match(
+    /^https?:\/\/steamcommunity\.com\/id\/([^/?#]+)/i,
+  );
+  const username = vanityMatch?.[1]
+    ? decodeURIComponent(vanityMatch[1])
+    : steamId64;
+
+  return {
+    provider: "steam",
+    providerUserId: steamId64,
+    username: username.slice(0, 120),
+    displayName,
+    email: "",
+    avatar,
+    profileUrl,
+    bio: "",
+  };
 }
 
 /**
