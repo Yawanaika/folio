@@ -14,7 +14,38 @@ interface TelegramWidgetUser {
   hash: string;
 }
 
+interface TelegramLoginSdk {
+  auth: (
+    options: {
+      bot_id: string;
+      request_access?: string | boolean;
+      lang?: string;
+    },
+    callback: (user: TelegramWidgetUser | false | null | undefined) => void,
+  ) => void;
+}
+
+declare global {
+  interface Window {
+    Telegram?: {
+      Login?: TelegramLoginSdk;
+    };
+  }
+}
+
 const TELEGRAM_OAUTH_ORIGIN = "https://oauth.telegram.org";
+const TELEGRAM_SDK_SCRIPT_ID = "folio-telegram-widget-sdk";
+
+function ensureTelegramSdkLoaded() {
+  if (typeof document === "undefined") return;
+  if (window.Telegram?.Login?.auth) return;
+  if (document.getElementById(TELEGRAM_SDK_SCRIPT_ID)) return;
+  const script = document.createElement("script");
+  script.id = TELEGRAM_SDK_SCRIPT_ID;
+  script.src = "https://telegram.org/js/telegram-widget.js?22";
+  script.async = true;
+  document.head.appendChild(script);
+}
 
 function parseTelegramMessage(raw: unknown): {
   kind: "result" | "cancelled" | "ignore";
@@ -43,13 +74,44 @@ function parseTelegramMessage(raw: unknown): {
     }
     return { kind: "cancelled" };
   }
-  if (msg.event === "auth_user" && msg.auth_data && typeof msg.auth_data === "object") {
+  if (
+    msg.event === "auth_user" &&
+    msg.auth_data &&
+    typeof msg.auth_data === "object"
+  ) {
     const candidate = msg.auth_data as Partial<TelegramWidgetUser>;
     if (candidate.id && candidate.hash && candidate.auth_date) {
       return { kind: "result", user: candidate as TelegramWidgetUser };
     }
   }
   return { kind: "ignore" };
+}
+
+async function fetchTelegramAuthDataFallback(
+  botId: string,
+): Promise<TelegramWidgetUser | null> {
+  try {
+    const res = await fetch(`${TELEGRAM_OAUTH_ORIGIN}/auth/get`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: `bot_id=${encodeURIComponent(botId)}`,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      user?: Partial<TelegramWidgetUser>;
+    } | null;
+    const user = data?.user;
+    if (user && user.id && user.hash && user.auth_date) {
+      return user as TelegramWidgetUser;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function TelegramLoginButton({
@@ -81,6 +143,7 @@ export function TelegramLoginButton({
   }, []);
 
   useEffect(() => {
+    ensureTelegramSdkLoaded();
     return () => {
       cleanupPopup();
     };
@@ -131,6 +194,20 @@ export function TelegramLoginButton({
       return;
     }
 
+    // Prefer Telegram's official SDK popup flow (handles postMessage + /auth/get fallback)
+    if (window.Telegram?.Login?.auth) {
+      window.Telegram.Login.auth(
+        { bot_id: cleanBotId, request_access: "write" },
+        (user) => {
+          if (user && user.id && user.hash && user.auth_date) {
+            void submitTelegramUser(user);
+          }
+        },
+      );
+      return;
+    }
+
+    // Fallback when telegram-widget.js hasn't finished loading yet
     cleanupPopup();
 
     const width = 550;
@@ -147,14 +224,13 @@ export function TelegramLoginButton({
     const authUrl = new URL(`${TELEGRAM_OAUTH_ORIGIN}/auth`);
     authUrl.searchParams.set("bot_id", cleanBotId);
     authUrl.searchParams.set("origin", window.location.origin);
-    authUrl.searchParams.set("embed", "1");
     authUrl.searchParams.set("request_access", "write");
     authUrl.searchParams.set("return_to", window.location.href);
 
     const popup = window.open(
       authUrl.toString(),
-      "folio_telegram_oauth",
-      `width=${width},height=${height},left=${left},top=${top},status=no,location=no,menubar=no,toolbar=no,resizable=yes,scrollbars=yes`,
+      `telegram_oauth_bot${cleanBotId}`,
+      `width=${width},height=${height},left=${left},top=${top},status=0,location=0,menubar=0,toolbar=0`,
     );
 
     if (!popup) {
@@ -165,28 +241,36 @@ export function TelegramLoginButton({
     popup.focus();
 
     let settled = false;
+    const finish = (user: TelegramWidgetUser | null) => {
+      if (settled) return;
+      settled = true;
+      cleanupPopup();
+      if (user) {
+        void submitTelegramUser(user);
+      }
+    };
+
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== TELEGRAM_OAUTH_ORIGIN) return;
       if (event.source && event.source !== popup) return;
       const parsed = parseTelegramMessage(event.data);
       if (parsed.kind === "ignore") return;
-      settled = true;
-      cleanupPopup();
       try {
         popup.close();
       } catch {
         // Ignore cross-origin close errors
       }
-      if (parsed.kind === "result" && parsed.user) {
-        void submitTelegramUser(parsed.user);
-      }
+      finish(parsed.kind === "result" ? (parsed.user ?? null) : null);
     };
 
     const closedTimer = window.setInterval(() => {
       if (popup.closed && !settled) {
         cleanupPopup();
+        void fetchTelegramAuthDataFallback(cleanBotId).then((user) => {
+          finish(user);
+        });
       }
-    }, 400);
+    }, 150);
 
     window.addEventListener("message", onMessage);
     cleanupRef.current = () => {
