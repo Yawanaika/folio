@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
-import { GITHUB_STATE_COOKIE } from "@/server/auth/constants";
+import { GET as handleUnifiedOAuthCallback } from "@/app/api/auth/oauth/[provider]/callback/route";
+import {
+  GITHUB_STATE_COOKIE,
+  OAUTH_STATE_COOKIE,
+} from "@/server/auth/constants";
 import {
   buildGithubCookieHeader,
   clearGithubStateCookieHeader,
@@ -22,9 +26,25 @@ function timingSafeEquals(a: string, b: string): boolean {
 }
 
 export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const oauthStateCookie = readCookieFromRequest(request, OAUTH_STATE_COOKIE);
+  const legacyStateCookie = readCookieFromRequest(request, GITHUB_STATE_COOKIE);
+  const queryState = url.searchParams.get("state")?.trim() ?? "";
+  const matchesLegacyState = Boolean(
+    legacyStateCookie && queryState && timingSafeEquals(legacyStateCookie, queryState),
+  );
+
+  // Backward compatibility: existing GitHub OAuth apps configured with
+  // `/api/auth/github/callback` may receive callbacks initiated by the unified
+  // `/api/auth/oauth/github/login` flow (which sets `folio_oauth_state`).
+  if (oauthStateCookie && !matchesLegacyState) {
+    return handleUnifiedOAuthCallback(request, {
+      params: Promise.resolve({ provider: "github" }),
+    });
+  }
+
   return handle(
     async () => {
-      const url = new URL(request.url);
       if (url.searchParams.has("error")) {
         const headers = new Headers();
         headers.append("Set-Cookie", clearGithubStateCookieHeader());
@@ -39,8 +59,7 @@ export async function GET(request: Request) {
       const query = githubCallbackQuerySchema.parse(
         Object.fromEntries(url.searchParams),
       );
-      const expectedState = readCookieFromRequest(request, GITHUB_STATE_COOKIE);
-      if (!expectedState || !timingSafeEquals(expectedState, query.state)) {
+      if (!legacyStateCookie || !timingSafeEquals(legacyStateCookie, query.state)) {
         throw errors.badRequest("登录状态已失效，请重新发起 GitHub 登录");
       }
 

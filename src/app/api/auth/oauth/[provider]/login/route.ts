@@ -1,4 +1,7 @@
-import { buildOAuthStateCookieHeader } from "@/server/auth/cookies";
+import {
+  buildOAuthStateCookieHeader,
+  clearGithubStateCookieHeader,
+} from "@/server/auth/cookies";
 import { requireAdmin } from "@/server/auth/guard";
 import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
@@ -59,6 +62,9 @@ export async function GET(
         "Cache-Control": "no-store",
       });
       headers.append("Set-Cookie", buildOAuthStateCookieHeader(stateToken));
+      if (parsedProvider.data === "github") {
+        headers.append("Set-Cookie", clearGithubStateCookieHeader());
+      }
 
       return new Response(null, { status: 302, headers });
     },
