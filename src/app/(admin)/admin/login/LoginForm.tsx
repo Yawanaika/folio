@@ -9,21 +9,21 @@ import type { OAuthPublicProviderInfo } from "@/server/modules/oauth/contracts";
 
 export function LoginForm({
   providers = [],
+  initialError = null,
 }: {
   providers?: OAuthPublicProviderInfo[];
+  initialError?: string | null;
 }) {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    const oauthError = params.get("oauth_error");
-    if (oauthError) {
-      setError(oauthError);
+    if (params.has("oauth_error")) {
       params.delete("oauth_error");
       const next = params.toString();
       window.history.replaceState(

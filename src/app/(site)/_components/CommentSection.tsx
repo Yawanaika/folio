@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react";
 import {
   getProviderDisplayName,
   OAuthProviderIcon,
@@ -26,21 +33,36 @@ interface SavedAuthor {
   url: string;
 }
 
-function readSavedAuthor(): SavedAuthor {
+const EMPTY_SAVED_AUTHOR: SavedAuthor = { name: "", email: "", url: "" };
+let cachedAuthorRaw: string | null = null;
+let cachedAuthorValue: SavedAuthor = EMPTY_SAVED_AUTHOR;
+
+function subscribeSavedAuthor() {
+  return () => {};
+}
+
+function getServerSavedAuthor(): SavedAuthor {
+  return EMPTY_SAVED_AUTHOR;
+}
+
+function getClientSavedAuthor(): SavedAuthor {
   if (typeof window === "undefined") {
-    return { name: "", email: "", url: "" };
+    return EMPTY_SAVED_AUTHOR;
   }
   try {
     const raw = window.localStorage.getItem(AUTHOR_STORAGE_KEY);
-    if (!raw) return { name: "", email: "", url: "" };
+    if (!raw) return EMPTY_SAVED_AUTHOR;
+    if (raw === cachedAuthorRaw) return cachedAuthorValue;
     const parsed = JSON.parse(raw) as Partial<SavedAuthor>;
-    return {
+    cachedAuthorRaw = raw;
+    cachedAuthorValue = {
       name: typeof parsed.name === "string" ? parsed.name : "",
       email: typeof parsed.email === "string" ? parsed.email : "",
       url: typeof parsed.url === "string" ? parsed.url : "",
     };
+    return cachedAuthorValue;
   } catch {
-    return { name: "", email: "", url: "" };
+    return EMPTY_SAVED_AUTHOR;
   }
 }
 
@@ -97,10 +119,18 @@ export function CommentSection({
     username: string;
   } | null>(null);
 
-  // Guest form fields
-  const [authorName, setAuthorName] = useState("");
-  const [authorEmail, setAuthorEmail] = useState("");
-  const [authorUrl, setAuthorUrl] = useState("");
+  // Guest form fields (hydrated from localStorage without setState in effect)
+  const savedAuthor = useSyncExternalStore(
+    subscribeSavedAuthor,
+    getClientSavedAuthor,
+    getServerSavedAuthor,
+  );
+  const [authorNameInput, setAuthorNameInput] = useState<string | null>(null);
+  const [authorEmailInput, setAuthorEmailInput] = useState<string | null>(null);
+  const [authorUrlInput, setAuthorUrlInput] = useState<string | null>(null);
+  const authorName = authorNameInput ?? savedAuthor.name;
+  const authorEmail = authorEmailInput ?? savedAuthor.email;
+  const authorUrl = authorUrlInput ?? savedAuthor.url;
 
   const [content, setContent] = useState("");
   const [honeypot, setHoneypot] = useState("");
@@ -114,33 +144,32 @@ export function CommentSection({
     text: string;
   } | null>(null);
 
-  const fetchAuthStatus = useCallback(async () => {
+  const fetchAuthStatus = useCallback(async (initialOAuthError?: string | null) => {
     try {
       const res = await fetch("/api/auth/oauth/status", {
         credentials: "same-origin",
       });
-      if (!res.ok) return;
-      const data = (await res.json()) as OAuthStatusResponse;
-      setProviders(data.providers ?? []);
-      setAllowGuestComments(data.allowGuestComments !== false);
-      setOauthUser(data.user ?? null);
-      setAdminUser(data.adminUser ?? null);
+      if (res.ok) {
+        const data = (await res.json()) as OAuthStatusResponse;
+        setProviders(data.providers ?? []);
+        setAllowGuestComments(data.allowGuestComments);
+        setOauthUser(data.user ?? null);
+        setAdminUser(data.adminUser ?? null);
+      }
     } finally {
+      if (initialOAuthError) {
+        setFeedback({ type: "error", text: initialOAuthError });
+      }
       setAuthLoaded(true);
     }
   }, []);
 
   useEffect(() => {
-    const saved = readSavedAuthor();
-    if (saved.name) setAuthorName(saved.name);
-    if (saved.email) setAuthorEmail(saved.email);
-    if (saved.url) setAuthorUrl(saved.url);
-
+    let oauthError: string | null = null;
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      const oauthError = params.get("oauth_error");
+      oauthError = params.get("oauth_error");
       if (oauthError) {
-        setFeedback({ type: "error", text: oauthError });
         params.delete("oauth_error");
         const next = params.toString();
         window.history.replaceState(
@@ -151,7 +180,7 @@ export function CommentSection({
       }
     }
 
-    void fetchAuthStatus();
+    void fetchAuthStatus(oauthError);
   }, [fetchAuthStatus]);
 
   const fetchComments = useCallback(async () => {
@@ -548,7 +577,7 @@ export function CommentSection({
                   required
                   maxLength={40}
                   value={authorName}
-                  onChange={(e) => setAuthorName(e.target.value)}
+                  onChange={(e) => setAuthorNameInput(e.target.value)}
                   aria-label="昵称"
                 />
                 <input
@@ -557,7 +586,7 @@ export function CommentSection({
                   placeholder="邮箱（选填，不公开）"
                   maxLength={160}
                   value={authorEmail}
-                  onChange={(e) => setAuthorEmail(e.target.value)}
+                  onChange={(e) => setAuthorEmailInput(e.target.value)}
                   aria-label="邮箱"
                 />
                 <input
@@ -566,7 +595,7 @@ export function CommentSection({
                   placeholder="个人主页（选填 https://）"
                   maxLength={500}
                   value={authorUrl}
-                  onChange={(e) => setAuthorUrl(e.target.value)}
+                  onChange={(e) => setAuthorUrlInput(e.target.value)}
                   aria-label="个人主页"
                 />
               </div>

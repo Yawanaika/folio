@@ -85,15 +85,21 @@ export function OAuthSettingsPanel({
   const [saving, setSaving] = useState(false);
   const [unbindingId, setUnbindingId] = useState<number | null>(null);
 
-  useEffect(() => {
-    const found = providers.find((p) => p.provider === activeProvider);
-    if (!found) return;
-    setEnabled(found.enabled);
-    setClientId(found.clientId);
+  function applyProviderToForm(item: OAuthProviderSettingsView) {
+    setEnabled(item.enabled);
+    setClientId(item.clientId);
     setClientSecret("");
     setClearClientSecret(false);
-    setCallbackUrl(found.callbackUrl);
-  }, [activeProvider, providers]);
+    setCallbackUrl(item.callbackUrl);
+  }
+
+  function selectProvider(provider: OAuthProvider) {
+    setActiveProvider(provider);
+    const found = providers.find((p) => p.provider === provider);
+    if (found) {
+      applyProviderToForm(found);
+    }
+  }
 
   // Display callback feedback when returning from admin binding flow
   useEffect(() => {
@@ -132,6 +138,10 @@ export function OAuthSettingsPanel({
       }>("/api/admin/oauth");
       setProviders(res.providers);
       setBindings(res.bindings);
+      const found = res.providers.find((p) => p.provider === activeProvider);
+      if (found) {
+        applyProviderToForm(found);
+      }
     } catch {
       // Ignore refresh error
     }
@@ -155,8 +165,7 @@ export function OAuthSettingsPanel({
       setProviders((prev) =>
         prev.map((item) => (item.provider === updated.provider ? updated : item)),
       );
-      setClientSecret("");
-      setClearClientSecret(false);
+      applyProviderToForm(updated);
       onNotice({
         type: "ok",
         text: updated.enabled
@@ -245,7 +254,7 @@ export function OAuthSettingsPanel({
               key={item.provider}
               type="button"
               className={`admin-btn admin-btn-sm${active ? " admin-btn-primary" : ""}`}
-              onClick={() => setActiveProvider(item.provider)}
+              onClick={() => selectProvider(item.provider)}
             >
               <OAuthProviderIcon provider={item.provider} size={13} />
               <span>{item.label}</span>

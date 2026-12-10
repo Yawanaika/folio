@@ -35,11 +35,19 @@ function loadEnabledOAuthProviders(): OAuthPublicProviderInfo[] {
   }
 }
 
-export default async function AdminLoginPage() {
+export default async function AdminLoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ oauth_error?: string | string[] }>;
+}) {
   const session = await getAdminSession();
   if (session) {
     redirect("/admin");
   }
+
+  const sp = await searchParams;
+  const initialError =
+    typeof sp.oauth_error === "string" ? sp.oauth_error : null;
 
   const brand = loadAdminBrand();
   const enabledProviders = loadEnabledOAuthProviders();
@@ -87,7 +95,7 @@ export default async function AdminLoginPage() {
             请验证管理员身份以进入写作与内容管理台
           </p>
         </div>
-        <LoginForm providers={enabledProviders} />
+        <LoginForm providers={enabledProviders} initialError={initialError} />
       </div>
       <Link href="/" className="admin-login-back">
         ← 返回前台书房
