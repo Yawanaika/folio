@@ -31,6 +31,16 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: item.kind === "post" ? 0.8 : 0.7,
     }));
 
+    const standalonePages = getPostsService().listPublishedPages(100);
+    const pageEntries: MetadataRoute.Sitemap = standalonePages
+      .filter((item) => item.slug !== "about")
+      .map((item) => ({
+        url: `${siteUrl}/${encodeURIComponent(item.slug)}`,
+        lastModified: new Date(item.updatedAt),
+        changeFrequency: "monthly",
+        priority: 0.6,
+      }));
+
     const categories = getTaxonomyService().listCategories();
     const categoryEntries: MetadataRoute.Sitemap = categories
       .filter((c) => c.postCount > 0)
@@ -49,7 +59,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
         priority: 0.5,
       }));
 
-    return [...baseEntries, ...postEntries, ...categoryEntries, ...tagEntries];
+    return [
+      ...baseEntries,
+      ...pageEntries,
+      ...postEntries,
+      ...categoryEntries,
+      ...tagEntries,
+    ];
   } catch {
     return baseEntries;
   }

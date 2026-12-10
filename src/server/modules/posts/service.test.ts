@@ -135,4 +135,53 @@ describe("posts domain service", () => {
       sqlite.close();
     }
   });
+
+  it("lists only published standalone pages for root /[slug] routing and sitemap", () => {
+    const { sqlite, posts } = setup();
+    try {
+      posts.create({
+        kind: "page",
+        maturity: null,
+        title: "公共隐私权政策",
+        slug: "privacypolicy",
+        summary: "隐私说明",
+        content: "# 隐私权政策",
+        cover: "",
+        tags: [],
+        status: "published",
+        isPinned: false,
+      });
+      posts.create({
+        kind: "page",
+        maturity: null,
+        title: "草稿页",
+        slug: "draft-page",
+        summary: "",
+        content: "draft",
+        cover: "",
+        tags: [],
+        status: "draft",
+        isPinned: false,
+      });
+      posts.create({
+        kind: "post",
+        maturity: null,
+        title: "普通文章",
+        slug: "normal-post",
+        summary: "",
+        content: "body",
+        cover: "",
+        tags: [],
+        status: "published",
+        isPinned: false,
+      });
+
+      const pages = posts.listPublishedPages();
+      expect(pages.map((p) => p.slug)).toEqual(["privacypolicy"]);
+      expect(posts.getPublicBySlug("privacypolicy")?.kind).toBe("page");
+      expect(posts.getPublicBySlug("draft-page")).toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
 });

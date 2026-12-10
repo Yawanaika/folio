@@ -540,6 +540,20 @@ export function createPostsService(db: AppDatabase) {
       }));
     },
 
+    listPublishedPages(limit = 100): PostSummaryDto[] {
+      this.publishDueScheduledPosts();
+
+      const rows = db
+        .select()
+        .from(post)
+        .where(and(eq(post.status, "published"), eq(post.kind, "page")))
+        .orderBy(desc(post.updatedAt), desc(post.id))
+        .limit(limit)
+        .all();
+
+      return hydrateSummaries(rows);
+    },
+
     listAdmin(query: AdminPostListQuery): PaginatedPostsDto {
       this.publishDueScheduledPosts();
 

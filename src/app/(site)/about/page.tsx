@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import { renderMarkdown } from "@/server/markdown";
 import { getPostsService } from "@/server/modules/posts";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
   getSettingsService,
 } from "@/server/modules/settings";
+import { StandalonePageView } from "../_components/StandalonePageView";
 
 export const dynamic = "force-dynamic";
 
@@ -32,18 +32,7 @@ export default async function AboutPage() {
   const aboutPost = getPostsService().getPublicBySlug("about");
 
   if (aboutPost) {
-    const html = await renderMarkdown(aboutPost.content);
-    return (
-      <article className="sheet-enter">
-        <header className="page-head">
-          <h1 className="page-title">{aboutPost.title}</h1>
-          {aboutPost.summary ? (
-            <p className="page-desc">{aboutPost.summary}</p>
-          ) : null}
-        </header>
-        <div className="prose" dangerouslySetInnerHTML={{ __html: html }} />
-      </article>
-    );
+    return <StandalonePageView page={aboutPost} />;
   }
 
   return (
