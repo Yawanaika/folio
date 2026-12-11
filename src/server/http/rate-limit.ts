@@ -73,6 +73,7 @@ export const rateLimits = {
   search: { name: "search", limit: 60, windowMs: 60_000 },
   upload: { name: "upload", limit: 30, windowMs: 60_000 },
   comment: { name: "comment", limit: 10, windowMs: 5 * 60_000 },
+  steamSync: { name: "steam-sync", limit: 12, windowMs: 60_000 },
 } as const satisfies Record<string, RateLimitRule>;
 
 export function enforceRateLimit(

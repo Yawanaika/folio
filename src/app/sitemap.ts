@@ -15,6 +15,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${siteUrl}/bookmarks`, changeFrequency: "weekly", priority: 0.7 },
     { url: `${siteUrl}/photos`, changeFrequency: "weekly", priority: 0.7 },
     { url: `${siteUrl}/music`, changeFrequency: "weekly", priority: 0.6 },
+    { url: `${siteUrl}/games`, changeFrequency: "daily", priority: 0.7 },
     { url: `${siteUrl}/now`, changeFrequency: "weekly", priority: 0.7 },
     { url: `${siteUrl}/guestbook`, changeFrequency: "weekly", priority: 0.6 },
     { url: `${siteUrl}/friends`, changeFrequency: "monthly", priority: 0.6 },

@@ -16,6 +16,7 @@ export const NAV_TAB_ICONS = [
   "globe",
   "code",
   "link",
+  "gamepad",
 ] as const;
 
 export type NavTabIcon = (typeof NAV_TAB_ICONS)[number];
@@ -279,6 +280,7 @@ export const DEFAULT_NAV_TABS: NavTabItem[] = [
   { id: "bookmarks", label: "书签", href: "/bookmarks", icon: "none", enabled: true, group: "collection" },
   { id: "photos", label: "照片墙", href: "/photos", icon: "none", enabled: true, group: "collection" },
   { id: "music", label: "音乐", href: "/music", icon: "none", enabled: true, group: "collection" },
+  { id: "games", label: "游戏", href: "/games", icon: "none", enabled: true, group: "collection" },
   { id: "now", label: "此刻", href: "/now", icon: "none", enabled: true, group: "primary" },
   { id: "guestbook", label: "留言板", href: "/guestbook", icon: "none", enabled: true, group: "footer" },
   { id: "friends", label: "友链", href: "/friends", icon: "none", enabled: true, group: "footer" },
@@ -297,6 +299,7 @@ export const COLLECTION_NAV_HREFS = new Set([
   "/bookmarks",
   "/photos",
   "/music",
+  "/games",
 ]);
 
 const LEGACY_DEFAULT_NAV_SNAPSHOT: ReadonlyArray<{
@@ -321,6 +324,20 @@ const LEGACY_DEFAULT_NAV_SNAPSHOT: ReadonlyArray<{
   { id: "about", label: "关于", href: "/about", icon: "none", enabled: true },
 ];
 
+const PREVIOUS_DEFAULT_NAV_SNAPSHOT: ReadonlyArray<NavTabItem> = [
+  { id: "posts", label: "文章", href: "/posts", icon: "none", enabled: true, group: "primary" },
+  { id: "memos", label: "动态", href: "/memos", icon: "none", enabled: true, group: "primary" },
+  { id: "projects", label: "项目", href: "/projects", icon: "none", enabled: true, group: "primary" },
+  { id: "bookmarks", label: "书签", href: "/bookmarks", icon: "none", enabled: true, group: "collection" },
+  { id: "photos", label: "照片墙", href: "/photos", icon: "none", enabled: true, group: "collection" },
+  { id: "music", label: "音乐", href: "/music", icon: "none", enabled: true, group: "collection" },
+  { id: "now", label: "此刻", href: "/now", icon: "none", enabled: true, group: "primary" },
+  { id: "guestbook", label: "留言板", href: "/guestbook", icon: "none", enabled: true, group: "footer" },
+  { id: "friends", label: "友链", href: "/friends", icon: "none", enabled: true, group: "footer" },
+  { id: "about", label: "关于", href: "/about", icon: "none", enabled: true, group: "footer" },
+  { id: "search", label: "搜索", href: "/search", icon: "none", enabled: true, group: "primary" },
+];
+
 export function resolveNavTabGroup(
   tab: Pick<NavTabItem, "href" | "group">,
 ): NavTabGroup {
@@ -331,26 +348,44 @@ export function resolveNavTabGroup(
 }
 
 /**
- * Detect the untouched legacy 13-item default navigation list (no explicit `group` field)
- * so existing installations seamlessly adopt the new semantic-group navigation.
+ * Detect untouched legacy default navigation snapshots so existing installations
+ * seamlessly adopt newly added default tabs (such as /games under 藏馆).
  */
 export function isLegacyDefaultNavTabs(raw: unknown): boolean {
-  if (!Array.isArray(raw) || raw.length !== LEGACY_DEFAULT_NAV_SNAPSHOT.length) {
+  if (!Array.isArray(raw)) {
     return false;
   }
-  return raw.every((entry, idx) => {
-    if (!entry || typeof entry !== "object") return false;
-    const obj = entry as Record<string, unknown>;
-    if ("group" in obj && obj.group !== undefined) return false;
-    const expected = LEGACY_DEFAULT_NAV_SNAPSHOT[idx]!;
-    return (
-      obj.id === expected.id &&
-      obj.label === expected.label &&
-      obj.href === expected.href &&
-      (obj.icon === undefined || obj.icon === expected.icon) &&
-      (obj.enabled === undefined || obj.enabled === expected.enabled)
-    );
-  });
+  if (raw.length === LEGACY_DEFAULT_NAV_SNAPSHOT.length) {
+    return raw.every((entry, idx) => {
+      if (!entry || typeof entry !== "object") return false;
+      const obj = entry as Record<string, unknown>;
+      if ("group" in obj && obj.group !== undefined) return false;
+      const expected = LEGACY_DEFAULT_NAV_SNAPSHOT[idx]!;
+      return (
+        obj.id === expected.id &&
+        obj.label === expected.label &&
+        obj.href === expected.href &&
+        (obj.icon === undefined || obj.icon === expected.icon) &&
+        (obj.enabled === undefined || obj.enabled === expected.enabled)
+      );
+    });
+  }
+  if (raw.length === PREVIOUS_DEFAULT_NAV_SNAPSHOT.length) {
+    return raw.every((entry, idx) => {
+      if (!entry || typeof entry !== "object") return false;
+      const obj = entry as Record<string, unknown>;
+      const expected = PREVIOUS_DEFAULT_NAV_SNAPSHOT[idx]!;
+      return (
+        obj.id === expected.id &&
+        obj.label === expected.label &&
+        obj.href === expected.href &&
+        (obj.icon === undefined || obj.icon === expected.icon) &&
+        (obj.enabled === undefined || obj.enabled === expected.enabled) &&
+        (obj.group === undefined || obj.group === expected.group)
+      );
+    });
+  }
+  return false;
 }
 
 export type SiteHeaderNavItem =

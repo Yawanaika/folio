@@ -48,6 +48,11 @@ export function revalidateMusic(): void {
   safeRevalidatePath("/music");
 }
 
+export function revalidateGames(): void {
+  safeRevalidatePath("/games");
+  safeRevalidatePath("/sitemap.xml");
+}
+
 export function revalidateProjects(): void {
   safeRevalidatePath("/projects");
   safeRevalidatePath("/sitemap.xml");

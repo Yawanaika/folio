@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { GITHUB_COOKIE, OAUTH_COOKIE } from "@/server/auth/constants";
 import { readCookieFromRequest } from "@/server/auth/cookies";
 import {
@@ -698,6 +698,46 @@ export function createOAuthService(
       if (res.changes === 0) {
         throw errors.notFound("未找到对应的管理员绑定记录");
       }
+    },
+
+    /**
+     * Reads the configured Steam Web API key (even if visitor Steam OAuth login is
+     * toggled off, as long as an encrypted key is stored) and any admin-bound Steam
+     * account so server-only modules like the Games showcase can sync Steam data.
+     */
+    getSteamRuntimeCredential(): {
+      apiKey: string | null;
+      steamLoginEnabled: boolean;
+      boundAccount: OAuthAdminBindingDto | null;
+    } {
+      const stored = readAllStored().steam;
+      let apiKey: string | null = null;
+      if (stored.clientSecretEnc) {
+        try {
+          const decrypted = decryptOAuthSecret(stored.clientSecretEnc).trim();
+          if (decrypted) apiKey = decrypted;
+        } catch {
+          apiKey = null;
+        }
+      }
+
+      const boundRow = db
+        .select()
+        .from(oauthAccount)
+        .where(
+          and(
+            eq(oauthAccount.provider, "steam"),
+            isNotNull(oauthAccount.adminUserId),
+          ),
+        )
+        .orderBy(desc(oauthAccount.updatedAt))
+        .get();
+
+      return {
+        apiKey,
+        steamLoginEnabled: isStoredProviderConfigured("steam", stored),
+        boundAccount: boundRow ? toAdminBindingDto(boundRow) : null,
+      };
     },
   };
 }
