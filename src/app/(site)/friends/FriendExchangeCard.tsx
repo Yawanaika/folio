@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { copyTextToClipboard } from "../_components/clipboard";
 
@@ -256,17 +257,31 @@ export function FriendExchangeCard({
           </div>
         </div>
 
-        {site.contactEmail ? (
-          <div className="friend-exchange-footer">
-            <span>
-              欢迎独立站点交换友链，来信请发至{" "}
-              <a
-                href={`mailto:${site.contactEmail}`}
-                className="friend-exchange-mail"
-              >
-                {site.contactEmail}
-              </a>
-            </span>
+        <div className="friend-exchange-footer">
+          <span>
+            欢迎独立站点交换友链，可前往{" "}
+            <Link href="/guestbook" className="friend-exchange-link">
+              <span>留言板</span>
+              <span className="friend-exchange-link-arrow" aria-hidden="true">
+                →
+              </span>
+            </Link>{" "}
+            留言
+            {site.contactEmail ? (
+              <>
+                ，或来信至{" "}
+                <a
+                  href={`mailto:${site.contactEmail}`}
+                  className="friend-exchange-mail"
+                >
+                  {site.contactEmail}
+                </a>
+              </>
+            ) : (
+              "。"
+            )}
+          </span>
+          {site.contactEmail ? (
             <button
               type="button"
               className={`friend-copy-btn${copiedKey === "email" ? " copied" : ""}`}
@@ -275,8 +290,8 @@ export function FriendExchangeCard({
               {copiedKey === "email" ? <CheckIcon /> : <CopyIcon />}
               <span>{copiedKey === "email" ? "已复制邮箱" : "复制邮箱"}</span>
             </button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
     </section>
   );
