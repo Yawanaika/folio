@@ -14,20 +14,25 @@ export interface PostRevisionsDrawerProps {
 }
 
 export function PostRevisionsDrawer({
-  postId,
   open,
+  ...rest
+}: PostRevisionsDrawerProps) {
+  if (!open) return null;
+  return <PostRevisionsDrawerContent key={rest.postId} {...rest} />;
+}
+
+function PostRevisionsDrawerContent({
+  postId,
   onClose,
   onRestored,
   onError,
-}: PostRevisionsDrawerProps) {
+}: Omit<PostRevisionsDrawerProps, "open">) {
   const [revisions, setRevisions] = useState<PostRevisionDto[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [restoringId, setRestoringId] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
-    setLoading(true);
     void adminApi
       .get<{ items: PostRevisionDto[] }>(`/api/admin/posts/${postId}/revisions`)
       .then((res) => {
@@ -48,7 +53,7 @@ export function PostRevisionsDrawer({
     return () => {
       cancelled = true;
     };
-  }, [onError, open, postId]);
+  }, [onError, postId]);
 
   async function restoreRevision(revisionId: number) {
     if (restoringId !== null) return;
@@ -67,8 +72,6 @@ export function PostRevisionsDrawer({
       setRestoringId(null);
     }
   }
-
-  if (!open) return null;
 
   return (
     <div className="admin-drawer-backdrop" onClick={onClose}>

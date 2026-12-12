@@ -157,7 +157,34 @@ export function OAuthSettingsPanel({
         "",
         `${window.location.pathname}${next ? `?${next}` : ""}#oauth`,
       );
-      void refreshAll();
+      let cancelled = false;
+      void adminApi
+        .get<{
+          providers: OAuthProviderSettingsView[];
+          bindings: OAuthAdminBindingDto[];
+        }>("/api/admin/oauth")
+        .then((res) => {
+          if (cancelled) return;
+          setProviders(res.providers);
+          setBindings(res.bindings);
+          const found = res.providers.find(
+            (p) => p.provider === activeProviderRef.current,
+          );
+          if (found) {
+            applyProviderToForm(found);
+          }
+        })
+        .catch((fetchErr) => {
+          if (!cancelled) {
+            onNotice({
+              type: "error",
+              text: getApiErrorMessage(fetchErr, "刷新第三方登录配置失败"),
+            });
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
     } else if (err) {
       onNotice({ type: "error", text: err });
       params.delete("oauth_error");
@@ -168,7 +195,7 @@ export function OAuthSettingsPanel({
         `${window.location.pathname}${next ? `?${next}` : ""}#oauth`,
       );
     }
-  }, [onNotice, refreshAll]);
+  }, [applyProviderToForm, onNotice]);
 
   async function onSaveProvider(e: FormEvent) {
     e.preventDefault();

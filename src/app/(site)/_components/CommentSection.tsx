@@ -136,6 +136,7 @@ export function CommentSection({
   } | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     let oauthError: string | null = null;
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
@@ -151,10 +152,14 @@ export function CommentSection({
       }
     }
 
-    if (oauthError) {
-      setFeedback({ type: "error", text: oauthError });
-    }
-    void ensureAuthLoaded();
+    void ensureAuthLoaded().then(() => {
+      if (!cancelled && oauthError) {
+        setFeedback({ type: "error", text: oauthError });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [ensureAuthLoaded]);
 
   const fetchComments = useCallback(async () => {
