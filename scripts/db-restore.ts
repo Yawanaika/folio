@@ -8,6 +8,21 @@ function flagValue(name: string): string | undefined {
   return index === -1 ? undefined : process.argv[index + 1];
 }
 
+function sha256File(file: string): string {
+  const hash = crypto.createHash("sha256");
+  const fd = fs.openSync(file, "r");
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  try {
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest("hex");
+}
+
 function verifyChecksum(file: string): void {
   const metadataPath = `${file}.meta.json`;
   if (!fs.existsSync(metadataPath)) {
@@ -23,10 +38,7 @@ function verifyChecksum(file: string): void {
     return;
   }
 
-  const actual = crypto
-    .createHash("sha256")
-    .update(fs.readFileSync(file))
-    .digest("hex");
+  const actual = sha256File(file);
   if (actual !== metadata.sha256) {
     throw new Error(
       `checksum mismatch for ${file}: expected ${metadata.sha256}, got ${actual}`,
@@ -78,23 +90,33 @@ function main() {
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
 
   const suffix = new Date().toISOString().replace(/[:.]/g, "-");
-  const moved: string[] = [];
+  const moved: Array<{ from: string; to: string }> = [];
 
   for (const extension of ["", "-wal", "-shm"]) {
     const current = `${targetPath}${extension}`;
     if (!fs.existsSync(current)) continue;
     const next = `${targetPath}.pre-restore-${suffix}${extension}`;
     fs.renameSync(current, next);
-    moved.push(next);
+    moved.push({ from: current, to: next });
   }
 
-  fs.copyFileSync(backupPath, targetPath);
-  verifyDatabase(targetPath);
+  try {
+    fs.copyFileSync(backupPath, targetPath);
+    verifyDatabase(targetPath);
+  } catch (error) {
+    fs.rmSync(targetPath, { force: true });
+    for (const entry of moved) {
+      if (fs.existsSync(entry.to)) {
+        fs.renameSync(entry.to, entry.from);
+      }
+    }
+    throw error;
+  }
 
   console.log(`restored: ${targetPath}`);
   console.log(`from: ${backupPath}`);
-  for (const file of moved) {
-    console.log(`previous file moved to: ${file}`);
+  for (const entry of moved) {
+    console.log(`previous file moved to: ${entry.to}`);
   }
 }
 

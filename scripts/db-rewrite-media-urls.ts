@@ -1,8 +1,10 @@
-import Database from "better-sqlite3";
+import fs from "node:fs";
+import path from "node:path";
+import { openDatabase } from "../src/server/db/open";
 
 function parseArgs(argv: string[]) {
   let dbPath = process.env.DATABASE_PATH || "./data/folio.db";
-  let sourceOrigin = "https://img.yawanaika.com";
+  let sourceOrigin = "";
   let targetPrefix = "/m";
   let dryRun = false;
   let setPublicBase = false;
@@ -47,15 +49,24 @@ const TARGET_COLUMNS: Array<{ table: string; pk: string; columns: string[] }> = 
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (!opts.sourceOrigin) {
+    throw new Error(
+      "Usage: tsx scripts/db-rewrite-media-urls.ts --source https://img.example.com [--target /m] [--db ./data/folio.db] [--dry-run] [--set-public-base]",
+    );
+  }
+  const resolvedDbPath = path.resolve(opts.dbPath);
+  if (!fs.existsSync(resolvedDbPath)) {
+    throw new Error(`Database not found: ${resolvedDbPath}`);
+  }
+
   const pattern = new RegExp(
     `${escapeRegExp(opts.sourceOrigin)}/file/`,
     "gi",
   );
   const replacement = `${opts.targetPrefix}/`;
 
-  const db = new Database(opts.dbPath);
+  const db = openDatabase(resolvedDbPath, { fileMustExist: true });
   try {
-    db.pragma("busy_timeout = 5000");
 
     const changes: Array<{
       table: string;
@@ -135,4 +146,9 @@ function main() {
   }
 }
 
-main();
+try {
+  main();
+} catch (error: unknown) {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+}
