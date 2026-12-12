@@ -526,5 +526,69 @@ export function createMusicService(db: AppDatabase) {
         mode: active.sourceMode,
       };
     },
+
+    /**
+     * Pure read-only SQLite check for whether any public music is configured,
+     * safe to invoke during SSR without triggering writes or external HTTP calls.
+     */
+    getPublicMusicAvailability(): {
+      available: boolean;
+      playlistTitle: string;
+    } {
+      const playlists = db
+        .select()
+        .from(musicPlaylist)
+        .where(eq(musicPlaylist.isVisible, true))
+        .orderBy(asc(musicPlaylist.sortOrder), asc(musicPlaylist.id))
+        .all();
+
+      const visibleTracksRow = db
+        .select({ total: count() })
+        .from(musicTrack)
+        .where(eq(musicTrack.isVisible, true))
+        .get();
+      const totalVisibleTracks = visibleTracksRow?.total ?? 0;
+
+      if (playlists.length === 0) {
+        if (totalVisibleTracks > 0) {
+          return { available: true, playlistTitle: "书房精选" };
+        }
+        const legacy = readLegacyConfig();
+        const hasLegacyNetease =
+          (legacy.mode === "netease" || legacy.mode === "both") &&
+          (parseNeteaseIdList(legacy.neteasePlaylistId, 10).length > 0 ||
+            parseNeteaseIdList(legacy.neteaseSongIds, 40).length > 0);
+        return {
+          available: hasLegacyNetease,
+          playlistTitle: hasLegacyNetease ? "书房精选" : "",
+        };
+      }
+
+      const trackCounts = countTracksByPlaylist(true);
+      const unassignedRow = db
+        .select({ total: count() })
+        .from(musicTrack)
+        .where(and(eq(musicTrack.isVisible, true), isNull(musicTrack.playlistId)))
+        .get();
+      const unassignedCount = unassignedRow?.total ?? 0;
+
+      for (let i = 0; i < playlists.length; i += 1) {
+        const pl = playlists[i]!;
+        const ownTracks =
+          (trackCounts.get(pl.id) ?? 0) + (i === 0 ? unassignedCount : 0);
+        const hasCustom =
+          (pl.sourceMode === "tracks" || pl.sourceMode === "both") &&
+          ownTracks > 0;
+        const hasNetease =
+          (pl.sourceMode === "netease" || pl.sourceMode === "both") &&
+          (parseNeteaseIdList(pl.neteasePlaylistId, 10).length > 0 ||
+            parseNeteaseIdList(pl.neteaseSongIds, 40).length > 0);
+        if (hasCustom || hasNetease) {
+          return { available: true, playlistTitle: pl.title };
+        }
+      }
+
+      return { available: false, playlistTitle: "" };
+    },
   };
 }

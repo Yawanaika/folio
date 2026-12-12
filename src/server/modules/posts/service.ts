@@ -1030,5 +1030,54 @@ export function createPostsService(db: AppDatabase) {
         tagCount: Number(tagCount?.count ?? 0),
       };
     },
+
+    listPublicActivityTimestamps(since: Date): Date[] {
+      this.publishDueScheduledPosts();
+      const sinceMs = since.getTime();
+      const rows = db
+        .select({
+          publishedAt: post.publishedAt,
+          createdAt: post.createdAt,
+        })
+        .from(post)
+        .where(
+          and(
+            eq(post.status, "published"),
+            inArray(post.kind, ["post", "note"]),
+            sql`coalesce(${post.publishedAt}, ${post.createdAt}) >= ${sinceMs}`,
+          ),
+        )
+        .all();
+
+      return rows.map((row) => row.publishedAt ?? row.createdAt);
+    },
+
+    listPublicWanderPool(): Array<{
+      kind: "post" | "note";
+      slug: string;
+      title: string;
+    }> {
+      this.publishDueScheduledPosts();
+      const rows = db
+        .select({
+          kind: post.kind,
+          slug: post.slug,
+          title: post.title,
+        })
+        .from(post)
+        .where(
+          and(
+            eq(post.status, "published"),
+            inArray(post.kind, ["post", "note"]),
+          ),
+        )
+        .all();
+
+      return rows.map((row) => ({
+        kind: row.kind === "note" ? "note" : "post",
+        slug: row.slug,
+        title: row.title,
+      }));
+    },
   };
 }

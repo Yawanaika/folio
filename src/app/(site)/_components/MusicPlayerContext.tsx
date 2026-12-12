@@ -38,6 +38,7 @@ interface MusicPlayerContextValue {
   selectPlaylist: (playlistSlug: string, autoPlay?: boolean) => Promise<void>;
   playAt: (index: number) => void;
   togglePlay: () => void;
+  playOrToggle: () => Promise<boolean>;
   next: () => void;
   prev: () => void;
   seek: (seconds: number) => void;
@@ -54,6 +55,10 @@ export function useMusicPlayer(): MusicPlayerContextValue {
     throw new Error("useMusicPlayer must be used within MusicPlayerProvider");
   }
   return ctx;
+}
+
+export function useOptionalMusicPlayer(): MusicPlayerContextValue | null {
+  return useContext(MusicPlayerContext);
 }
 
 const POS_STORAGE_KEY = "folio_mini_player_pos";
@@ -567,6 +572,52 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [currentSong, playing]);
 
+  const playOrToggle = useCallback(async (): Promise<boolean> => {
+    if (currentSong) {
+      togglePlay();
+      return true;
+    }
+    if (loading) return false;
+    setLoading(true);
+    setAudioError(null);
+    try {
+      const res = await fetch("/api/music", { credentials: "same-origin" });
+      if (!res.ok) throw new Error("获取歌单失败");
+      const data = (await res.json()) as PlaylistResponse;
+      setPlaylists(data.playlists ?? []);
+      setActivePlaylist(data.activePlaylist ?? null);
+      setSongs(data.songs);
+      setNotice(data.message);
+      loadedRef.current = true;
+
+      const firstSong = data.songs[0];
+      if (!firstSong) return false;
+
+      setCurrentIndex(0);
+      setCurrentTime(0);
+      setDuration(0);
+      setActivated(true);
+
+      const audio = audioRef.current;
+      if (audio) {
+        audio.src = firstSong.src;
+        audio.currentTime = 0;
+        try {
+          await audio.play();
+          setPlaying(true);
+        } catch {
+          setPlaying(false);
+        }
+      }
+      return true;
+    } catch {
+      setNotice("音乐列表暂时无法加载，请稍后再试。");
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }, [currentSong, loading, togglePlay]);
+
   const next = useCallback(() => {
     if (songs.length === 0) return;
     const nextIdx = pickNextIndex(currentIndex, songs.length, playMode);
@@ -637,6 +688,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
         selectPlaylist,
         playAt,
         togglePlay,
+        playOrToggle,
         next,
         prev,
         seek,

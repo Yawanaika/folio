@@ -1,5 +1,5 @@
 import "server-only";
-import { and, count, desc, eq, like } from "drizzle-orm";
+import { and, count, desc, eq, gte, like } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { memo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -224,6 +224,15 @@ export function createMemosService(db: AppDatabase) {
     delete(id: number): void {
       const res = db.delete(memo).where(eq(memo.id, id)).run();
       if (res.changes === 0) throw errors.notFound("碎碎念不存在");
+    },
+
+    listPublicActivityTimestamps(since: Date): Date[] {
+      const rows = db
+        .select({ createdAt: memo.createdAt })
+        .from(memo)
+        .where(and(eq(memo.isPublic, true), gte(memo.createdAt, since)))
+        .all();
+      return rows.map((row) => row.createdAt);
     },
   };
 }

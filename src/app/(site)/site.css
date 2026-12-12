@@ -41,6 +41,13 @@
   --prose-link-underline: rgba(194, 59, 43, 0.34);
   --scroll-line-start: rgba(28, 27, 25, 0.06);
   --scroll-line-end: rgba(28, 27, 25, 0.34);
+  --hero-grid-line: rgba(28, 27, 25, 0.044);
+  --hero-grid-dot: rgba(28, 27, 25, 0.13);
+  --heatmap-0: rgba(28, 27, 25, 0.055);
+  --heatmap-1: rgba(28, 27, 25, 0.18);
+  --heatmap-2: rgba(28, 27, 25, 0.42);
+  --heatmap-3: rgba(194, 59, 43, 0.56);
+  --heatmap-4: var(--vermilion);
 
   --seedling: #4d6b47;
   --budding: #936222;
@@ -120,6 +127,13 @@ html[data-theme="dark"] .site-root {
   --prose-link-underline: rgba(216, 87, 70, 0.44);
   --scroll-line-start: rgba(235, 230, 222, 0.08);
   --scroll-line-end: rgba(235, 230, 222, 0.42);
+  --hero-grid-line: rgba(235, 230, 222, 0.042);
+  --hero-grid-dot: rgba(235, 230, 222, 0.11);
+  --heatmap-0: rgba(235, 230, 222, 0.065);
+  --heatmap-1: rgba(235, 230, 222, 0.21);
+  --heatmap-2: rgba(235, 230, 222, 0.44);
+  --heatmap-3: rgba(216, 87, 70, 0.62);
+  --heatmap-4: var(--vermilion);
 
   --seedling: #7ea876;
   --budding: #cca05e;
@@ -1099,9 +1113,42 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   border-bottom: 3px double var(--rule-strong);
 }
 
+/* Plan A: Subtle Editorial Blueprint / Margin Micro-Grid (zero image) */
+.home-hero-grid-bg {
+  position: absolute;
+  inset: -12px -48px 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    radial-gradient(
+      circle at 0 0,
+      var(--hero-grid-dot) 1px,
+      transparent 1.15px
+    ),
+    linear-gradient(to right, var(--hero-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--hero-grid-line) 1px, transparent 1px);
+  background-size: 48px 48px;
+  background-position: center top;
+  -webkit-mask-image: radial-gradient(
+    ellipse 86% 78% at 50% 44%,
+    #000 20%,
+    rgba(0, 0, 0, 0.45) 58%,
+    transparent 94%
+  );
+  mask-image: radial-gradient(
+    ellipse 86% 78% at 50% 44%,
+    #000 20%,
+    rgba(0, 0, 0, 0.45) 58%,
+    transparent 94%
+  );
+  opacity: clamp(0, 1 - var(--hero-p, 0) * 1.75, 1);
+  transition: opacity 220ms ease;
+}
+
 .home-hero-expanded {
   position: absolute;
   inset: 0;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -7382,5 +7429,728 @@ html[data-reading-focus="true"] .site-footer:hover {
 
   .games-platform-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+ * Homepage Study Widgets (Hero Audio, Now Slip, Activity Heatmap,
+ * Contact Sheet Filmstrip, Recent Game Card, Random Wander Slip)
+ * ============================================================================ */
+
+/* Hero Bookplate Study Audio Trigger */
+.home-hero-audio-wrap {
+  padding: 12px 0 14px;
+  border-top: 1px solid var(--rule-ledger);
+}
+
+.home-hero-audio-wrap:last-child {
+  padding-bottom: 0;
+}
+
+.home-hero-audio-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.home-hero-audio-btn:hover:not(:disabled) {
+  border-color: var(--rule-strong);
+  background: var(--paper-hover);
+  transform: translateY(-1px);
+}
+
+.home-hero-audio-btn[data-playing="true"] {
+  border-color: color-mix(in srgb, var(--vermilion) 45%, var(--rule));
+  background: color-mix(in srgb, var(--vermilion) 5%, var(--paper));
+}
+
+.home-hero-audio-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.home-hero-audio-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  color: var(--ink-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.home-hero-audio-btn:hover:not(:disabled) .home-hero-audio-icon {
+  border-color: var(--vermilion);
+  color: var(--vermilion);
+}
+
+.home-hero-audio-btn[data-playing="true"] .home-hero-audio-icon {
+  background: var(--vermilion-soft);
+  border-color: color-mix(in srgb, var(--vermilion) 50%, transparent);
+  color: var(--vermilion);
+}
+
+.hero-audio-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+
+.hero-audio-eq span {
+  width: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  animation: hero-eq-bounce 900ms ease-in-out infinite;
+}
+
+.hero-audio-eq span:nth-child(1) {
+  height: 5px;
+  animation-delay: 0ms;
+}
+
+.hero-audio-eq span:nth-child(2) {
+  height: 11px;
+  animation-delay: 180ms;
+}
+
+.hero-audio-eq span:nth-child(3) {
+  height: 7px;
+  animation-delay: 340ms;
+}
+
+@keyframes hero-eq-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.home-hero-audio-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.home-hero-audio-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-hero-audio-sub {
+  font-size: 0.6875rem;
+  color: var(--ink-muted);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-hero-audio-action {
+  flex-shrink: 0;
+  font-family: var(--font-code);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--ink-secondary);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--paper-elevated);
+  transition:
+    color 160ms ease,
+    border-color 160ms ease;
+}
+
+.home-hero-audio-btn[data-playing="true"] .home-hero-audio-action {
+  color: var(--vermilion);
+  border-color: color-mix(in srgb, var(--vermilion) 40%, transparent);
+}
+
+/* Widget 1: Now Bookmark Slip */
+.now-slip {
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--vermilion);
+  border-radius: 0 6px 6px 0;
+  padding: 14px 16px;
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
+}
+
+.now-slip-status {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 0.875rem;
+  line-height: 1.58;
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.now-slip-pulse {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  margin-top: 7px;
+  border-radius: 999px;
+  background: var(--vermilion);
+  flex-shrink: 0;
+}
+
+.now-slip-pulse::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 999px;
+  background: var(--vermilion);
+  opacity: 0.35;
+  animation: now-slip-ping 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@keyframes now-slip-ping {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.45;
+  }
+  75%,
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+.now-slip-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px dashed var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.now-slip-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.8125rem;
+  line-height: 1.48;
+}
+
+.now-slip-tag {
+  font-size: 0.6875rem;
+  color: var(--ink-muted);
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--paper-inset);
+  white-space: nowrap;
+}
+
+.now-slip-link {
+  color: var(--ink-secondary);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  transition: color 160ms ease;
+}
+
+.now-slip-link:hover {
+  color: var(--vermilion);
+}
+
+.now-slip-foot {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule-subtle);
+  font-family: var(--font-code);
+  font-size: 0.6875rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Widget 2: Study Activity Heatmap */
+.heatmap-card {
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 13px 14px 12px;
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
+}
+
+.heatmap-months {
+  display: grid;
+  grid-template-columns: repeat(var(--hm-cols, 18), minmax(0, 1fr));
+  gap: 3px;
+  margin-bottom: 6px;
+  font-family: var(--font-code);
+  font-size: 0.65rem;
+  color: var(--ink-muted);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.heatmap-month-label {
+  white-space: nowrap;
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--hm-cols, 18), minmax(0, 1fr));
+  gap: 3px;
+}
+
+.heatmap-cell {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: var(--heatmap-0);
+  cursor: default;
+  transition:
+    transform 130ms ease,
+    box-shadow 130ms ease;
+}
+
+.heatmap-cell[data-level="1"] {
+  background: var(--heatmap-1);
+}
+
+.heatmap-cell[data-level="2"] {
+  background: var(--heatmap-2);
+}
+
+.heatmap-cell[data-level="3"] {
+  background: var(--heatmap-3);
+}
+
+.heatmap-cell[data-level="4"] {
+  background: var(--heatmap-4);
+}
+
+.heatmap-cell[data-today="true"] {
+  box-shadow: inset 0 0 0 1px var(--ink-strong);
+}
+
+.heatmap-cell[data-future="true"] {
+  opacity: 0.28;
+}
+
+.heatmap-cell[data-interactive="true"] {
+  cursor: pointer;
+}
+
+.heatmap-cell:not(:disabled):hover,
+.heatmap-cell:not(:disabled):focus-visible {
+  transform: scale(1.24);
+  z-index: 1;
+  outline: none;
+  box-shadow: 0 0 0 1.5px var(--paper), 0 0 0 2.5px var(--vermilion);
+}
+
+.heatmap-footer {
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px solid var(--rule-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.heatmap-status {
+  min-width: 0;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.heatmap-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font-size: 0.65rem;
+}
+
+.heatmap-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--heatmap-0);
+}
+
+.heatmap-swatch[data-level="1"] {
+  background: var(--heatmap-1);
+}
+
+.heatmap-swatch[data-level="2"] {
+  background: var(--heatmap-2);
+}
+
+.heatmap-swatch[data-level="3"] {
+  background: var(--heatmap-3);
+}
+
+.heatmap-swatch[data-level="4"] {
+  background: var(--heatmap-4);
+}
+
+/* Widget 3: Homepage Contact Sheet Filmstrip */
+.home-contact-sheet {
+  margin-top: 52px;
+}
+
+.home-film-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.home-film-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 7px 7px 11px;
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  text-decoration: none;
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--shadow-card);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    box-shadow 260ms ease;
+}
+
+.home-film-frame:hover {
+  transform: translateY(-3px);
+  border-color: var(--rule-strong);
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--shadow-card-hover);
+}
+
+.home-film-media {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--paper-inset);
+}
+
+.home-film-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: saturate(0.95) contrast(1.01);
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.home-film-frame:hover .home-film-img {
+  transform: scale(1.045);
+}
+
+.home-film-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 0 2px;
+  min-width: 0;
+}
+
+.home-film-index {
+  font-family: var(--font-code);
+  font-size: 0.65rem;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.home-film-caption {
+  font-size: 0.8rem;
+  color: var(--ink-strong);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 160ms ease;
+}
+
+.home-film-frame:hover .home-film-caption {
+  color: var(--vermilion);
+}
+
+/* Widget 4: Recent Game Compact Card */
+.home-game-card {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  text-decoration: none;
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    box-shadow 220ms ease;
+}
+
+.home-game-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--rule-strong);
+  box-shadow:
+    inset 0 1px 0 var(--surface-highlight),
+    var(--shadow-card-hover);
+}
+
+.home-game-thumb {
+  width: 88px;
+  aspect-ratio: 16 / 9;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--paper-inset);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.home-game-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.home-game-card:hover .home-game-img {
+  transform: scale(1.05);
+}
+
+.home-game-monogram {
+  font-family: var(--font-serif);
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.home-game-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.home-game-title {
+  font-family: var(--font-serif);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 160ms ease;
+}
+
+.home-game-card:hover .home-game-title {
+  color: var(--vermilion);
+}
+
+.home-game-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 0.75rem;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-game-platform {
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.home-game-sub {
+  font-family: var(--font-code);
+  font-size: 0.6875rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Widget 5: Random Wander Serendipity Card */
+.wander-card {
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--ink-strong);
+  border-radius: 6px;
+  padding: 15px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
+}
+
+.wander-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-size: 0.6875rem;
+  letter-spacing: 0.14em;
+  color: var(--ink-muted);
+}
+
+.wander-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--vermilion);
+  flex-shrink: 0;
+}
+
+.wander-desc {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.58;
+  color: var(--ink-secondary);
+}
+
+.wander-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    transform 180ms ease;
+}
+
+.wander-btn:hover:not(:disabled) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+.wander-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.wander-icon {
+  flex-shrink: 0;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wander-btn:hover:not(:disabled) .wander-icon {
+  transform: rotate(-12deg) scale(1.06);
+}
+
+.wander-btn[data-loading="true"] .wander-icon {
+  animation: wander-spin 640ms linear infinite;
+}
+
+@keyframes wander-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wander-arrow {
+  margin-left: auto;
+  transition: transform 180ms ease;
+}
+
+.wander-btn:hover:not(:disabled) .wander-arrow {
+  transform: translateX(3px);
+}
+
+@media (max-width: 680px) {
+  .home-contact-sheet {
+    margin-top: 38px;
+  }
+
+  .home-film-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (max-width: 460px) {
+  .home-film-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-audio-eq span,
+  .now-slip-pulse::after,
+  .wander-btn[data-loading="true"] .wander-icon {
+    animation: none;
   }
 }

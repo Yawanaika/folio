@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   useCallback,
   useEffect,
@@ -16,6 +16,7 @@ import type {
 } from "@/server/modules/search/contracts";
 import type { NavTabItem } from "@/server/modules/settings/contracts";
 import { formatEditorialDate, postHref } from "./format";
+import { useOptionalMusicPlayer } from "./MusicPlayerContext";
 
 interface CommandPaletteProps {
   open: boolean;
@@ -33,7 +34,7 @@ type PaletteOption =
       badge: string;
       href?: string;
       external?: boolean;
-      action?: "toggle-theme" | "full-search";
+      action?: "toggle-theme" | "full-search" | "random-wander" | "toggle-music";
     }
   | {
       id: string;
@@ -84,6 +85,8 @@ export function CommandPalette({
   onToggleTheme,
 }: CommandPaletteProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const musicPlayer = useOptionalMusicPlayer();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -203,6 +206,26 @@ export function CommandPalette({
 
     quickNavs.push(
       {
+        id: "action-wander",
+        group: "action",
+        title: "随手翻一页 · 随机漫游",
+        subtitle: "随机打开书房里的一篇旧文、动态或光影记录",
+        badge: "漫游",
+        action: "random-wander",
+      },
+      {
+        id: "action-music",
+        group: "action",
+        title: musicPlayer?.playing
+          ? `暂停书房唱片：${musicPlayer.currentSong?.title ?? "正在播放"}`
+          : "播放书房唱片音乐",
+        subtitle: musicPlayer?.playing
+          ? "暂停当前背景音乐"
+          : "唤起迷你黑胶播放器并开始播放书房歌单",
+        badge: "音乐",
+        action: "toggle-music",
+      },
+      {
         id: "action-theme",
         group: "action",
         title: "切换亮色 / 暗色书房模式",
@@ -222,7 +245,7 @@ export function CommandPalette({
     );
 
     return quickNavs;
-  }, [hits, navTabs, query, total]);
+  }, [hits, musicPlayer?.currentSong?.title, musicPlayer?.playing, navTabs, query, total]);
 
   const executeOption = useCallback(
     (item: PaletteOption | undefined, origin?: { clientX: number; clientY: number }) => {
@@ -230,6 +253,39 @@ export function CommandPalette({
       if (item.group === "action" && item.action === "toggle-theme") {
         onClose();
         onToggleTheme(origin);
+        return;
+      }
+      if (item.group === "action" && item.action === "random-wander") {
+        onClose();
+        const qs = pathname ? `?exclude=${encodeURIComponent(pathname)}` : "";
+        void fetch(`/api/random${qs}`, {
+          credentials: "same-origin",
+          cache: "no-store",
+        })
+          .then((res) =>
+            res.ok ? (res.json() as Promise<{ href?: string }>) : null,
+          )
+          .then((data) => {
+            if (typeof data?.href === "string" && data.href.startsWith("/")) {
+              router.push(data.href);
+            } else {
+              router.push("/posts");
+            }
+          })
+          .catch(() => {
+            router.push("/posts");
+          });
+        return;
+      }
+      if (item.group === "action" && item.action === "toggle-music") {
+        onClose();
+        if (musicPlayer) {
+          void musicPlayer.playOrToggle().then((ok) => {
+            if (!ok) router.push("/music");
+          });
+        } else {
+          router.push("/music");
+        }
         return;
       }
       if (item.group === "action" && item.action === "full-search") {
@@ -247,7 +303,7 @@ export function CommandPalette({
         }
       }
     },
-    [onClose, onToggleTheme, query, router],
+    [musicPlayer, onClose, onToggleTheme, pathname, query, router],
   );
 
   // Scroll highlighted option into view

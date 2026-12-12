@@ -18,6 +18,7 @@ import type {
   HomeHeroConfig,
 } from "@/server/modules/settings/contracts";
 import { copyTextToClipboard } from "./clipboard";
+import { useOptionalMusicPlayer } from "./MusicPlayerContext";
 
 export interface HomeHeroProps {
   title: string;
@@ -34,6 +35,10 @@ export interface HomeHeroProps {
     href: string;
     date: string;
   } | null;
+  music?: {
+    available: boolean;
+    playlistTitle: string;
+  };
 }
 
 const emptySubscribe = () => () => {};
@@ -78,7 +83,9 @@ export function HomeHero({
   hero,
   stats,
   latestUpdate,
+  music,
 }: HomeHeroProps) {
+  const musicPlayer = useOptionalMusicPlayer();
   const shellRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const compactRef = useRef<HTMLDivElement | null>(null);
@@ -286,6 +293,7 @@ export function HomeHero({
         aria-label="个人书房封面"
       >
         <div ref={stageRef} className="home-hero-stage">
+          <div className="home-hero-grid-bg" aria-hidden="true" />
           {/* Expanded Fullscreen Personal Showcase */}
           <div className="home-hero-expanded" aria-hidden={collapsed}>
             <div className="home-hero-grid">
@@ -437,6 +445,65 @@ export function HomeHero({
                         </dd>
                       </div>
                     </dl>
+
+                    {music?.available && musicPlayer ? (
+                      <div className="home-hero-audio-wrap">
+                        <button
+                          type="button"
+                          className="home-hero-audio-btn"
+                          data-playing={musicPlayer.playing ? "true" : "false"}
+                          disabled={musicPlayer.loading}
+                          onClick={() => void musicPlayer.playOrToggle()}
+                          aria-label={
+                            musicPlayer.playing
+                              ? `暂停书房唱片：${musicPlayer.currentSong?.title ?? ""}`
+                              : "一键播放书房唱片音乐"
+                          }
+                        >
+                          <span className="home-hero-audio-icon" aria-hidden="true">
+                            {musicPlayer.playing ? (
+                              <span className="hero-audio-eq">
+                                <span />
+                                <span />
+                                <span />
+                              </span>
+                            ) : (
+                              <svg
+                                width={13}
+                                height={13}
+                                viewBox="0 0 24 24"
+                                fill="currentColor"
+                              >
+                                <polygon points="7 4 20 12 7 20 7 4" />
+                              </svg>
+                            )}
+                          </span>
+                          <span className="home-hero-audio-text">
+                            <span className="home-hero-audio-label">
+                              {musicPlayer.loading
+                                ? "装入唱片中…"
+                                : musicPlayer.playing && musicPlayer.currentSong
+                                  ? musicPlayer.currentSong.title
+                                  : musicPlayer.currentSong
+                                    ? musicPlayer.currentSong.title
+                                    : music.playlistTitle || "放点书房音乐"}
+                            </span>
+                            <span className="home-hero-audio-sub">
+                              {musicPlayer.playing
+                                ? musicPlayer.currentSong?.artist || "正在播放"
+                                : "书房唱片 · BGM"}
+                            </span>
+                          </span>
+                          <span className="home-hero-audio-action">
+                            {musicPlayer.loading
+                              ? "…"
+                              : musicPlayer.playing
+                                ? "暂停"
+                                : "播放"}
+                          </span>
+                        </button>
+                      </div>
+                    ) : null}
 
                     {visibleSocials.length > 0 ? (
                       <nav className="home-hero-socials" aria-label="社交地址">
