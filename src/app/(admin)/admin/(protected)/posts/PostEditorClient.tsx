@@ -9,6 +9,7 @@ import {
   useState,
   type ClipboardEvent,
   type DragEvent,
+  type ReactNode,
 } from "react";
 import {
   ArrowLeft,
@@ -19,9 +20,7 @@ import {
   ImagePlus,
   Link2,
   PenLine,
-  RotateCcw,
   Save,
-  X,
 } from "lucide-react";
 import {
   adminApi,
@@ -40,7 +39,6 @@ import type { MediaDto } from "@/server/modules/media";
 import type {
   PostDetailDto,
   PostDraftDto,
-  PostRevisionDto,
   PostSnapshot,
 } from "@/server/modules/posts";
 import type { CategoryDto } from "@/server/modules/taxonomy";
@@ -48,6 +46,8 @@ import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
+import { PostMetaCard } from "./PostMetaCard";
+import { PostRevisionsDrawer } from "./PostRevisionsDrawer";
 
 interface PostEditorClientProps {
   mode: "create" | "edit";
@@ -80,7 +80,6 @@ export function PostEditorClient({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
-  const coverInputRef = useRef<HTMLInputElement | null>(null);
 
   const [title, setTitle] = useState(initialPost?.title ?? "");
   const [slug, setSlug] = useState(initialPost?.slug ?? "");
@@ -128,8 +127,6 @@ export function PostEditorClient({
   const lastCleanSnapshotRef = useRef<string | null>(null);
 
   const [revisionsOpen, setRevisionsOpen] = useState(false);
-  const [revisions, setRevisions] = useState<PostRevisionDto[]>([]);
-  const [loadingRevisions, setLoadingRevisions] = useState(false);
 
   const parsedTags = useCallback(
     () =>
@@ -475,73 +472,44 @@ export function PostEditorClient({
     }
   }
 
-  async function openRevisions() {
-    if (!initialPost) return;
-    setRevisionsOpen(true);
-    setLoadingRevisions(true);
-    try {
-      const res = await adminApi.get<{ items: PostRevisionDto[] }>(
-        `/api/admin/posts/${initialPost.id}/revisions`,
-      );
-      setRevisions(res.items);
-    } catch (err) {
-      setNotice({
-        type: "error",
-        text: getApiErrorMessage(err, "读取历史版本失败"),
-      });
-    } finally {
-      setLoadingRevisions(false);
-    }
-  }
+  const handleRevisionError = useCallback((message: string) => {
+    setNotice({ type: "error", text: message });
+  }, []);
 
-  async function restoreRevision(revisionId: number) {
-    if (!initialPost) return;
-    if (!window.confirm("确认回滚到此历史版本？当前内容会先存为一条新快照。")) {
-      return;
-    }
-    try {
-      const restored = await adminApi.post<PostDetailDto>(
-        `/api/admin/posts/${initialPost.id}/revisions/${revisionId}/restore`,
-      );
-      const restoredTags = restored.tags.map((t) => t.name);
-      applyFormFields({
-        kind: restored.kind,
-        maturity: restored.maturity,
-        title: restored.title,
-        slug: restored.slug,
-        summary: restored.summary,
-        content: restored.content,
-        cover: restored.cover,
-        categoryId: restored.category ? restored.category.id : null,
-        tags: restoredTags,
-        status: restored.status,
-        isPinned: restored.isPinned,
-        scheduledAt: restored.scheduledAt,
-      });
-      lastCleanSnapshotRef.current = JSON.stringify({
-        kind: restored.kind,
-        maturity: restored.maturity,
-        title: restored.title.trim() || "Untitled",
-        slug: restored.slug.trim() || "untitled",
-        summary: restored.summary,
-        content: restored.content,
-        cover: restored.cover,
-        categoryId: restored.category ? restored.category.id : null,
-        tags: restoredTags,
-        status: restored.status,
-        isPinned: restored.isPinned,
-        publishedAt: restored.publishedAt,
-        scheduledAt: restored.scheduledAt,
-      });
-      setRevisionsOpen(false);
-      setNotice({ type: "ok", text: "已回滚至所选历史版本" });
-      router.refresh();
-    } catch (err) {
-      setNotice({
-        type: "error",
-        text: getApiErrorMessage(err, "回滚失败"),
-      });
-    }
+  function handleRevisionRestored(restored: PostDetailDto) {
+    const restoredTags = restored.tags.map((t) => t.name);
+    applyFormFields({
+      kind: restored.kind,
+      maturity: restored.maturity,
+      title: restored.title,
+      slug: restored.slug,
+      summary: restored.summary,
+      content: restored.content,
+      cover: restored.cover,
+      categoryId: restored.category ? restored.category.id : null,
+      tags: restoredTags,
+      status: restored.status,
+      isPinned: restored.isPinned,
+      scheduledAt: restored.scheduledAt,
+    });
+    lastCleanSnapshotRef.current = JSON.stringify({
+      kind: restored.kind,
+      maturity: restored.maturity,
+      title: restored.title.trim() || "Untitled",
+      slug: restored.slug.trim() || "untitled",
+      summary: restored.summary,
+      content: restored.content,
+      cover: restored.cover,
+      categoryId: restored.category ? restored.category.id : null,
+      tags: restoredTags,
+      status: restored.status,
+      isPinned: restored.isPinned,
+      publishedAt: restored.publishedAt,
+      scheduledAt: restored.scheduledAt,
+    });
+    setRevisionsOpen(false);
+    setNotice({ type: "ok", text: "已回滚至所选历史版本" });
+    router.refresh();
   }
 
   return (
@@ -571,7 +539,7 @@ export function PostEditorClient({
             <button
               type="button"
               className="admin-btn"
-              onClick={() => void openRevisions()}
+              onClick={() => setRevisionsOpen(true)}
             >
               <History size={14} />
               <span>版本历史</span>
@@ -615,175 +583,41 @@ export function PostEditorClient({
 
       <AdminNoticeBanner notice={notice} onDismiss={() => setNotice(null)} />
 
-      <div className="admin-card" style={{ marginBottom: 14 }}>
-        <div className="admin-editor-meta">
-          <div className="admin-field" style={{ gridColumn: "span 2" }}>
-            <label className="admin-label">标题</label>
-            <input
-              className="admin-input"
-              placeholder="输入文章或笔记标题…"
-              value={title}
-              onChange={(e) => {
-                const next = e.target.value;
-                setTitle(next);
-                if (!slugTouched) {
-                  setSlug(toSlugCandidate(next));
-                }
-              }}
-            />
-          </div>
-
-          <div className="admin-field" style={{ gridColumn: "span 2" }}>
-            <label className="admin-label">Slug（URL 路径）</label>
-            <input
-              className="admin-input admin-mono"
-              placeholder="e.g. sqlite-wal-notes"
-              value={slug}
-              onChange={(e) => {
-                setSlugTouched(true);
-                setSlug(e.target.value);
-              }}
-            />
-          </div>
-
-          <div className="admin-field">
-            <label className="admin-label">内容类型</label>
-            <select
-              className="admin-select"
-              value={kind}
-              onChange={(e) => setKind(e.target.value as PostKind)}
-            >
-              <option value="post">博客长文 (post)</option>
-              <option value="note">数字花园笔记 (note)</option>
-              <option value="page">独立页面 (page)</option>
-            </select>
-          </div>
-
-          <div className="admin-field">
-            <label className="admin-label">花园成熟度</label>
-            <select
-              className="admin-select"
-              value={maturity}
-              onChange={(e) =>
-                setMaturity(e.target.value as PostMaturity | "")
-              }
-            >
-              <option value="">不设置</option>
-              <option value="seedling">萌芽 (seedling)</option>
-              <option value="budding">成长 (budding)</option>
-              <option value="evergreen">常青 (evergreen)</option>
-            </select>
-          </div>
-
-          <div className="admin-field">
-            <label className="admin-label">发布状态</label>
-            <select
-              className="admin-select"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as PostStatus)}
-            >
-              <option value="draft">草稿 (draft)</option>
-              <option value="published">已发布 (published)</option>
-              <option value="scheduled">定时发布 (scheduled)</option>
-              <option value="archived">归档 (archived)</option>
-            </select>
-          </div>
-
-          <div className="admin-field">
-            <label className="admin-label">分类</label>
-            <select
-              className="admin-select"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-            >
-              <option value="">未分类</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={String(cat.id)}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="admin-field" style={{ gridColumn: "span 2" }}>
-            <label className="admin-label">标签（逗号分隔，自动创建新标签）</label>
-            <input
-              className="admin-input"
-              placeholder="TypeScript, SQLite, Architecture"
-              value={tagsText}
-              onChange={(e) => setTagsText(e.target.value)}
-            />
-          </div>
-
-          <div className="admin-field" style={{ gridColumn: "span 2" }}>
-            <label className="admin-label">封面图 URL</label>
-            <div style={{ display: "flex", gap: 6 }}>
-              <input
-                className="admin-input admin-mono"
-                placeholder="https://..."
-                value={cover}
-                onChange={(e) => setCover(e.target.value)}
-              />
-              <button
-                type="button"
-                className="admin-btn"
-                disabled={uploading}
-                onClick={() => coverInputRef.current?.click()}
-              >
-                <ImagePlus size={14} />
-                <span>上传</span>
-              </button>
-              <input
-                ref={coverInputRef}
-                type="file"
-                accept={IMAGE_ACCEPT_ATTR}
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void uploadCoverImage(file);
-                  e.target.value = "";
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="admin-field" style={{ gridColumn: "span 2" }}>
-            <label className="admin-label">摘要</label>
-            <input
-              className="admin-input"
-              placeholder="简短概括文章核心内容，用于列表、搜索和 RSS…"
-              value={summary}
-              onChange={(e) => setSummary(e.target.value)}
-            />
-          </div>
-
-          {status === "scheduled" ? (
-            <div className="admin-field">
-              <label className="admin-label">定时发布时间</label>
-              <input
-                type="datetime-local"
-                className="admin-input admin-mono"
-                value={scheduledAt}
-                onChange={(e) => setScheduledAt(e.target.value)}
-              />
-            </div>
-          ) : null}
-
-          <div
-            className="admin-field"
-            style={{ justifyContent: "flex-end", paddingBottom: 6 }}
-          >
-            <label className="admin-checkbox">
-              <input
-                type="checkbox"
-                checked={isPinned}
-                onChange={(e) => setIsPinned(e.target.checked)}
-              />
-              <span>列表置顶</span>
-            </label>
-          </div>
-        </div>
-      </div>
+      <PostMetaCard
+        title={title}
+        slug={slug}
+        kind={kind}
+        maturity={maturity}
+        status={status}
+        categoryId={categoryId}
+        tagsText={tagsText}
+        cover={cover}
+        summary={summary}
+        scheduledAt={scheduledAt}
+        isPinned={isPinned}
+        categories={categories}
+        uploading={uploading}
+        onTitleChange={(next) => {
+          setTitle(next);
+          if (!slugTouched) {
+            setSlug(toSlugCandidate(next));
+          }
+        }}
+        onSlugChange={(next) => {
+          setSlugTouched(true);
+          setSlug(next);
+        }}
+        onKindChange={setKind}
+        onMaturityChange={setMaturity}
+        onStatusChange={setStatus}
+        onCategoryIdChange={setCategoryId}
+        onTagsTextChange={setTagsText}
+        onCoverChange={setCover}
+        onSummaryChange={setSummary}
+        onScheduledAtChange={setScheduledAt}
+        onIsPinnedChange={setIsPinned}
+        onUploadCover={(file) => void uploadCoverImage(file)}
+      />
 
       {/* Markdown Split Studio */}
       <div className="admin-toolbar" style={{ marginBottom: 10 }}>
@@ -899,136 +733,68 @@ export function PostEditorClient({
       </div>
 
       {mode === "edit" && initialPost ? (
-        <div
-          className="admin-two-col"
-          style={{ marginTop: 16 }}
-        >
-          <section className="admin-card">
-            <h3 className="admin-card-title">
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <Link2 size={14} />
-                本文引用（出链 {initialPost.outboundLinks.length}）
-              </span>
-            </h3>
-            {initialPost.outboundLinks.length === 0 ? (
-              <p className="admin-help">
+        <div className="admin-two-col" style={{ marginTop: 16 }}>
+          <PostLinkListCard
+            title={`本文引用（出链 ${initialPost.outboundLinks.length}）`}
+            items={initialPost.outboundLinks}
+            empty={
+              <>
                 暂无出链。可在正文中使用 <code>[[slug]]</code> 引用其他文章或笔记。
-              </p>
-            ) : (
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {initialPost.outboundLinks.map((ref) => (
-                  <li key={ref.id} style={{ marginBottom: 4 }}>
-                    <Link href={`/admin/posts/${ref.id}`}>
-                      {ref.title}{" "}
-                      <span className="admin-mono admin-help">({ref.slug})</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="admin-card">
-            <h3 className="admin-card-title">
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                <Link2 size={14} />
-                反向链接（Backlinks {initialPost.backlinks.length}）
-              </span>
-            </h3>
-            {initialPost.backlinks.length === 0 ? (
-              <p className="admin-help">暂无其他内容引用本文。</p>
-            ) : (
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {initialPost.backlinks.map((ref) => (
-                  <li key={ref.id} style={{ marginBottom: 4 }}>
-                    <Link href={`/admin/posts/${ref.id}`}>
-                      {ref.title}{" "}
-                      <span className="admin-mono admin-help">({ref.slug})</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+              </>
+            }
+          />
+          <PostLinkListCard
+            title={`反向链接（Backlinks ${initialPost.backlinks.length}）`}
+            items={initialPost.backlinks}
+            empty="暂无其他内容引用本文。"
+          />
         </div>
       ) : null}
 
-      {/* Revisions Drawer */}
-      {revisionsOpen ? (
-        <div
-          className="admin-drawer-backdrop"
-          onClick={() => setRevisionsOpen(false)}
-        >
-          <div className="admin-drawer" onClick={(e) => e.stopPropagation()}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <h2 className="admin-title" style={{ fontSize: 17 }}>
-                版本历史
-              </h2>
-              <button
-                type="button"
-                className="admin-btn admin-btn-sm admin-btn-ghost"
-                onClick={() => setRevisionsOpen(false)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            {loadingRevisions ? (
-              <div className="admin-empty">加载中…</div>
-            ) : revisions.length === 0 ? (
-              <div className="admin-empty">暂无历史快照。</div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {revisions.map((rev, idx) => (
-                  <div
-                    key={rev.id}
-                    className="admin-card"
-                    style={{ padding: 14 }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        marginBottom: 6,
-                      }}
-                    >
-                      <span className="admin-num">
-                        #{rev.id} · {formatDateTime(rev.createdAt)}
-                      </span>
-                      {idx === 0 ? (
-                        <span className="admin-badge admin-badge-ok">当前</span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="admin-btn admin-btn-sm"
-                          onClick={() => void restoreRevision(rev.id)}
-                        >
-                          <RotateCcw size={12} />
-                          <span>回滚</span>
-                        </button>
-                      )}
-                    </div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>
-                      {rev.snapshot.title}
-                    </div>
-                    <div className="admin-help" style={{ marginTop: 4 }}>
-                      状态：{rev.snapshot.status} · 长度：
-                      {rev.snapshot.content.length} 字符
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+      {mode === "edit" && initialPost ? (
+        <PostRevisionsDrawer
+          postId={initialPost.id}
+          open={revisionsOpen}
+          onClose={() => setRevisionsOpen(false)}
+          onRestored={handleRevisionRestored}
+          onError={handleRevisionError}
+        />
       ) : null}
     </div>
+  );
+}
+
+function PostLinkListCard({
+  title,
+  items,
+  empty,
+}: {
+  title: string;
+  items: PostDetailDto["outboundLinks"];
+  empty: ReactNode;
+}) {
+  return (
+    <section className="admin-card">
+      <h3 className="admin-card-title">
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <Link2 size={14} />
+          {title}
+        </span>
+      </h3>
+      {items.length === 0 ? (
+        <p className="admin-help">{empty}</p>
+      ) : (
+        <ul style={{ margin: 0, paddingLeft: 18 }}>
+          {items.map((ref) => (
+            <li key={ref.id} style={{ marginBottom: 4 }}>
+              <Link href={`/admin/posts/${ref.id}`}>
+                {ref.title}{" "}
+                <span className="admin-mono admin-help">({ref.slug})</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
