@@ -513,7 +513,7 @@ export function ProjectsAdminClient({
                         onClick={() => onToggleFeatured(item)}
                       >
                         <span
-                          className={`admin-badge ${item.isFeatured ? "admin-badge-published" : ""}`}
+                          className={`admin-badge ${item.isFeatured ? "admin-badge-ok" : ""}`}
                         >
                           <Star size={11} />
                           <span>{item.isFeatured ? "精选" : "常规"}</span>
@@ -527,7 +527,7 @@ export function ProjectsAdminClient({
                         onClick={() => onToggleVisible(item)}
                       >
                         <span
-                          className={`admin-badge ${item.isVisible ? "admin-badge-published" : ""}`}
+                          className={`admin-badge ${item.isVisible ? "admin-badge-ok" : ""}`}
                         >
                           {item.isVisible ? "显示" : "隐藏"}
                         </span>

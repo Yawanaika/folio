@@ -526,7 +526,7 @@ export function ExternalLinksAdminClient({
                           onClick={() => onToggleVisible(item)}
                         >
                           <span
-                            className={`admin-badge ${item.isVisible ? "admin-badge-published" : ""}`}
+                            className={`admin-badge ${item.isVisible ? "admin-badge-ok" : ""}`}
                           >
                             {item.isVisible ? "显示" : "隐藏"}
                           </span>

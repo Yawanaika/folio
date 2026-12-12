@@ -1791,3 +1791,13 @@ a.admin-btn-primary:hover:not(:disabled) {
     grid-column: span 1 !important;
   }
 }
+
+@keyframes admin-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.admin-spin {
+  animation: admin-spin 1s linear infinite;
+}
