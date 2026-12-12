@@ -26,6 +26,11 @@ export default async function BookmarksPage({
   return (
     <div className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">06</span>
+          <span className="page-kicker-sep">/</span>
+          <span>DIRECTORY</span>
+        </div>
         <h1 className="page-title">书签</h1>
         <p className="page-desc">
           日常收集的技术文档、实用工具与值得反复回看的网页，共收录 {items.length} 条书签、{categories.length} 个分类（亦可直接在全局搜索中检索）。

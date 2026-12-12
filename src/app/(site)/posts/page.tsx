@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { CSSProperties } from "react";
 import { getPostsService } from "@/server/modules/posts";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
@@ -74,8 +75,15 @@ export default async function PostsIndexPage({
         <div className="empty-sheet">当前分类下暂无已发布文章。</div>
       ) : (
         <ul className="entry-list">
-          {result.items.map((item) => (
-            <li key={item.id} className="entry-item">
+          {result.items.map((item, idx) => (
+            <li
+              key={item.id}
+              className="entry-item entry-item-numbered stagger-item"
+              style={{ "--stagger-i": Math.min(idx, 8) } as CSSProperties}
+            >
+              <span className="entry-num" aria-hidden="true">
+                {String((page - 1) * 12 + idx + 1).padStart(2, "0")}
+              </span>
               <div>
                 <h2 className="entry-title">
                   <Link href={postHref(item.kind, item.slug)}>

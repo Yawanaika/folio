@@ -47,6 +47,11 @@ export default async function PhotosPage({
   return (
     <div className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">03</span>
+          <span className="page-kicker-sep">/</span>
+          <span>CONTACT SHEET</span>
+        </div>
         <h1 className="page-title">照片墙</h1>
         <p className="page-desc">
           散落在日常里的光影与旅途切片，共收录 {albums.length} 本影集、

@@ -55,6 +55,11 @@ export default function FriendsPage() {
   return (
     <div className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">09</span>
+          <span className="page-kicker-sep">/</span>
+          <span>NEIGHBORING STUDIES</span>
+        </div>
         <div className="friends-head-row">
           <div>
             <h1 className="page-title">邻里书房</h1>

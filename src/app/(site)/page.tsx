@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { CSSProperties } from "react";
 import { getMemosService } from "@/server/modules/memos";
 import { getPostsService } from "@/server/modules/posts";
 import { getProjectsService } from "@/server/modules/projects";
@@ -42,6 +43,9 @@ export default function HomePage() {
     .slice(0, 18);
 
   const [leadPost, ...restPosts] = recentPosts;
+  const duoPosts = restPosts.length >= 2 ? restPosts.slice(0, 2) : [];
+  const listPosts = restPosts.length >= 2 ? restPosts.slice(2) : restPosts;
+  const listStartIndex = duoPosts.length + 2;
   const latestUpdate = leadPost
     ? {
         title: leadPost.title,
@@ -100,6 +104,12 @@ export default function HomePage() {
                   </Link>
                 ) : null}
 
+                <div className="lead-kicker" aria-hidden="true">
+                  <span className="lead-kicker-num">01</span>
+                  <span className="page-kicker-sep">/</span>
+                  <span>COVER STORY · 封面文章</span>
+                </div>
+
                 <h3 className="lead-title">
                   <Link href={postHref(leadPost.kind, leadPost.slug)}>
                     {leadPost.title}
@@ -133,10 +143,80 @@ export default function HomePage() {
                 </div>
               </article>
 
-              {restPosts.length > 0 ? (
+              {duoPosts.length > 0 ? (
+                <div className="editorial-duo" aria-label="近期精选">
+                  {duoPosts.map((item, idx) => (
+                    <article
+                      key={item.id}
+                      className="editorial-pick stagger-item"
+                      style={{ "--stagger-i": idx } as CSSProperties}
+                    >
+                      {item.cover ? (
+                        <Link
+                          href={postHref(item.kind, item.slug)}
+                          className="editorial-pick-cover-wrap"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={item.cover}
+                            alt={item.title}
+                            className="editorial-pick-cover"
+                            loading="lazy"
+                          />
+                        </Link>
+                      ) : null}
+                      <div className="editorial-pick-head">
+                        <span className="editorial-pick-num" aria-hidden="true">
+                          {String(idx + 2).padStart(2, "0")}
+                        </span>
+                        <time
+                          className="editorial-pick-date"
+                          dateTime={item.publishedAt ?? item.createdAt}
+                        >
+                          {formatEditorialDate(
+                            item.publishedAt ?? item.createdAt,
+                          )}
+                        </time>
+                      </div>
+                      <h3 className="editorial-pick-title">
+                        <Link href={postHref(item.kind, item.slug)}>
+                          {item.title}
+                        </Link>
+                      </h3>
+                      {item.summary ? (
+                        <p className="editorial-pick-summary">{item.summary}</p>
+                      ) : null}
+                      <div className="meta-line">
+                        {item.category ? (
+                          <Link
+                            href={`/categories/${encodeURIComponent(item.category.slug)}`}
+                          >
+                            {item.category.name}
+                          </Link>
+                        ) : null}
+                        {item.category && item.readingTime > 0 ? (
+                          <span className="meta-sep">/</span>
+                        ) : null}
+                        {item.readingTime > 0 ? (
+                          <span>约 {item.readingTime} 分钟</span>
+                        ) : null}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : null}
+
+              {listPosts.length > 0 ? (
                 <ul className="entry-list">
-                  {restPosts.map((item) => (
-                    <li key={item.id} className="entry-item">
+                  {listPosts.map((item, idx) => (
+                    <li
+                      key={item.id}
+                      className="entry-item entry-item-numbered stagger-item"
+                      style={{ "--stagger-i": idx + 2 } as CSSProperties}
+                    >
+                      <span className="entry-num" aria-hidden="true">
+                        {String(listStartIndex + idx).padStart(2, "0")}
+                      </span>
                       <div>
                         <h3 className="entry-title">
                           <Link href={postHref(item.kind, item.slug)}>

@@ -38,6 +38,11 @@ export default async function AboutPage() {
   return (
     <article className="sheet-enter standalone-page">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">COLOPHON</span>
+          <span className="page-kicker-sep">/</span>
+          <span>ABOUT</span>
+        </div>
         <h1 className="page-title">关于 {settings.title}</h1>
         <p className="page-desc">{settings.subtitle}</p>
       </header>

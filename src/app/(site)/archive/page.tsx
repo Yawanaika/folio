@@ -42,7 +42,10 @@ export default function ArchivePage() {
         <div>
           {years.map(([year, items]) => (
             <section key={year} className="archive-year-block">
-              <h2 className="archive-year">{year}</h2>
+              <div className="archive-year-col">
+                <h2 className="archive-year">{year}</h2>
+                <span className="archive-year-count">{items.length} 篇</span>
+              </div>
               <ul className="archive-rows">
                 {items.map((item) => (
                   <li key={item.id} className="archive-row">
@@ -58,6 +61,7 @@ export default function ArchivePage() {
                     >
                       {item.title}
                     </Link>
+                    <span className="archive-leader" aria-hidden="true" />
                     {item.category ? (
                       <span className="archive-kind">{item.category.name}</span>
                     ) : null}

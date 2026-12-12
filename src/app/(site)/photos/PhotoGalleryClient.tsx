@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { isVideoMedia, stripVideoHintHash } from "@/lib/media-type";
 import type { AlbumDto, PhotoDto } from "@/server/modules/albums/contracts";
 import { CommentSection } from "../_components/CommentSection";
@@ -92,10 +92,14 @@ export function PhotoGalleryClient({
         <div className="photo-masonry">
           {visiblePhotos.map((item, idx) => {
             const isVideo = isVideoMedia(item);
+            const metaLine = [item.location, item.camera, item.takenAt || item.albumTitle]
+              .filter(Boolean)
+              .join(" · ");
             return (
               <figure
                 key={item.id}
-                className="photo-frame"
+                className="photo-frame stagger-item"
+                style={{ "--stagger-i": Math.min(idx, 10) } as CSSProperties}
                 onClick={() => setLightboxIndex(idx)}
               >
                 <div className="photo-img-box">
@@ -123,14 +127,15 @@ export function PhotoGalleryClient({
                   )}
                 </div>
                 <figcaption className="photo-caption-bar">
-                  <div className="photo-title">
-                    {item.title || item.albumTitle || "无题"}
+                  <div className="photo-caption-head">
+                    <div className="photo-title">
+                      {item.title || item.albumTitle || "无题"}
+                    </div>
+                    <span className="photo-index-num" aria-hidden="true">
+                      NO. {String(idx + 1).padStart(2, "0")}
+                    </span>
                   </div>
-                  <div className="photo-meta">
-                    {[item.location, item.takenAt || item.albumTitle]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </div>
+                  {metaLine ? <div className="photo-meta">{metaLine}</div> : null}
                 </figcaption>
               </figure>
             );

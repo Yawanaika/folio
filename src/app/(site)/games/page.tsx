@@ -22,6 +22,11 @@ export default async function GamesPage() {
   return (
     <div className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">08</span>
+          <span className="page-kicker-sep">/</span>
+          <span>ARCADE ARCHIVE</span>
+        </div>
         <h1 className="page-title">{data.config.title || "游戏"}</h1>
         <p className="page-desc">
           {data.config.subtitle ||

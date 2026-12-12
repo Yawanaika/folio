@@ -35,6 +35,11 @@ export default async function MemosPage({
   return (
     <div className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">02</span>
+          <span className="page-kicker-sep">/</span>
+          <span>FIELD NOTES</span>
+        </div>
         <h1 className="page-title">动态</h1>
         <p className="page-desc">
           一两句话的灵感切片、技术备忘与生活日常，共记录 {initialData.total} 条动态。

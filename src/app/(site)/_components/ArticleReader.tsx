@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { TocEntry } from "@/server/markdown";
 import type { PostDetailDto } from "@/server/modules/posts";
+import { ArticleEnhancer } from "./ArticleEnhancer";
 import { CommentSection } from "./CommentSection";
 import { PostEngagement } from "./PostEngagement";
 import { formatEditorialDate, maturityText, postHref } from "./format";
@@ -16,13 +17,32 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
   const hasLinks =
     post.outboundLinks.length > 0 || post.backlinks.length > 0;
   const maturity = maturityText(post.maturity);
+  const kickerKind = post.kind === "note" ? "NOTE" : "ESSAY";
+  const articleBodyId = `folio-article-${post.id}`;
 
   return (
-    <article className="sheet-enter">
+    <article id={articleBodyId} className="sheet-enter">
       <div className={`article-layout${hasToc ? "" : " no-toc"}`}>
         <div>
           <header className="article-header">
+            <div className="article-kicker">
+              <span className="article-kicker-kind">{kickerKind}</span>
+              {post.category ? (
+                <>
+                  <span className="page-kicker-sep">/</span>
+                  <Link
+                    href={`/categories/${encodeURIComponent(post.category.slug)}`}
+                    className="article-kicker-cat"
+                  >
+                    {post.category.name}
+                  </Link>
+                </>
+              ) : null}
+            </div>
             <h1 className="article-title">{post.title}</h1>
+            {post.summary ? (
+              <p className="article-deck">{post.summary}</p>
+            ) : null}
             <div className="meta-line">
               {post.publishedAt ? (
                 <time dateTime={post.publishedAt}>
@@ -69,9 +89,15 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
           ) : null}
 
           <div
-            className="prose"
+            className={`prose${post.kind === "post" ? " prose-essay" : ""}`}
             dangerouslySetInnerHTML={{ __html: html }}
           />
+
+          <div className="article-endmark" aria-hidden="true">
+            <span className="article-endmark-line" />
+            <span className="article-endmark-glyph">◆</span>
+            <span className="article-endmark-line" />
+          </div>
 
           <footer className="article-footer">
             <div className="article-actions-row">
@@ -161,23 +187,7 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
           </footer>
         </div>
 
-        {hasToc ? (
-          <aside className="toc-aside" aria-label="文章目录">
-            <h2 className="toc-heading">目录</h2>
-            <ul className="toc-list">
-              {toc.map((entry) => (
-                <li
-                  key={entry.id}
-                  className={entry.level === 3 ? "toc-level-3" : undefined}
-                >
-                  <a href={`#${entry.id}`} className="toc-link">
-                    {entry.text}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </aside>
-        ) : null}
+        <ArticleEnhancer toc={toc} containerId={articleBodyId} />
       </div>
     </article>
   );

@@ -32,6 +32,11 @@ export default async function NowPage() {
   return (
     <article className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">07</span>
+          <span className="page-kicker-sep">/</span>
+          <span>LIVING INDEX</span>
+        </div>
         <div className="now-head-meta">
           <span className="now-live-pill">
             <span className="now-live-dot" aria-hidden="true" />

@@ -16,6 +16,11 @@ export default function MusicPage() {
   return (
     <div className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">04</span>
+          <span className="page-kicker-sep">/</span>
+          <span>LISTENING ROOM</span>
+        </div>
         <h1 className="page-title">书房音乐</h1>
         <p className="page-desc">
           挑一张适合安静阅读的背景唱片。开始播放后，切换到文章或其他页面仍会持续陪伴。

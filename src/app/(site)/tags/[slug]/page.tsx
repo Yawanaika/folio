@@ -47,6 +47,11 @@ export default async function TagDetailPage({
   return (
     <div className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">TOPIC</span>
+          <span className="page-kicker-sep">/</span>
+          <span>TAG INDEX</span>
+        </div>
         <h1 className="page-title">#{tag.name}</h1>
         <p className="page-desc">
           带有「{tag.name}」主题标签的内容，共 {result.total} 篇。

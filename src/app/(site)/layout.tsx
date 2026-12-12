@@ -10,6 +10,7 @@ import {
   buildSiteLayoutMetadata,
   loadSafePublicSettings,
 } from "@/server/modules/settings";
+import { EditorialFontLoader } from "./_components/EditorialFontLoader";
 import { MusicPlayerProvider } from "./_components/MusicPlayerContext";
 import { SiteFooter } from "./_components/SiteFooter";
 import { SiteHeader } from "./_components/SiteHeader";
@@ -47,8 +48,18 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
   const externalLinks = loadExternalLinks();
   const initialStats = loadSiteStats();
 
+  const currentYear = new Date().getFullYear();
+
   return (
     <div className="site-root">
+      <EditorialFontLoader />
+      <div className="site-margin-folio" aria-hidden="true">
+        <span>FOLIO</span>
+        <span className="site-margin-folio-sep" />
+        <span>{settings.title.toUpperCase()}</span>
+        <span className="site-margin-folio-sep" />
+        <span>VOL. {currentYear}</span>
+      </div>
       <MusicPlayerProvider>
         <SiteHeader
           title={settings.title}

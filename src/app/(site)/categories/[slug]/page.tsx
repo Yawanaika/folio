@@ -47,6 +47,11 @@ export default async function CategoryDetailPage({
   return (
     <div className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">SECTION</span>
+          <span className="page-kicker-sep">/</span>
+          <span>CATEGORY</span>
+        </div>
         <h1 className="page-title">{cat.name}</h1>
         <p className="page-desc">
           {cat.description || `收录在「${cat.name}」分类下的全部内容，共 ${result.total} 篇。`}

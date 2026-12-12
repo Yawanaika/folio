@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
@@ -35,6 +36,33 @@ export interface HomeHeroProps {
   } | null;
 }
 
+const emptySubscribe = () => () => {};
+
+function getEditionBannerText(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const hour = now.getHours();
+  const mood =
+    hour >= 5 && hour < 11
+      ? "晨光初读"
+      : hour >= 11 && hour < 14
+        ? "午间小憩"
+        : hour >= 14 && hour < 18
+          ? "午后书房"
+          : hour >= 18 && hour < 22
+            ? "暮色纸页"
+            : "深夜灯火";
+  return `VOL. ${year} · NO. ${month} · ${mood}`;
+}
+
+function getServerEditionBannerText(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  return `VOL. ${year} · NO. ${month} · DIGITAL STUDY`;
+}
+
 function splitTags(raw: string): string[] {
   return raw
     .split(/[,，、/]+/)
@@ -62,6 +90,11 @@ export function HomeHero({
   const [copiedQrNote, setCopiedQrNote] = useState(false);
   const [copiedSocialId, setCopiedSocialId] = useState<string | null>(null);
   const [sigReplayKey, setSigReplayKey] = useState(0);
+  const editionLine = useSyncExternalStore(
+    emptySubscribe,
+    getEditionBannerText,
+    getServerEditionBannerText,
+  );
 
   const focusTags = useMemo(() => splitTags(hero.tags), [hero.tags]);
   const bioText = hero.bio.trim() || subtitle;
@@ -257,6 +290,10 @@ export function HomeHero({
           <div className="home-hero-expanded" aria-hidden={collapsed}>
             <div className="home-hero-grid">
               <div className="home-hero-primary">
+                <div className="home-hero-edition" aria-hidden="true">
+                  <span className="home-hero-edition-dot" />
+                  <span>{editionLine}</span>
+                </div>
                 {hero.signature.enabled ? (
                   <h1
                     className="home-hero-title home-hero-title-signature"
@@ -329,6 +366,14 @@ export function HomeHero({
 
               <aside className="home-hero-card-wrap" aria-label="个人信息名片">
                 <div className="home-hero-card">
+                  <div className="home-hero-exlibris" aria-hidden="true">
+                    <span className="home-hero-exlibris-label">
+                      EX LIBRIS · 藏书票
+                    </span>
+                    <span className="home-hero-exlibris-seal">
+                      NO. {String(Math.max(1, stats.posts)).padStart(2, "0")}
+                    </span>
+                  </div>
                   <div className="home-hero-card-head">
                     <div className="home-hero-avatar-box">
                       {hero.avatar ? (

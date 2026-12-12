@@ -1,0 +1,407 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
+import type { TocEntry } from "@/server/markdown";
+import { copyTextToClipboard } from "./clipboard";
+
+const emptySubscribe = () => () => {};
+function useIsClient(): boolean {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+}
+
+interface ArticleEnhancerProps {
+  toc: TocEntry[];
+  containerId: string;
+}
+
+interface LightboxImage {
+  src: string;
+  alt: string;
+}
+
+export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
+  const isClient = useIsClient();
+  const hasToc = toc.length > 0;
+  const tocListRef = useRef<HTMLUListElement | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const activeBarRef = useRef<HTMLSpanElement | null>(null);
+
+  const [activeId, setActiveId] = useState<string>(toc[0]?.id ?? "");
+  const [progressPct, setProgressPct] = useState(0);
+  const [showBackTop, setShowBackTop] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
+
+  // Sync reading focus mode attribute on <html> and always clear on unmount
+  useEffect(() => {
+    if (focusMode) {
+      document.documentElement.dataset.readingFocus = "true";
+    } else {
+      delete document.documentElement.dataset.readingFocus;
+    }
+    return () => {
+      delete document.documentElement.dataset.readingFocus;
+    };
+  }, [focusMode]);
+
+  // Reading progress hairline + scroll-spy active heading tracking
+  useEffect(() => {
+    let rafId = 0;
+
+    const syncScroll = () => {
+      const articleEl = document.getElementById(containerId);
+      if (articleEl) {
+        const rect = articleEl.getBoundingClientRect();
+        const totalScrollable = Math.max(1, articleEl.offsetHeight - window.innerHeight * 0.65);
+        const passed = Math.max(0, -rect.top + 88);
+        const ratio = Math.max(0, Math.min(1, passed / totalScrollable));
+
+        if (progressBarRef.current) {
+          progressBarRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+        }
+        const pct = Math.round(ratio * 100);
+        setProgressPct((prev) => (prev === pct ? prev : pct));
+      }
+
+      const scrolledEnough = window.scrollY > 420;
+      setShowBackTop((prev) => (prev === scrolledEnough ? prev : scrolledEnough));
+
+      if (toc.length > 0) {
+        const threshold = 132;
+        let current = toc[0]?.id ?? "";
+        for (const entry of toc) {
+          const heading = document.getElementById(entry.id);
+          if (!heading) continue;
+          if (heading.getBoundingClientRect().top <= threshold) {
+            current = entry.id;
+          } else {
+            break;
+          }
+        }
+        setActiveId((prev) => (prev === current ? prev : current));
+      }
+    };
+
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        syncScroll();
+      });
+    };
+
+    syncScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [containerId, toc]);
+
+  // Update sliding vermilion indicator position directly on DOM ref (zero extra re-render)
+  useEffect(() => {
+    if (!hasToc || !tocListRef.current || !activeBarRef.current || !activeId) {
+      return;
+    }
+    const listEl = tocListRef.current;
+    const barEl = activeBarRef.current;
+    const activeLink = listEl.querySelector<HTMLElement>(
+      `[data-toc-id="${CSS.escape(activeId)}"]`,
+    );
+    if (!activeLink) {
+      barEl.style.opacity = "0";
+      return;
+    }
+    const top = activeLink.offsetTop + 2;
+    const height = Math.max(16, activeLink.offsetHeight - 4);
+    barEl.style.opacity = "1";
+    barEl.style.transform = `translateY(${top}px)`;
+    barEl.style.height = `${height}px`;
+  }, [activeId, hasToc]);
+
+  // Enhance prose code blocks (language badge + copy button) and images (Fig. captions + lightbox)
+  useEffect(() => {
+    const articleEl = document.getElementById(containerId);
+    const proseEl = articleEl?.querySelector<HTMLElement>(".prose");
+    if (!proseEl) return;
+
+    const cleanups: Array<() => void> = [];
+
+    // 1. Code block toolbar + one-click copy
+    const preBlocks = proseEl.querySelectorAll<HTMLPreElement>("pre");
+    preBlocks.forEach((pre) => {
+      if (pre.dataset.folioEnhanced === "1") return;
+      pre.dataset.folioEnhanced = "1";
+      pre.classList.add("prose-pre-enhanced");
+
+      const codeEl = pre.querySelector("code");
+      const langMatch = codeEl?.className.match(/language-([a-z0-9#+-]+)/i);
+      const langLabel = langMatch?.[1] ? langMatch[1].toUpperCase() : "";
+
+      const toolbar = document.createElement("div");
+      toolbar.className = "prose-code-toolbar";
+
+      if (langLabel) {
+        const badge = document.createElement("span");
+        badge.className = "prose-code-lang";
+        badge.textContent = langLabel;
+        toolbar.appendChild(badge);
+      }
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "prose-code-copy";
+      copyBtn.textContent = "复制";
+      copyBtn.setAttribute("aria-label", "复制代码");
+
+      let resetTimer: number | null = null;
+      const onCopy = () => {
+        const text = codeEl?.textContent ?? pre.textContent ?? "";
+        void copyTextToClipboard(text).then((ok) => {
+          if (!ok) return;
+          copyBtn.textContent = "已复制 ✓";
+          copyBtn.dataset.copied = "true";
+          if (resetTimer) window.clearTimeout(resetTimer);
+          resetTimer = window.setTimeout(() => {
+            copyBtn.textContent = "复制";
+            delete copyBtn.dataset.copied;
+            resetTimer = null;
+          }, 1800);
+        });
+      };
+
+      copyBtn.addEventListener("click", onCopy);
+      toolbar.appendChild(copyBtn);
+      pre.insertBefore(toolbar, pre.firstChild);
+
+      cleanups.push(() => {
+        if (resetTimer) window.clearTimeout(resetTimer);
+        copyBtn.removeEventListener("click", onCopy);
+        toolbar.remove();
+        pre.classList.remove("prose-pre-enhanced");
+        delete pre.dataset.folioEnhanced;
+      });
+    });
+
+    // 2. Prose image zoom lightbox & numbered editorial figure captions
+    const images = proseEl.querySelectorAll<HTMLImageElement>("img");
+    let figIndex = 0;
+    images.forEach((img) => {
+      if (img.dataset.folioEnhanced === "1") return;
+      img.dataset.folioEnhanced = "1";
+      img.classList.add("prose-zoomable");
+
+      const onImgClick = () => {
+        setLightbox({
+          src: img.currentSrc || img.src,
+          alt: img.alt.trim(),
+        });
+      };
+      img.addEventListener("click", onImgClick);
+
+      let captionEl: HTMLSpanElement | null = null;
+      const cleanAlt = img.alt.trim();
+      const parent = img.parentElement;
+      if (cleanAlt && parent && parent.tagName !== "FIGURE") {
+        figIndex += 1;
+        captionEl = document.createElement("span");
+        captionEl.className = "prose-img-caption";
+
+        const numSpan = document.createElement("span");
+        numSpan.className = "prose-fig-num";
+        numSpan.textContent = `Fig. ${String(figIndex).padStart(2, "0")}`;
+
+        const sepSpan = document.createElement("span");
+        sepSpan.className = "prose-fig-sep";
+        sepSpan.textContent = "—";
+
+        const textSpan = document.createElement("span");
+        textSpan.textContent = cleanAlt;
+
+        captionEl.appendChild(numSpan);
+        captionEl.appendChild(sepSpan);
+        captionEl.appendChild(textSpan);
+        img.insertAdjacentElement("afterend", captionEl);
+      }
+
+      cleanups.push(() => {
+        img.removeEventListener("click", onImgClick);
+        img.classList.remove("prose-zoomable");
+        captionEl?.remove();
+        delete img.dataset.folioEnhanced;
+      });
+    });
+
+    return () => {
+      for (const fn of cleanups) {
+        fn();
+      }
+    };
+  }, [containerId]);
+
+  // Escape key to close prose image lightbox
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightbox(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightbox]);
+
+  const scrollToTop = useCallback(() => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const portalTarget = isClient
+    ? document.querySelector(".site-root") ?? document.body
+    : null;
+
+  const progressPortal = portalTarget
+    ? createPortal(
+        <div className="reading-progress-track" aria-hidden="true">
+          <div ref={progressBarRef} className="reading-progress-bar" />
+        </div>,
+        portalTarget,
+      )
+    : null;
+
+  const lightboxPortal =
+    portalTarget && lightbox
+      ? createPortal(
+          <div
+            className="prose-lightbox-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={lightbox.alt || "文章插图预览"}
+            onClick={() => setLightbox(null)}
+          >
+            <div
+              className="prose-lightbox-frame"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={lightbox.src}
+                alt={lightbox.alt || "文章插图"}
+                className="prose-lightbox-img"
+              />
+              <div className="prose-lightbox-bar">
+                <span className="prose-lightbox-caption">
+                  {lightbox.alt || "点击空白处或按 ESC 关闭"}
+                </span>
+                <button
+                  type="button"
+                  className="prose-lightbox-close"
+                  onClick={() => setLightbox(null)}
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+          </div>,
+          portalTarget,
+        )
+      : null;
+
+  return (
+    <>
+      {progressPortal}
+      {lightboxPortal}
+
+      {hasToc ? (
+        <aside className="toc-aside" aria-label="文章目录与伴读工具">
+          <div className="toc-head-row">
+            <h2 className="toc-heading">目录</h2>
+            <span className="toc-progress-num" aria-label={`已阅读 ${progressPct}%`}>
+              {String(progressPct).padStart(2, "0")}%
+            </span>
+          </div>
+
+          <div className="toc-list-wrap">
+            <span
+              ref={activeBarRef}
+              className="toc-active-bar"
+              aria-hidden="true"
+            />
+            <ul ref={tocListRef} className="toc-list">
+              {toc.map((entry) => {
+                const isActive = entry.id === activeId;
+                return (
+                  <li
+                    key={entry.id}
+                    className={entry.level === 3 ? "toc-level-3" : undefined}
+                  >
+                    <a
+                      href={`#${entry.id}`}
+                      data-toc-id={entry.id}
+                      className={`toc-link${isActive ? " is-active" : ""}`}
+                      aria-current={isActive ? "location" : undefined}
+                    >
+                      {entry.text}
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          <div className="toc-tools">
+            <button
+              type="button"
+              className={`toc-tool-btn${focusMode ? " is-active" : ""}`}
+              onClick={() => setFocusMode((v) => !v)}
+              aria-pressed={focusMode}
+            >
+              {focusMode ? "退出专注" : "专注阅读"}
+            </button>
+            {showBackTop ? (
+              <button
+                type="button"
+                className="toc-tool-btn"
+                onClick={scrollToTop}
+                aria-label="回到顶部"
+              >
+                顶部 ↑
+              </button>
+            ) : null}
+          </div>
+        </aside>
+      ) : (
+        <div className="reader-floating-tools" aria-label="阅读辅助">
+          <button
+            type="button"
+            className={`toc-tool-btn${focusMode ? " is-active" : ""}`}
+            onClick={() => setFocusMode((v) => !v)}
+            aria-pressed={focusMode}
+          >
+            {focusMode ? "退出专注" : "专注阅读"}
+          </button>
+          {showBackTop ? (
+            <button
+              type="button"
+              className="toc-tool-btn"
+              onClick={scrollToTop}
+              aria-label="回到顶部"
+            >
+              顶部 ↑
+            </button>
+          ) : null}
+        </div>
+      )}
+    </>
+  );
+}

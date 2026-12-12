@@ -21,6 +21,11 @@ export default async function SearchPage({
   return (
     <div className="sheet-enter">
       <header className="page-head">
+        <div className="page-kicker" aria-hidden="true">
+          <span className="page-kicker-num">INDEX</span>
+          <span className="page-kicker-sep">/</span>
+          <span>FULL-TEXT SEARCH</span>
+        </div>
         <h1 className="page-title">搜索</h1>
         <p className="page-desc">
           全文索引覆盖所有已公开的文章与书签收藏，支持中英文子串匹配。

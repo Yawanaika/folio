@@ -274,7 +274,7 @@ function FloatingMiniPlayer({
   return (
     <aside
       ref={boxRef}
-      className={`mini-player${dragging ? " is-dragging" : ""}`}
+      className={`mini-player${dragging ? " is-dragging" : ""}${playing ? " is-playing" : ""}`}
       style={positionStyle}
       aria-label="书房唱机迷你条（可拖拽移动）"
       onPointerDown={onPointerDown}
@@ -285,32 +285,24 @@ function FloatingMiniPlayer({
         }
       }}
     >
-      <div className="mini-player-progress">
-        <div
-          className="mini-player-progress-fill"
-          style={{ width: `${progressPct}%` }}
-        />
-      </div>
       <div className="mini-player-inner">
         <span
-          className="mini-player-grip"
+          className="mini-player-disc-wrap"
           title="按住拖动位置（双击重置到右下角）"
           onDoubleClick={onResetPosition}
         >
-          <svg
-            width={10}
-            height={16}
-            viewBox="0 0 10 16"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <circle cx="2.5" cy="3" r="1.2" />
-            <circle cx="7.5" cy="3" r="1.2" />
-            <circle cx="2.5" cy="8" r="1.2" />
-            <circle cx="7.5" cy="8" r="1.2" />
-            <circle cx="2.5" cy="13" r="1.2" />
-            <circle cx="7.5" cy="13" r="1.2" />
-          </svg>
+          <span className={`mini-player-disc${playing ? " spinning" : ""}`}>
+            {song.cover ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={song.cover}
+                alt={song.title}
+                className="mini-player-cover"
+                draggable={false}
+              />
+            ) : null}
+            <span className="mini-player-spindle" aria-hidden="true" />
+          </span>
         </span>
 
         <Link
@@ -318,7 +310,16 @@ function FloatingMiniPlayer({
           className="mini-player-meta"
           draggable={false}
         >
-          <span className="mini-player-title">{song.title}</span>
+          <span className="mini-player-title-row">
+            <span className="mini-player-title">{song.title}</span>
+            {playing ? (
+              <span className="mini-eq" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+            ) : null}
+          </span>
           <span className="mini-player-artist">
             {playlistTitle ? `${song.artist} · ${playlistTitle}` : song.artist}
           </span>
@@ -327,29 +328,84 @@ function FloatingMiniPlayer({
         <div className="mini-player-controls">
           <button
             type="button"
-            className="mini-ctrl-btn"
+            className="mini-ctrl-btn mini-ctrl-primary"
             onClick={onTogglePlay}
             aria-label={playing ? "暂停" : "播放"}
+            title={playing ? "暂停" : "播放"}
           >
-            {playing ? "暂停" : "播放"}
+            {playing ? (
+              <svg
+                width={13}
+                height={13}
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <rect x="6" y="4" width="4" height="16" rx="1" />
+                <rect x="14" y="4" width="4" height="16" rx="1" />
+              </svg>
+            ) : (
+              <svg
+                width={13}
+                height={13}
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <polygon points="7 4 20 12 7 20 7 4" />
+              </svg>
+            )}
           </button>
           <button
             type="button"
             className="mini-ctrl-btn"
             onClick={onNext}
             aria-label="下一曲"
+            title="下一曲"
           >
-            下曲
+            <svg
+              width={13}
+              height={13}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.85}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <polygon points="5 5 15 12 5 19 5 5" fill="currentColor" />
+              <line x1="19" y1="5" x2="19" y2="19" />
+            </svg>
           </button>
           <button
             type="button"
             className="mini-ctrl-btn"
             onClick={onClose}
             aria-label="关闭播放器"
+            title="关闭播放器"
           >
-            ×
+            <svg
+              width={13}
+              height={13}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.85}
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <line x1="6" y1="6" x2="18" y2="18" />
+              <line x1="18" y1="6" x2="6" y2="18" />
+            </svg>
           </button>
         </div>
+      </div>
+      <div className="mini-player-progress">
+        <div
+          className="mini-player-progress-fill"
+          style={{ width: `${progressPct}%` }}
+        />
       </div>
     </aside>
   );

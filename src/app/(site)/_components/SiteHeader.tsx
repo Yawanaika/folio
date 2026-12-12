@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { NavTabIconSvg } from "@/components/NavTabIconSvg";
 import type {
@@ -14,6 +14,15 @@ import {
   type HeroSignatureConfig,
   type NavTabItem,
 } from "@/server/modules/settings/contracts";
+import { CommandPalette } from "./CommandPalette";
+
+interface ViewTransitionLike {
+  ready: Promise<void>;
+}
+
+type DocumentWithViewTransition = Document & {
+  startViewTransition?: (update: () => void) => ViewTransitionLike;
+};
 
 interface ExternalLinkGroup {
   name: string;
@@ -78,13 +87,39 @@ export function SiteHeader({
   signature: HeroSignatureConfig;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const isHomeHeroPage = pathname === "/" && heroEnabled;
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const { headerItems, collectionTabs, searchTab } = useMemo(
     () => splitSiteNavTabs(navTabs),
     [navTabs],
   );
+
+  // Track scroll depth to transition header from transparent hero overlay to frosted paper
+  useEffect(() => {
+    let rafId = 0;
+
+    const syncScroll = () => {
+      const next = window.scrollY > 18;
+      setIsScrolled((prev) => (prev === next ? prev : next));
+    };
+
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        syncScroll();
+      });
+    };
+
+    syncScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [pathname]);
 
   // On homepage with fullscreen hero, keep Y. monogram until the main hero signature completely leaves the viewport
   const [heroRevealed, setHeroRevealed] = useState(false);
@@ -188,15 +223,15 @@ export function SiteHeader({
     [externalLinks.items],
   );
 
-  // Global Cmd+K / Ctrl+K shortcut -> /search
+  // Global Cmd+K / Ctrl+K shortcut -> open floating paper Command Palette
   useEffect(() => {
     if (!searchTab) return;
-    const targetHref = searchTab.href;
 
     function onGlobalKeyDown(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k") return;
       const target = e.target as HTMLElement | null;
       if (
+        !paletteOpen &&
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
@@ -205,19 +240,13 @@ export function SiteHeader({
         return;
       }
       e.preventDefault();
-      if (pathname === targetHref) {
-        const input = document.querySelector<HTMLInputElement>(
-          'main input[type="search"], main input[type="text"]',
-        );
-        input?.focus();
-      } else {
-        router.push(targetHref);
-      }
+      setOpenState(null);
+      setPaletteOpen((prev) => !prev);
     }
 
     window.addEventListener("keydown", onGlobalKeyDown);
     return () => window.removeEventListener("keydown", onGlobalKeyDown);
-  }, [pathname, router, searchTab]);
+  }, [paletteOpen, searchTab]);
 
   // Close active dropdown on outside pointerdown or Escape key
   useEffect(() => {
@@ -269,20 +298,73 @@ export function SiteHeader({
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  function toggleTheme() {
-    const current = document.documentElement.dataset.theme;
-    const isDark =
-      current === "dark" ||
-      (!current &&
-        window.matchMedia?.("(prefers-color-scheme: dark)").matches);
-    const next = isDark ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    try {
-      window.localStorage.setItem("folio-theme", next);
-    } catch {
-      // Ignore storage write errors
-    }
-  }
+  const toggleTheme = useCallback(
+    (origin?: { clientX: number; clientY: number }) => {
+      const current = document.documentElement.dataset.theme;
+      const isDark =
+        current === "dark" ||
+        (!current &&
+          window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+      const next = isDark ? "light" : "dark";
+
+      const applyNextTheme = () => {
+        document.documentElement.dataset.theme = next;
+        try {
+          window.localStorage.setItem("folio-theme", next);
+        } catch {
+          // Ignore storage write errors
+        }
+      };
+
+      const prefersReduced = window.matchMedia?.(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      const doc = document as DocumentWithViewTransition;
+
+      if (!doc.startViewTransition || prefersReduced) {
+        applyNextTheme();
+        return;
+      }
+
+      const x =
+        typeof origin?.clientX === "number" && origin.clientX > 0
+          ? origin.clientX
+          : window.innerWidth - 48;
+      const y =
+        typeof origin?.clientY === "number" && origin.clientY > 0
+          ? origin.clientY
+          : 32;
+      const endRadius = Math.hypot(
+        Math.max(x, window.innerWidth - x),
+        Math.max(y, window.innerHeight - y),
+      );
+
+      const transition = doc.startViewTransition(() => {
+        applyNextTheme();
+      });
+
+      void transition.ready
+        .then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${x}px ${y}px)`,
+                `circle(${endRadius}px at ${x}px ${y}px)`,
+              ],
+            },
+            {
+              duration: 520,
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              pseudoElement: "::view-transition-new(root)",
+            },
+          );
+        })
+        .catch(() => {
+          // Ignore animation interruption on rapid clicks
+        });
+    },
+    [],
+  );
 
   function openHover(key: DropdownKey) {
     setOpenState((prev) => {
@@ -318,7 +400,12 @@ export function SiteHeader({
   }
 
   return (
-    <header className="site-header">
+    <>
+    <header
+      className="site-header"
+      data-scrolled={isScrolled ? "true" : "false"}
+      data-hero={isHomeHeroPage ? "true" : "false"}
+    >
       <div className="site-header-inner">
         <Link
           href="/"
@@ -612,11 +699,17 @@ export function SiteHeader({
 
           <div className="site-nav-tools">
             {searchTab ? (
-              <Link
-                href={searchTab.href}
-                className={`site-nav-search-btn${searchActive ? " active" : ""}`}
-                aria-label="搜索（⌘K）"
-                title="搜索（⌘K）"
+              <button
+                type="button"
+                className={`site-nav-search-btn${searchActive || paletteOpen ? " active" : ""}`}
+                onClick={() => {
+                  setOpenState(null);
+                  setPaletteOpen(true);
+                }}
+                aria-label="打开快捷检索（⌘K）"
+                aria-haspopup="dialog"
+                aria-expanded={paletteOpen}
+                title="快捷检索与导航（⌘K）"
               >
                 <svg
                   width={15}
@@ -633,13 +726,19 @@ export function SiteHeader({
                   <path d="m20 20-3.8-3.8" />
                 </svg>
                 <kbd className="site-nav-kbd">⌘K</kbd>
-              </Link>
+              </button>
             ) : null}
 
             <button
               type="button"
               className="site-nav-theme-btn"
-              onClick={toggleTheme}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                toggleTheme({
+                  clientX: Math.round(rect.left + rect.width / 2),
+                  clientY: Math.round(rect.top + rect.height / 2),
+                });
+              }}
               aria-label="切换亮色或暗色模式"
               title="切换亮色 / 暗色模式"
             >
@@ -684,5 +783,14 @@ export function SiteHeader({
         </nav>
       </div>
     </header>
+    {searchTab ? (
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        navTabs={navTabs}
+        onToggleTheme={toggleTheme}
+      />
+    ) : null}
+    </>
   );
 }

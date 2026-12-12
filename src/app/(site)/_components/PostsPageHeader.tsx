@@ -9,6 +9,11 @@ export function PostsPageHeader({
 }) {
   return (
     <header className="page-head">
+      <div className="page-kicker" aria-hidden="true">
+        <span className="page-kicker-num">01</span>
+        <span className="page-kicker-sep">/</span>
+        <span>{activeView === "archive" ? "YEARBOOK ARCHIVE" : "ESSAYS & NOTES"}</span>
+      </div>
       <div className="page-head-row">
         <h1 className="page-title">文章</h1>
         <nav className="page-view-switch" aria-label="文章视图切换">

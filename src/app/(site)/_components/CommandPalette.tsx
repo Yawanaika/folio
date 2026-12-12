@@ -1,0 +1,415 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { createPortal } from "react-dom";
+import type {
+  SearchHit,
+  SearchResult,
+} from "@/server/modules/search/contracts";
+import type { NavTabItem } from "@/server/modules/settings/contracts";
+import { formatEditorialDate, postHref } from "./format";
+
+interface CommandPaletteProps {
+  open: boolean;
+  onClose: () => void;
+  navTabs: NavTabItem[];
+  onToggleTheme: (origin?: { clientX: number; clientY: number }) => void;
+}
+
+type PaletteOption =
+  | {
+      id: string;
+      group: "nav" | "action";
+      title: string;
+      subtitle: string;
+      badge: string;
+      href?: string;
+      external?: boolean;
+      action?: "toggle-theme" | "full-search";
+    }
+  | {
+      id: string;
+      group: "hit";
+      title: string;
+      subtitle: string;
+      badge: string;
+      date: string;
+      snippetHtml: string;
+      href: string;
+      external: boolean;
+    };
+
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function hitToOption(hit: SearchHit): PaletteOption {
+  const isBookmark = hit.kind === "bookmark";
+  const href =
+    isBookmark && hit.url
+      ? hit.url
+      : postHref(hit.kind === "note" ? "note" : "post", hit.slug);
+  return {
+    id: `hit-${hit.kind}-${hit.id}`,
+    group: "hit",
+    title: hit.title,
+    subtitle:
+      isBookmark && hit.url
+        ? hostnameOf(hit.url)
+        : hit.category || (hit.kind === "note" ? "笔记" : "文章"),
+    badge: isBookmark ? "书签" : hit.kind === "note" ? "笔记" : "文章",
+    date: formatEditorialDate(hit.publishedAt),
+    snippetHtml: hit.snippet || "",
+    href,
+    external: isBookmark && Boolean(hit.url),
+  };
+}
+
+export function CommandPalette({
+  open,
+  onClose,
+  navTabs,
+  onToggleTheme,
+}: CommandPaletteProps) {
+  const router = useRouter();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  // Reset state and focus input when opened
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setHits([]);
+    setTotal(0);
+    setLoading(false);
+    setActiveIndex(0);
+
+    const frame = window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open]);
+
+  // Debounced live search against /api/search
+  useEffect(() => {
+    if (!open) return;
+    const cleaned = query.trim();
+    if (!cleaned) {
+      setHits([]);
+      setTotal(0);
+      setLoading(false);
+      setActiveIndex(0);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoading(true);
+
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams({ q: cleaned, limit: "8" });
+      void fetch(`/api/search?${params.toString()}`, {
+        signal: controller.signal,
+      })
+        .then((res) => (res.ok ? (res.json() as Promise<SearchResult>) : null))
+        .then((data) => {
+          if (controller.signal.aborted) return;
+          setHits(data?.items ?? []);
+          setTotal(data?.total ?? 0);
+          setActiveIndex(0);
+          setLoading(false);
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setHits([]);
+          setTotal(0);
+          setLoading(false);
+        });
+    }, 180);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query]);
+
+  const options = useMemo<PaletteOption[]>(() => {
+    const cleaned = query.trim();
+    if (cleaned) {
+      const hitItems = hits.map(hitToOption);
+      return [
+        ...hitItems,
+        {
+          id: "action-full-search",
+          group: "action",
+          title: `在全文搜索页查看「${cleaned}」`,
+          subtitle: total > hits.length ? `共 ${total} 条匹配结果` : "按类型筛选并查看完整结果",
+          badge: "搜索页",
+          action: "full-search",
+        },
+      ];
+    }
+
+    const quickNavs: PaletteOption[] = [
+      {
+        id: "nav-home",
+        group: "nav",
+        title: "返回首页",
+        subtitle: "书房封面与精选跨页",
+        badge: "首页",
+        href: "/",
+        external: false,
+      },
+    ];
+
+    for (const tab of navTabs) {
+      if (!tab.enabled || tab.href === "/search" || tab.href === "/") continue;
+      const isExternal =
+        tab.href.startsWith("http://") || tab.href.startsWith("https://");
+      quickNavs.push({
+        id: `nav-${tab.id}`,
+        group: "nav",
+        title: tab.label,
+        subtitle: tab.href,
+        badge: isExternal ? "外链" : "栏目",
+        href: tab.href,
+        external: isExternal,
+      });
+    }
+
+    quickNavs.push(
+      {
+        id: "action-theme",
+        group: "action",
+        title: "切换亮色 / 暗色书房模式",
+        subtitle: "在晨光宣纸与深夜台灯主题之间切换",
+        badge: "主题",
+        action: "toggle-theme",
+      },
+      {
+        id: "action-search-page",
+        group: "action",
+        title: "前往全文搜索页",
+        subtitle: "按文章或书签分类深度检索",
+        badge: "搜索",
+        href: "/search",
+        external: false,
+      },
+    );
+
+    return quickNavs;
+  }, [hits, navTabs, query, total]);
+
+  const executeOption = useCallback(
+    (item: PaletteOption | undefined, origin?: { clientX: number; clientY: number }) => {
+      if (!item) return;
+      if (item.group === "action" && item.action === "toggle-theme") {
+        onClose();
+        onToggleTheme(origin);
+        return;
+      }
+      if (item.group === "action" && item.action === "full-search") {
+        const cleaned = query.trim();
+        onClose();
+        router.push(cleaned ? `/search?q=${encodeURIComponent(cleaned)}` : "/search");
+        return;
+      }
+      if (item.href) {
+        onClose();
+        if (item.external) {
+          window.open(item.href, "_blank", "noopener,noreferrer");
+        } else {
+          router.push(item.href);
+        }
+      }
+    },
+    [onClose, onToggleTheme, query, router],
+  );
+
+  // Scroll highlighted option into view
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const activeEl = listRef.current.querySelector<HTMLElement>(
+      `[data-cmd-index="${activeIndex}"]`,
+    );
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, open]);
+
+  function onInputKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (options.length > 0) {
+        setActiveIndex((prev) => (prev + 1) % options.length);
+      }
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (options.length > 0) {
+        setActiveIndex((prev) => (prev - 1 + options.length) % options.length);
+      }
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      executeOption(options[activeIndex]);
+    }
+  }
+
+  if (!open || typeof document === "undefined") {
+    return null;
+  }
+
+  const hasQuery = query.trim().length > 0;
+
+  return createPortal(
+    <div
+      className="cmd-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="书房快捷检索面板"
+      onClick={onClose}
+    >
+      <div className="cmd-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="cmd-input-row">
+          <svg
+            className="cmd-search-icon"
+            width={16}
+            height={16}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.8-3.8" />
+          </svg>
+          <input
+            ref={inputRef}
+            type="search"
+            className="cmd-input"
+            placeholder="检索文章、书签，或快速前往书房栏目…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onInputKeyDown}
+            aria-label="快捷检索与导航"
+          />
+          {loading ? (
+            <span className="cmd-status" aria-live="polite">
+              检索中
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="cmd-esc-btn"
+              onClick={onClose}
+              aria-label="关闭命令面板"
+            >
+              ESC
+            </button>
+          )}
+        </div>
+
+        <div ref={listRef} className="cmd-list" role="listbox">
+          <div className="cmd-group-label">
+            {hasQuery
+              ? hits.length > 0
+                ? `检索结果 · 共 ${total} 条`
+                : loading
+                  ? "正在翻阅索引…"
+                  : "未找到直接匹配条目"
+              : "快捷导览与书房指令"}
+          </div>
+
+          {options.map((opt, idx) => {
+            const isSelected = idx === activeIndex;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                data-cmd-index={idx}
+                className={`cmd-item${isSelected ? " is-active" : ""}`}
+                onMouseEnter={() => setActiveIndex(idx)}
+                onClick={(e) =>
+                  executeOption(opt, {
+                    clientX: e.clientX,
+                    clientY: e.clientY,
+                  })
+                }
+              >
+                <div className="cmd-item-main">
+                  <div className="cmd-item-title-row">
+                    <span className="cmd-item-title">{opt.title}</span>
+                    <span className="cmd-item-badge">{opt.badge}</span>
+                  </div>
+                  {opt.group === "hit" && opt.snippetHtml ? (
+                    <span
+                      className="cmd-item-snippet search-snippet"
+                      dangerouslySetInnerHTML={{ __html: opt.snippetHtml }}
+                    />
+                  ) : (
+                    <span className="cmd-item-sub">{opt.subtitle}</span>
+                  )}
+                </div>
+                <span className="cmd-item-meta" aria-hidden="true">
+                  {opt.group === "hit" && opt.date ? opt.date : "↵"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <footer className="cmd-footer">
+          <span className="cmd-hint-group">
+            <kbd className="cmd-kbd">↑</kbd>
+            <kbd className="cmd-kbd">↓</kbd>
+            <span>选择</span>
+          </span>
+          <span className="cmd-hint-group">
+            <kbd className="cmd-kbd">↵</kbd>
+            <span>打开</span>
+          </span>
+          <span className="cmd-hint-group">
+            <kbd className="cmd-kbd">ESC</kbd>
+            <span>关闭</span>
+          </span>
+        </footer>
+      </div>
+    </div>,
+    document.querySelector(".site-root") ?? document.body,
+  );
+}

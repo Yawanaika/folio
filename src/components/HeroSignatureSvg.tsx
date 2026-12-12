@@ -197,7 +197,7 @@ export function HeroSignatureSvg({
           cx={gen.monogramDotX}
           cy={gen.monogramDotY}
           r={4.2}
-          fill="#C23B2B"
+          fill="var(--vermilion, #C23B2B)"
         />
       </svg>
     );
@@ -277,7 +277,7 @@ export function HeroSignatureSvg({
           cx={gen.accentDotX}
           cy={gen.accentDotY}
           r={3.8}
-          fill="#C23B2B"
+          fill="var(--vermilion, #C23B2B)"
           style={
             shouldAnimate
               ? {
@@ -302,7 +302,14 @@ export function HeroSignatureSvg({
               : undefined
           }
         >
-          <rect x="0" y="0" width="18" height="18" rx="3" fill="#C23B2B" />
+          <rect
+            x="0"
+            y="0"
+            width="18"
+            height="18"
+            rx="3"
+            fill="var(--vermilion, #C23B2B)"
+          />
           {gen.sealInitial.toUpperCase() === "Y" ? (
             <path
               d="M 5.4 5.2 L 9 9.6 L 12.6 5.2 M 9 9.6 L 9 13.6"
