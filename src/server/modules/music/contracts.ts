@@ -27,6 +27,26 @@ const optionalCoverSchema = z
 export const musicSourceModeSchema = z.enum(["tracks", "netease", "both"]);
 export type MusicSourceMode = z.infer<typeof musicSourceModeSchema>;
 
+export const NETEASE_TRIAL_POLICIES = ["skip", "mark"] as const;
+export type NeteaseTrialPolicy = (typeof NETEASE_TRIAL_POLICIES)[number];
+
+export const updateNeteaseSettingsInput = z.object({
+  trialPolicy: z.enum(NETEASE_TRIAL_POLICIES),
+  cookie: z.string().trim().max(4096).optional(),
+  clearCookie: z.boolean().optional().default(false),
+});
+
+export type UpdateNeteaseSettingsInput = z.infer<
+  typeof updateNeteaseSettingsInput
+>;
+
+export interface NeteaseAdminSettingsDto {
+  trialPolicy: NeteaseTrialPolicy;
+  hasCookie: boolean;
+  cookieHint: string;
+  updatedAt: string | null;
+}
+
 export function parseNeteaseIdList(
   raw: string | undefined | null,
   maxCount = 20,
@@ -192,6 +212,9 @@ export interface PlayableSong {
   cover: string;
   src: string;
   source: "custom" | "netease";
+  isTrial?: boolean;
+  trialSeconds?: number;
+  durationSeconds?: number;
 }
 
 export interface PlaylistResponse {
@@ -200,6 +223,8 @@ export interface PlaylistResponse {
   songs: PlayableSong[];
   total: number;
   skipped: number;
+  trialSkipped?: number;
+  trialCount?: number;
   message: string;
   mode: MusicSourceMode;
 }

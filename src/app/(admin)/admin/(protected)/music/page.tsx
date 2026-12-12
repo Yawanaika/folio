@@ -9,6 +9,7 @@ export default function AdminMusicPage() {
     <MusicAdminClient
       initialPlaylists={service.listAdminPlaylists()}
       initialTracks={service.listAdminTracks()}
+      initialNetease={service.getNeteaseAdminSettings()}
     />
   );
 }

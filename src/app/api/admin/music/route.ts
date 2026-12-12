@@ -15,6 +15,7 @@ export async function GET(request: Request) {
       const service = getMusicService();
       return {
         config: service.getConfig(),
+        netease: service.getNeteaseAdminSettings(),
         playlists: service.listAdminPlaylists(),
         tracks: service.listAdminTracks(),
       };

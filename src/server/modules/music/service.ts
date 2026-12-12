@@ -13,15 +13,33 @@ import {
   type MusicConfig,
   type MusicPlaylistDto,
   type MusicTrackDto,
+  type NeteaseAdminSettingsDto,
+  type NeteaseTrialPolicy,
   type PlayableSong,
   type PlaylistResponse,
   type PublicPlaylistSummary,
   type UpdateMusicPlaylistInput,
   type UpdateMusicTrackInput,
+  type UpdateNeteaseSettingsInput,
+  updateNeteaseSettingsInput,
 } from "./contracts";
-import { resolveNeteaseSongs } from "./netease";
+import { clearNeteaseResolveCache, resolveNeteaseSongs } from "./netease";
+import {
+  buildNeteaseCookieHint,
+  decryptMusicSecret,
+  encryptMusicSecret,
+  normalizeNeteaseCookieInput,
+} from "./secrets";
 
 const MUSIC_CONFIG_KEY = "music.config";
+const MUSIC_NETEASE_SETTINGS_KEY = "private.musicNetease";
+
+interface StoredNeteaseSettings {
+  trialPolicy: NeteaseTrialPolicy;
+  cookieEncrypted: string;
+  cookieHint: string;
+  updatedAt: string;
+}
 
 function slugifyPlaylist(raw: string): string {
   const base = raw
@@ -94,6 +112,54 @@ export function createMusicService(db: AppDatabase) {
     if (!row) return DEFAULT_MUSIC_CONFIG;
     const parsed = musicConfigSchema.safeParse(row.valueJson);
     return parsed.success ? parsed.data : DEFAULT_MUSIC_CONFIG;
+  }
+
+  function readStoredNeteaseSettings(): StoredNeteaseSettings {
+    const row = db
+      .select()
+      .from(siteSetting)
+      .where(eq(siteSetting.key, MUSIC_NETEASE_SETTINGS_KEY))
+      .get();
+    if (!row || typeof row.valueJson !== "object" || row.valueJson === null) {
+      return {
+        trialPolicy: "skip",
+        cookieEncrypted: "",
+        cookieHint: "",
+        updatedAt: "",
+      };
+    }
+    const obj = row.valueJson as Record<string, unknown>;
+    const trialPolicy: NeteaseTrialPolicy =
+      obj.trialPolicy === "mark" ? "mark" : "skip";
+    const cookieEncrypted =
+      typeof obj.cookieEncrypted === "string" ? obj.cookieEncrypted : "";
+    const cookieHint =
+      typeof obj.cookieHint === "string" ? obj.cookieHint : "";
+    const updatedAt =
+      typeof obj.updatedAt === "string"
+        ? obj.updatedAt
+        : row.updatedAt.toISOString();
+    return { trialPolicy, cookieEncrypted, cookieHint, updatedAt };
+  }
+
+  function resolveNeteaseRuntimeOptions(): {
+    trialPolicy: NeteaseTrialPolicy;
+    cookie?: string;
+  } {
+    const stored = readStoredNeteaseSettings();
+    let cookie: string | undefined;
+    if (stored.cookieEncrypted) {
+      try {
+        const decrypted = decryptMusicSecret(stored.cookieEncrypted);
+        if (decrypted.trim()) cookie = decrypted.trim();
+      } catch {
+        // Gracefully degrade to anonymous playback if AUTH_SECRET changed.
+      }
+    }
+    return {
+      trialPolicy: stored.trialPolicy,
+      ...(cookie ? { cookie } : {}),
+    };
   }
 
   /**
@@ -169,6 +235,64 @@ export function createMusicService(db: AppDatabase) {
   }
 
   return {
+    getNeteaseAdminSettings(): NeteaseAdminSettingsDto {
+      const stored = readStoredNeteaseSettings();
+      return {
+        trialPolicy: stored.trialPolicy,
+        hasCookie: Boolean(stored.cookieEncrypted),
+        cookieHint: stored.cookieHint,
+        updatedAt: stored.updatedAt || null,
+      };
+    },
+
+    saveNeteaseSettings(
+      input: UpdateNeteaseSettingsInput,
+    ): NeteaseAdminSettingsDto {
+      const parsed = updateNeteaseSettingsInput.parse(input);
+      const existing = readStoredNeteaseSettings();
+      const now = new Date();
+
+      let nextEncrypted = existing.cookieEncrypted;
+      let nextHint = existing.cookieHint;
+
+      if (parsed.clearCookie) {
+        nextEncrypted = "";
+        nextHint = "";
+      } else if (parsed.cookie !== undefined && parsed.cookie.trim() !== "") {
+        const normalized = normalizeNeteaseCookieInput(parsed.cookie);
+        nextEncrypted = encryptMusicSecret(normalized);
+        nextHint = buildNeteaseCookieHint(normalized);
+      }
+
+      const nextStored: StoredNeteaseSettings = {
+        trialPolicy: parsed.trialPolicy,
+        cookieEncrypted: nextEncrypted,
+        cookieHint: nextHint,
+        updatedAt: now.toISOString(),
+      };
+
+      db.insert(siteSetting)
+        .values({
+          key: MUSIC_NETEASE_SETTINGS_KEY,
+          valueJson: nextStored,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: siteSetting.key,
+          set: { valueJson: nextStored, updatedAt: now },
+        })
+        .run();
+
+      clearNeteaseResolveCache();
+
+      return {
+        trialPolicy: nextStored.trialPolicy,
+        hasCookie: Boolean(nextStored.cookieEncrypted),
+        cookieHint: nextStored.cookieHint,
+        updatedAt: nextStored.updatedAt,
+      };
+    },
+
     getConfig(): MusicConfig {
       const first = ensureDefaultPlaylist();
       return {
@@ -499,19 +623,26 @@ export function createMusicService(db: AppDatabase) {
       let neteaseSongs: PlayableSong[] = [];
       let neteaseTotal = 0;
       let skipped = 0;
+      let trialSkipped = 0;
+      let trialCount = 0;
       let message = "";
 
       if (active.sourceMode === "netease" || active.sourceMode === "both") {
         const playlistIds = parseNeteaseIdList(active.neteasePlaylistId, 10);
         const songIds = parseNeteaseIdList(active.neteaseSongIds, 40);
+        const runtimeOpts = resolveNeteaseRuntimeOptions();
         const resolved = await resolveNetease({
           playlistId: playlistIds.length > 0 ? playlistIds.join(",") : undefined,
           playlistIds: playlistIds.length > 0 ? playlistIds : undefined,
           songIds: playlistIds.length > 0 ? undefined : songIds,
+          cookie: runtimeOpts.cookie,
+          trialPolicy: runtimeOpts.trialPolicy,
         });
         neteaseSongs = resolved.songs;
         neteaseTotal = resolved.total;
         skipped = resolved.skipped;
+        trialSkipped = resolved.trialSkipped ?? 0;
+        trialCount = resolved.trialCount ?? 0;
         message = resolved.message;
       }
 
@@ -522,6 +653,8 @@ export function createMusicService(db: AppDatabase) {
         songs,
         total: customSongs.length + neteaseTotal,
         skipped,
+        trialSkipped,
+        trialCount,
         message,
         mode: active.sourceMode,
       };

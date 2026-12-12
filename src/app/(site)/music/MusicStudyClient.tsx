@@ -108,9 +108,21 @@ export function MusicStudyClient() {
 
         <div className="turntable-body">
           <div>
-            {activePlaylist ? (
-              <div className="turntable-playlist-badge">
-                歌单 · {activePlaylist.title}
+            {activePlaylist || currentSong?.isTrial ? (
+              <div className="turntable-badge-row">
+                {activePlaylist ? (
+                  <span className="turntable-playlist-badge">
+                    歌单 · {activePlaylist.title}
+                  </span>
+                ) : null}
+                {currentSong?.isTrial ? (
+                  <span
+                    className="turntable-trial-badge"
+                    title="受网易云黑胶 VIP 限制，当前曲目仅可试听片段"
+                  >
+                    VIP 试听 · {currentSong.trialSeconds ?? 30}s
+                  </span>
+                ) : null}
               </div>
             ) : null}
             <h2 className="turntable-title">
@@ -231,7 +243,17 @@ export function MusicStudyClient() {
                         ? "▶"
                         : String(index + 1).padStart(2, "0")}
                     </span>
-                    <span className="playlist-song-title">{song.title}</span>
+                    <span className="playlist-song-title-wrap">
+                      <span className="playlist-song-title">{song.title}</span>
+                      {song.isTrial ? (
+                        <span
+                          className="playlist-trial-badge"
+                          title="网易云黑胶 VIP 试听片段"
+                        >
+                          试听 {song.trialSeconds ?? 30}s
+                        </span>
+                      ) : null}
+                    </span>
                     <span className="playlist-song-artist">{song.artist}</span>
                     <span className="playlist-song-source">
                       {song.source === "netease" ? "网易云" : "自选"}

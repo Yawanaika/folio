@@ -16,10 +16,7 @@ export async function GET(request: Request) {
       );
       return Response.json(payload, {
         headers: {
-          "cache-control":
-            payload.songs.length > 0
-              ? "public, max-age=300, stale-while-revalidate=600"
-              : "no-store",
+          "cache-control": "private, no-cache",
         },
       });
     },

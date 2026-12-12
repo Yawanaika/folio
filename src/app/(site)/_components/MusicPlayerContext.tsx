@@ -326,7 +326,13 @@ function FloatingMiniPlayer({
             ) : null}
           </span>
           <span className="mini-player-artist">
-            {playlistTitle ? `${song.artist} · ${playlistTitle}` : song.artist}
+            {[
+              song.artist,
+              playlistTitle,
+              song.isTrial ? `试听 ${song.trialSeconds ?? 30}s` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </Link>
 

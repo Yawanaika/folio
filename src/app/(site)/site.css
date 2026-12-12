@@ -3000,6 +3000,40 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   color: var(--vermilion);
 }
 
+.turntable-badge-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.turntable-badge-row .turntable-playlist-badge {
+  margin-bottom: 0;
+}
+
+.turntable-trial-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--budding) 45%, transparent);
+  background: color-mix(in srgb, var(--budding) 10%, transparent);
+  color: var(--budding);
+  font-family: var(--font-code);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.playlist-song-title-wrap {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .playlist-song-title {
   font-family: var(--font-serif);
   font-size: var(--text-base);
@@ -3007,6 +3041,20 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.playlist-trial-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--budding) 40%, transparent);
+  background: color-mix(in srgb, var(--budding) 9%, transparent);
+  color: var(--budding);
+  font-family: var(--font-code);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
 
 .playlist-song-artist {

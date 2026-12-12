@@ -1,6 +1,8 @@
 declare module "@meting/core" {
   export default class Meting {
+    header: Record<string, string>;
     constructor(server?: string);
+    cookie(value: string): this;
     format(enable?: boolean): this;
     playlist(id: string): Promise<string>;
     song(id: string): Promise<string>;
