@@ -18,12 +18,8 @@ import type {
   CommentListResult,
   PublicCommentDto,
 } from "@/server/modules/comments/contracts";
-import type {
-  OAuthPublicProviderInfo,
-  OAuthPublicUser,
-  OAuthStatusResponse,
-} from "@/server/modules/oauth/contracts";
 import { formatEditorialDate, formatEditorialDateTime } from "./format";
+import { useVisitorAuth } from "./VisitorAuthContext";
 
 const AUTHOR_STORAGE_KEY = "folio-comment-author";
 
@@ -102,16 +98,18 @@ export function CommentSection({
   const [total, setTotal] = useState<number>(initialData?.total ?? 0);
   const [loading, setLoading] = useState(!initialData);
 
-  // Unified OAuth & Admin auth status
-  const [authLoaded, setAuthLoaded] = useState(false);
-  const [providers, setProviders] = useState<OAuthPublicProviderInfo[]>([]);
-  const [allowGuestComments, setAllowGuestComments] = useState(true);
-  const [oauthUser, setOauthUser] = useState<OAuthPublicUser | null>(null);
-  const [adminUser, setAdminUser] = useState<{
-    id: number;
-    displayName: string;
-    username: string;
-  } | null>(null);
+  // Shared unified OAuth & Admin auth status across all comment instances
+  const {
+    authLoaded,
+    providers,
+    allowGuestComments,
+    oauthUser,
+    adminUser,
+    loggingOut,
+    ensureLoaded: ensureAuthLoaded,
+    refresh: refreshAuthStatus,
+    logout: logoutOAuth,
+  } = useVisitorAuth();
 
   // Guest form fields (hydrated from localStorage without setState in effect)
   const savedAuthor = useSyncExternalStore(
@@ -132,44 +130,12 @@ export function CommentSection({
     null,
   );
   const [submitting, setSubmitting] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "ok" | "error";
     text: string;
   } | null>(null);
 
-  const fetchAuthStatus = useCallback(
-    async (
-      initialOAuthError?: string | null,
-      isCancelled?: () => boolean,
-    ) => {
-      try {
-        const res = await fetch("/api/auth/oauth/status", {
-          credentials: "same-origin",
-        });
-        if (res.ok && !isCancelled?.()) {
-          const data = (await res.json()) as OAuthStatusResponse;
-          setProviders(data.providers ?? []);
-          setAllowGuestComments(data.allowGuestComments);
-          setOauthUser(data.user ?? null);
-          setAdminUser(data.adminUser ?? null);
-        }
-      } catch {
-        // Keep default guest state if auth status check fails transiently
-      } finally {
-        if (!isCancelled?.()) {
-          if (initialOAuthError) {
-            setFeedback({ type: "error", text: initialOAuthError });
-          }
-          setAuthLoaded(true);
-        }
-      }
-    },
-    [],
-  );
-
   useEffect(() => {
-    let cancelled = false;
     let oauthError: string | null = null;
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
@@ -185,11 +151,11 @@ export function CommentSection({
       }
     }
 
-    void fetchAuthStatus(oauthError, () => cancelled);
-    return () => {
-      cancelled = true;
-    };
-  }, [fetchAuthStatus]);
+    if (oauthError) {
+      setFeedback({ type: "error", text: oauthError });
+    }
+    void ensureAuthLoaded();
+  }, [ensureAuthLoaded]);
 
   const fetchComments = useCallback(async () => {
     try {
@@ -241,19 +207,9 @@ export function CommentSection({
   }, [initialData, targetId, targetType]);
 
   async function handleOAuthLogout() {
-    setLoggingOut(true);
-    try {
-      const res = await fetch("/api/auth/oauth/logout", {
-        method: "POST",
-        credentials: "same-origin",
-      });
-      if (res.ok) {
-        setOauthUser(null);
-      }
-    } catch {
+    const ok = await logoutOAuth();
+    if (!ok) {
       setFeedback({ type: "error", text: "退出登录失败，请稍后重试" });
-    } finally {
-      setLoggingOut(false);
     }
   }
 
@@ -362,7 +318,7 @@ export function CommentSection({
               className="comment-oauth-btn"
               onSuccess={() => {
                 setFeedback({ type: "ok", text: "已通过 Telegram 登录" });
-                void fetchAuthStatus();
+                void refreshAuthStatus();
               }}
               onError={(msg) => setFeedback({ type: "error", text: msg })}
             />

@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect } from "react";
-import { useMusicPlayer } from "../_components/MusicPlayerContext";
+import {
+  useMusicPlayer,
+  useMusicPlayerProgress,
+} from "../_components/MusicPlayerContext";
 
 function formatClock(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "00:00";
@@ -27,8 +30,6 @@ export function MusicStudyClient() {
     currentIndex,
     currentSong,
     playing,
-    currentTime,
-    duration,
     volume,
     playMode,
     audioError,
@@ -38,10 +39,10 @@ export function MusicStudyClient() {
     togglePlay,
     next,
     prev,
-    seek,
     setVolume,
     cyclePlayMode,
   } = useMusicPlayer();
+  const { currentTime, duration, seek } = useMusicPlayerProgress();
 
   useEffect(() => {
     void loadPlaylist();

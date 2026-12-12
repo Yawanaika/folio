@@ -14,6 +14,7 @@ import { EditorialFontLoader } from "./_components/EditorialFontLoader";
 import { MusicPlayerProvider } from "./_components/MusicPlayerContext";
 import { SiteFooter } from "./_components/SiteFooter";
 import { SiteHeader } from "./_components/SiteHeader";
+import { VisitorAuthProvider } from "./_components/VisitorAuthContext";
 import "./site.css";
 
 function loadExternalLinks(): PublicExternalLinksView {
@@ -60,25 +61,27 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
         <span className="site-margin-folio-sep" />
         <span>VOL. {currentYear}</span>
       </div>
-      <MusicPlayerProvider>
-        <SiteHeader
-          title={settings.title}
-          navTabs={settings.navTabs}
-          externalLinks={externalLinks}
-          heroEnabled={settings.hero.enabled}
-          signature={settings.hero.signature}
-        />
-        <main className="site-main">
-          <div className="site-container">{children}</div>
-        </main>
-        <SiteFooter
-          title={settings.title}
-          author={settings.author}
-          navTabs={settings.navTabs}
-          initialTotalViews={initialStats.totalViews}
-          initialTotalVisitors={initialStats.totalVisitors}
-        />
-      </MusicPlayerProvider>
+      <VisitorAuthProvider>
+        <MusicPlayerProvider>
+          <SiteHeader
+            title={settings.title}
+            navTabs={settings.navTabs}
+            externalLinks={externalLinks}
+            heroEnabled={settings.hero.enabled}
+            signature={settings.hero.signature}
+          />
+          <main className="site-main">
+            <div className="site-container">{children}</div>
+          </main>
+          <SiteFooter
+            title={settings.title}
+            author={settings.author}
+            navTabs={settings.navTabs}
+            initialTotalViews={initialStats.totalViews}
+            initialTotalVisitors={initialStats.totalVisitors}
+          />
+        </MusicPlayerProvider>
+      </VisitorAuthProvider>
     </div>
   );
 }
