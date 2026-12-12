@@ -6,17 +6,7 @@ import { createPortal } from "react-dom";
 import { isVideoUrl, stripVideoHintHash } from "@/lib/media-type";
 import type { MemoDto, MemoListResult } from "@/server/modules/memos/contracts";
 import { CommentSection } from "../_components/CommentSection";
-
-function formatMemoTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${y}.${m}.${day} ${hh}:${mm}`;
-}
+import { buildPagedHref, formatEditorialDateTime } from "../_components/format";
 
 export function MemosTimelineClient({
   initialData,
@@ -37,6 +27,7 @@ export function MemosTimelineClient({
 
   // Hydrate visitor's liked memo IDs cleanly on client
   useEffect(() => {
+    let cancelled = false;
     const qs = new URLSearchParams({
       page: String(initialData.page),
       size: String(initialData.size),
@@ -45,11 +36,14 @@ export function MemosTimelineClient({
     void fetch(`/api/memos?${qs.toString()}`, { credentials: "same-origin" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { likedIds?: number[] } | null) => {
-        if (Array.isArray(data?.likedIds)) {
+        if (!cancelled && Array.isArray(data?.likedIds)) {
           setLikedIds(new Set(data.likedIds));
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [initialData.page, initialData.size, initialTag]);
 
   useEffect(() => {
@@ -88,6 +82,8 @@ export function MemosTimelineClient({
         else next.delete(memoItem.id);
         return next;
       });
+    } catch {
+      // Ignore transient network errors on like toggle
     } finally {
       setLikeBusyId(null);
     }
@@ -103,11 +99,7 @@ export function MemosTimelineClient({
   }
 
   function buildPageHref(nextPage: number): string {
-    const q = new URLSearchParams();
-    if (initialTag) q.set("tag", initialTag);
-    if (nextPage > 1) q.set("page", String(nextPage));
-    const qs = q.toString();
-    return qs ? `/memos?${qs}` : "/memos";
+    return buildPagedHref("/memos", nextPage, { tag: initialTag || undefined });
   }
 
   const initialLetter = (authorName.trim() || "F").slice(0, 1);
@@ -172,7 +164,7 @@ export function MemosTimelineClient({
                         ) : null}
                       </div>
                       <time className="memo-time" dateTime={item.createdAt}>
-                        {formatMemoTime(item.createdAt)}
+                        {formatEditorialDateTime(item.createdAt, item.createdAt)}
                       </time>
                     </div>
                   </div>
@@ -287,13 +279,17 @@ export function MemosTimelineClient({
                       compact
                       placeholder="回应这条碎碎念…"
                       onCountChange={(count) =>
-                        setItems((prev) =>
-                          prev.map((m) =>
+                        setItems((prev) => {
+                          const target = prev.find((m) => m.id === item.id);
+                          if (!target || target.commentCount === count) {
+                            return prev;
+                          }
+                          return prev.map((m) =>
                             m.id === item.id
                               ? { ...m, commentCount: count }
                               : m,
-                          ),
-                        )
+                          );
+                        })
                       }
                     />
                   </div>

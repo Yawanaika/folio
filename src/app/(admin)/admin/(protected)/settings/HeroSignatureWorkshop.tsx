@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Download, RotateCcw } from "lucide-react";
 import {
   buildStandaloneSignatureSvg,
@@ -8,6 +8,7 @@ import {
   HeroSignatureSvg,
 } from "@/components/HeroSignatureSvg";
 import { getSignatureAspectRatio } from "@/components/signature-engine";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import {
   HERO_SIGNATURE_ACCENTS,
   HERO_SIGNATURE_STYLES,
@@ -40,6 +41,13 @@ export function HeroSignatureWorkshop({
   const [replayKey, setReplayKey] = useState(0);
   const [previewDark, setPreviewDark] = useState(false);
   const [copiedSvg, setCopiedSvg] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   function patch(partial: Partial<HeroSignatureConfig>, replay = false) {
     onChange({ ...value, ...partial });
@@ -52,33 +60,14 @@ export function HeroSignatureWorkshop({
 
   async function onCopySvg() {
     const code = buildStandaloneSignatureSvg(value, effectiveTitle, value.animate);
-    let ok = false;
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(code);
-        ok = true;
-      }
-    } catch {
-      // Fallback below
-    }
-    if (!ok) {
-      const textarea = document.createElement("textarea");
-      textarea.value = code;
-      textarea.setAttribute("readonly", "");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      try {
-        ok = document.execCommand("copy");
-      } catch {
-        ok = false;
-      }
-      document.body.removeChild(textarea);
-    }
+    const ok = await copyTextToClipboard(code);
     if (ok) {
       setCopiedSvg(true);
-      window.setTimeout(() => setCopiedSvg(false), 1800);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedSvg(false);
+        copyTimerRef.current = null;
+      }, 1800);
     }
   }
 

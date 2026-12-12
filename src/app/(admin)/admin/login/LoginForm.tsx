@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { OAuthProviderIcon } from "@/components/OAuthProviderIcons";
 import { TelegramLoginButton } from "@/components/TelegramLoginButton";
-import { adminApi, ApiClientError } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import type { OAuthPublicProviderInfo } from "@/server/modules/oauth/contracts";
 
 export function LoginForm({
@@ -44,7 +44,7 @@ export function LoginForm({
       router.refresh();
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : "登录失败，请稍后重试",
+        getApiErrorMessage(err, "登录失败，请稍后重试"),
       );
     } finally {
       setSubmitting(false);
@@ -122,7 +122,6 @@ export function LoginForm({
                 <TelegramLoginButton
                   key={item.provider}
                   botId={item.telegramBotId}
-                  botUsername={item.telegramBotUsername}
                   intent="admin"
                   returnTo="/admin"
                   label={item.label}

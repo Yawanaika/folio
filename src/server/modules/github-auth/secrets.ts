@@ -1,64 +1,16 @@
 import "server-only";
-import crypto from "node:crypto";
-import { env } from "@/server/env";
-import { errors } from "@/server/http/errors";
+import { createSecretBox } from "@/server/crypto/secret-box";
 
-const PREFIX = "enc:v1:";
-
-function deriveKey(): Buffer {
-  const secret = env.AUTH_SECRET;
-  if (!secret || secret.length < 32) {
-    throw errors.validation(
-      "请先配置至少 32 个字符的 AUTH_SECRET，GitHub Client Secret 才能安全加密保存",
-    );
-  }
-  return crypto
-    .createHash("sha256")
-    .update(`folio-github-oauth:${secret}`)
-    .digest();
-}
+const githubSecretBox = createSecretBox({
+  namespace: "folio-github-oauth",
+  prefix: "enc:v1:",
+  label: "GitHub Client Secret",
+});
 
 export function encryptGithubSecret(plaintext: string): string {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", deriveKey(), iv);
-  const ciphertext = Buffer.concat([
-    cipher.update(plaintext, "utf8"),
-    cipher.final(),
-  ]);
-  return (
-    PREFIX +
-    [iv, cipher.getAuthTag(), ciphertext]
-      .map((part) => part.toString("base64url"))
-      .join(".")
-  );
+  return githubSecretBox.encrypt(plaintext);
 }
 
 export function decryptGithubSecret(encoded: string): string {
-  if (!encoded.startsWith(PREFIX)) {
-    throw errors.internal("GitHub Client Secret 加密格式无效，请在后台重新保存");
-  }
-  const parts = encoded.slice(PREFIX.length).split(".");
-  const ivText = parts[0];
-  const tagText = parts[1];
-  const ciphertextText = parts[2];
-  if (parts.length !== 3 || !ivText || !tagText || !ciphertextText) {
-    throw errors.internal("GitHub Client Secret 数据损坏，请在后台重新保存");
-  }
-
-  try {
-    const decipher = crypto.createDecipheriv(
-      "aes-256-gcm",
-      deriveKey(),
-      Buffer.from(ivText, "base64url"),
-    );
-    decipher.setAuthTag(Buffer.from(tagText, "base64url"));
-    return Buffer.concat([
-      decipher.update(Buffer.from(ciphertextText, "base64url")),
-      decipher.final(),
-    ]).toString("utf8");
-  } catch {
-    throw errors.internal(
-      "无法解密 GitHub Client Secret，请确认 AUTH_SECRET 与保存时一致",
-    );
-  }
+  return githubSecretBox.decrypt(encoded);
 }

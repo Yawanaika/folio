@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { adminApi, ApiClientError } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import type { SiteAnalyticsSummary } from "@/server/modules/reactions/contracts";
 
 const WINDOW_OPTIONS = [7, 14, 30] as const;
@@ -30,7 +30,7 @@ export function AnalyticsAdminClient({
       );
       setSummary(next);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "加载统计失败");
+      setError(getApiErrorMessage(err, "加载统计失败"));
     } finally {
       setLoading(false);
     }

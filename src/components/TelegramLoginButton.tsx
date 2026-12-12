@@ -125,7 +125,6 @@ export function TelegramLoginButton({
   onError,
 }: {
   botId?: string;
-  botUsername?: string;
   intent: OAuthLoginIntent;
   returnTo: string;
   label?: string;
@@ -135,6 +134,7 @@ export function TelegramLoginButton({
   onError?: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
   const cleanupRef = useRef<(() => void) | null>(null);
 
   const cleanupPopup = useCallback(() => {
@@ -143,8 +143,10 @@ export function TelegramLoginButton({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     ensureTelegramSdkLoaded();
     return () => {
+      mountedRef.current = false;
       cleanupPopup();
     };
   }, [cleanupPopup]);
@@ -242,7 +244,7 @@ export function TelegramLoginButton({
 
     let settled = false;
     const finish = (user: TelegramWidgetUser | null) => {
-      if (settled) return;
+      if (settled || !mountedRef.current) return;
       settled = true;
       cleanupPopup();
       if (user) {

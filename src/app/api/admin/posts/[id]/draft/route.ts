@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { positiveIntParam } from "@/server/http/params";
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
@@ -8,8 +8,6 @@ import { getPostsService, postSnapshotSchema } from "@/server/modules/posts";
 
 export const dynamic = "force-dynamic";
 
-const idParam = z.coerce.number().int().min(1);
-
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -17,7 +15,7 @@ export async function GET(
   return handle(
     async () => {
       await requireAdmin();
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       return { draft: getPostsService().getDraft(id) };
     },
     { request },
@@ -34,7 +32,7 @@ export async function PUT(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       const snapshot = await parseJsonBody(request, postSnapshotSchema);
       return getPostsService().saveDraft(id, snapshot);
     },
@@ -52,7 +50,7 @@ export async function DELETE(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       getPostsService().deleteDraft(id);
       return { ok: true };
     },

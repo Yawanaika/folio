@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { Check, Copy, Film, Trash2, UploadCloud } from "lucide-react";
 import {
   adminApi,
-  ApiClientError,
   formatBytes,
   formatDateTime,
+  getApiErrorMessage,
 } from "@/lib/admin-api";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import {
   buildMediaMarkdown,
   isVideoMedia,
@@ -16,6 +17,10 @@ import {
 } from "@/lib/media-type";
 import type { ImagebedSettingsView } from "@/server/modules/imagebed";
 import type { MediaDto, PaginatedMediaDto } from "@/server/modules/media";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 interface MediaClientProps {
   initialData: PaginatedMediaDto;
@@ -31,21 +36,38 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
   const [dragging, setDragging] = useState(false);
   const [deleteRemote, setDeleteRemote] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
+  const pageReqIdRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   async function loadPage(
     targetPage: number,
     nextType: "all" | "image" | "video" = filterType,
   ) {
-    const res = await adminApi.get<PaginatedMediaDto>(
-      `/api/admin/media?page=${targetPage}&size=24&type=${nextType}`,
-    );
-    setData(res);
-    setPage(targetPage);
-    setFilterType(nextType);
+    const reqId = ++pageReqIdRef.current;
+    try {
+      const res = await adminApi.get<PaginatedMediaDto>(
+        `/api/admin/media?page=${targetPage}&size=24&type=${nextType}`,
+      );
+      if (reqId === pageReqIdRef.current) {
+        setData(res);
+        setPage(targetPage);
+        setFilterType(nextType);
+      }
+    } catch (err) {
+      if (reqId === pageReqIdRef.current) {
+        setNotice({
+          type: "error",
+          text: getApiErrorMessage(err, "加载媒体列表失败"),
+        });
+      }
+    }
   }
 
   async function uploadFiles(files: FileList | File[]) {
@@ -66,13 +88,12 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
         text: `成功上传 ${successCount} 个媒体文件至自建图床`,
       });
     } catch (err) {
-      if (successCount > 0) await loadPage(1);
+      if (successCount > 0) {
+        await loadPage(1);
+      }
       setNotice({
         type: "error",
-        text:
-          err instanceof ApiClientError
-            ? err.message
-            : "上传失败，请检查图床配置",
+        text: getApiErrorMessage(err, "上传失败，请检查图床配置"),
       });
     } finally {
       setUploading(false);
@@ -88,11 +109,15 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
   }
 
   async function copyText(key: string, text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
       setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 1500);
-    } catch {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedKey(null);
+        copyTimerRef.current = null;
+      }, 1500);
+    } else {
       setNotice({ type: "error", text: "复制失败，请手动选中复制" });
     }
   }
@@ -119,7 +144,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除失败",
+        text: getApiErrorMessage(err, "删除失败"),
       });
     }
   }
@@ -154,13 +179,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
         </div>
       ) : null}
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <div
         className={`admin-dropzone${dragging ? " dragging" : ""}`}

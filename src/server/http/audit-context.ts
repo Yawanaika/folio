@@ -24,7 +24,3 @@ export function setAuditActor(actor: AuditActor): void {
     store.actor = actor;
   }
 }
-
-export function getAuditActor(): AuditActor | undefined {
-  return storage.getStore()?.actor;
-}

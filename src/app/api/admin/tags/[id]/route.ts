@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { positiveIntParam } from "@/server/http/params";
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
@@ -8,8 +8,6 @@ import { assertWritable } from "@/server/http/write-guard";
 import { getTaxonomyService, updateTagInput } from "@/server/modules/taxonomy";
 
 export const dynamic = "force-dynamic";
-
-const idParam = z.coerce.number().int().min(1);
 
 export async function PATCH(
   request: Request,
@@ -21,7 +19,7 @@ export async function PATCH(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       const input = await parseJsonBody(request, updateTagInput);
       const updated = getTaxonomyService().updateTag(id, input);
       revalidateTaxonomy();
@@ -41,7 +39,7 @@ export async function DELETE(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       getTaxonomyService().deleteTag(id);
       revalidateTaxonomy();
       return { ok: true, id };

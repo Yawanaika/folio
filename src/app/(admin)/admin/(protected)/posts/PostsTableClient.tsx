@@ -1,28 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PenLine, Pin, Search, Trash2 } from "lucide-react";
-import { adminApi, ApiClientError, formatDateTime } from "@/lib/admin-api";
+import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import type { PaginatedPostsDto } from "@/server/modules/posts";
-
-const KIND_LABELS: Record<string, string> = {
-  post: "长文",
-  note: "笔记",
-  page: "独立页",
-};
+import { POST_KIND_LABELS, POST_STATUS_META } from "../../_lib/constants";
 
 const MATURITY_LABELS: Record<string, string> = {
   seedling: "萌芽",
   budding: "成长",
   evergreen: "常青",
-};
-
-const STATUS_META: Record<string, { label: string; cls: string }> = {
-  published: { label: "已发布", cls: "admin-badge admin-badge-ok" },
-  draft: { label: "草稿", cls: "admin-badge" },
-  scheduled: { label: "定时", cls: "admin-badge admin-badge-warn" },
-  archived: { label: "归档", cls: "admin-badge" },
 };
 
 export function PostsTableClient({
@@ -38,21 +26,24 @@ export function PostsTableClient({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const didMountRef = useRef(false);
+  const requestIdRef = useRef(0);
 
   const loadPosts = useCallback(
-    async (opts?: { page?: number; kind?: string; status?: string; q?: string }) => {
-      const nextPage = opts?.page ?? page;
-      const nextKind = opts?.kind ?? kind;
-      const nextStatus = opts?.status ?? status;
-      const nextQ = opts?.q ?? q;
-
+    async (opts: {
+      page: number;
+      kind: string;
+      status: string;
+      q: string;
+    }) => {
+      const requestId = ++requestIdRef.current;
       const params = new URLSearchParams({
-        page: String(nextPage),
+        page: String(opts.page),
         size: "20",
       });
-      if (nextKind) params.set("kind", nextKind);
-      if (nextStatus) params.set("status", nextStatus);
-      if (nextQ.trim()) params.set("q", nextQ.trim());
+      if (opts.kind) params.set("kind", opts.kind);
+      if (opts.status) params.set("status", opts.status);
+      if (opts.q.trim()) params.set("q", opts.q.trim());
 
       setLoading(true);
       setError(null);
@@ -60,23 +51,33 @@ export function PostsTableClient({
         const res = await adminApi.get<PaginatedPostsDto>(
           `/api/admin/posts?${params.toString()}`,
         );
-        setData(res);
+        if (requestId === requestIdRef.current) {
+          setData(res);
+        }
       } catch (err) {
-        setError(err instanceof ApiClientError ? err.message : "加载内容失败");
+        if (requestId === requestIdRef.current) {
+          setError(getApiErrorMessage(err, "加载内容失败"));
+        }
       } finally {
-        setLoading(false);
+        if (requestId === requestIdRef.current) {
+          setLoading(false);
+        }
       }
     },
-    [kind, page, q, status],
+    [],
   );
 
   useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
     const timer = setTimeout(() => {
-      void loadPosts({ page: 1 });
+      setPage(1);
+      void loadPosts({ page: 1, kind, status, q });
     }, 220);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, status, q]);
+  }, [kind, loadPosts, q, status]);
 
   async function onDelete(id: number, title: string) {
     if (!window.confirm(`确认删除《${title}》？此操作不可撤销。`)) return;
@@ -84,9 +85,9 @@ export function PostsTableClient({
     setError(null);
     try {
       await adminApi.delete(`/api/admin/posts/${id}`);
-      await loadPosts({ page });
+      await loadPosts({ page, kind, status, q });
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "删除失败");
+      setError(getApiErrorMessage(err, "删除失败"));
     } finally {
       setDeletingId(null);
     }
@@ -195,7 +196,7 @@ export function PostsTableClient({
               </thead>
               <tbody>
                 {data.items.map((item) => {
-                  const st = STATUS_META[item.status] ?? {
+                  const st = POST_STATUS_META[item.status] ?? {
                     label: item.status,
                     cls: "admin-badge",
                   };
@@ -221,7 +222,7 @@ export function PostsTableClient({
                         </div>
                       </td>
                       <td className="admin-nowrap">
-                        <div>{KIND_LABELS[item.kind] ?? item.kind}</div>
+                        <div>{POST_KIND_LABELS[item.kind] ?? item.kind}</div>
                         {item.maturity ? (
                           <span className="admin-badge admin-badge-brand">
                             {MATURITY_LABELS[item.maturity] ?? item.maturity}
@@ -304,7 +305,7 @@ export function PostsTableClient({
                 onClick={() => {
                   const next = page - 1;
                   setPage(next);
-                  void loadPosts({ page: next });
+                  void loadPosts({ page: next, kind, status, q });
                 }}
               >
                 上一页
@@ -316,7 +317,7 @@ export function PostsTableClient({
                 onClick={() => {
                   const next = page + 1;
                   setPage(next);
-                  void loadPosts({ page: next });
+                  void loadPosts({ page: next, kind, status, q });
                 }}
               >
                 下一页

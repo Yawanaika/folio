@@ -30,8 +30,10 @@ function slugifyTitle(title: string): string {
 }
 
 export function createProjectsService(db: AppDatabase) {
-  function toDto(row: typeof project.$inferSelect): ProjectDto {
-    const rw = createPublicMediaRewriter(db);
+  function toDto(
+    row: typeof project.$inferSelect,
+    rw = createPublicMediaRewriter(db),
+  ): ProjectDto {
     return {
       id: row.id,
       title: row.title,
@@ -95,6 +97,7 @@ export function createProjectsService(db: AppDatabase) {
 
   return {
     listAdmin(): ProjectDto[] {
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(project)
@@ -104,10 +107,11 @@ export function createProjectsService(db: AppDatabase) {
           desc(project.id),
         )
         .all()
-        .map(toDto);
+        .map((row) => toDto(row, rw));
     },
 
     listPublic(): ProjectDto[] {
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(project)
@@ -118,7 +122,7 @@ export function createProjectsService(db: AppDatabase) {
           desc(project.id),
         )
         .all()
-        .map(toDto);
+        .map((row) => toDto(row, rw));
     },
 
     create(input: CreateProjectInput): ProjectDto {

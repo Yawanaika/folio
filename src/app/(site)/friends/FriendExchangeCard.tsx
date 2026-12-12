@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { copyTextToClipboard } from "../_components/clipboard";
+import { copyTextToClipboard } from "@/lib/clipboard";
+import { hostnameOf } from "../_components/format";
 
 export interface FriendExchangeSiteInfo {
   name: string;
@@ -35,14 +36,6 @@ function escapeHtmlText(value: string): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
-}
-
-function hostnameOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
 }
 
 function formatSnippet(site: FriendExchangeSiteInfo, format: CopyFormat): string {
@@ -192,30 +185,16 @@ export function FriendExchangeCard({
             </div>
 
             <dl className="friend-exchange-fields">
-              {fields.map((field) => {
-                // const isCopied = copiedKey === `field:${field.key}`;
-                return (
-                  <div key={field.key} className="friend-exchange-row">
-                    <dt className="friend-exchange-label">{field.label}</dt>
-                    <dd
-                      className={`friend-exchange-value${field.mono ? " mono" : ""}`}
-                    >
-                      {field.value}
-                    </dd>
-                    {/*<button*/}
-                    {/*  type="button"*/}
-                    {/*  className={`friend-copy-btn${isCopied ? " copied" : ""}`}*/}
-                    {/*  onClick={() =>*/}
-                    {/*    void handleCopy(`field:${field.key}`, field.value)*/}
-                    {/*  }*/}
-                    {/*  aria-label={`复制${field.label}`}*/}
-                    {/*>*/}
-                    {/*  {isCopied ? <CheckIcon /> : <CopyIcon />}*/}
-                    {/*  <span>{isCopied ? "已复制" : "复制"}</span>*/}
-                    {/*</button>*/}
-                  </div>
-                );
-              })}
+              {fields.map((field) => (
+                <div key={field.key} className="friend-exchange-row">
+                  <dt className="friend-exchange-label">{field.label}</dt>
+                  <dd
+                    className={`friend-exchange-value${field.mono ? " mono" : ""}`}
+                  >
+                    {field.value}
+                  </dd>
+                </div>
+              ))}
             </dl>
           </div>
 

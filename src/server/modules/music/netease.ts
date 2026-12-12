@@ -255,69 +255,58 @@ export async function resolveNeteaseSongs(params: {
 
   let rawTracks: RawNeteaseTrack[] = [];
   let failedPlaylists = 0;
-  try {
-    if (playlistIds.length > 0) {
-      const batches = await mapWithConcurrency(
-        playlistIds,
-        Math.min(CONCURRENCY, playlistIds.length),
-        async (plId) => {
-          try {
-            const raw = await meting.playlist(plId);
-            const parsed = JSON.parse(raw) as {
-              playlist?: { tracks?: RawNeteaseTrack[] };
-            };
-            const list = parsed?.playlist?.tracks;
-            return Array.isArray(list) ? list : [];
-          } catch {
-            failedPlaylists++;
-            return [] as RawNeteaseTrack[];
-          }
-        },
-      );
-      const seenTrackIds = new Set<string>();
-      for (const track of batches.flat()) {
-        const trackId = String(track.id ?? "");
-        if (!trackId || seenTrackIds.has(trackId)) continue;
-        seenTrackIds.add(trackId);
-        rawTracks.push(track);
-      }
-      if (rawTracks.length === 0 && failedPlaylists === playlistIds.length) {
-        return {
-          songs: [],
-          total: 0,
-          skipped: 0,
-          trialSkipped: 0,
-          trialCount: 0,
-          message: "网易云音乐接口暂时不可达，已优先展示自定义曲目。",
-        };
-      }
-    } else {
-      const batch = await mapWithConcurrency(
-        songIds,
-        CONCURRENCY,
-        async (id) => {
-          try {
-            const raw = await meting.song(id);
-            const parsed = JSON.parse(raw) as {
-              songs?: RawNeteaseTrack[];
-            };
-            return Array.isArray(parsed?.songs) ? parsed.songs : [];
-          } catch {
-            return [] as RawNeteaseTrack[];
-          }
-        },
-      );
-      rawTracks = batch.flat();
+  if (playlistIds.length > 0) {
+    const batches = await mapWithConcurrency(
+      playlistIds,
+      Math.min(CONCURRENCY, playlistIds.length),
+      async (plId) => {
+        try {
+          const raw = await meting.playlist(plId);
+          const parsed = JSON.parse(raw) as {
+            playlist?: { tracks?: RawNeteaseTrack[] };
+          };
+          const list = parsed?.playlist?.tracks;
+          return Array.isArray(list) ? list : [];
+        } catch {
+          failedPlaylists++;
+          return [] as RawNeteaseTrack[];
+        }
+      },
+    );
+    const seenTrackIds = new Set<string>();
+    for (const track of batches.flat()) {
+      const trackId = String(track.id ?? "");
+      if (!trackId || seenTrackIds.has(trackId)) continue;
+      seenTrackIds.add(trackId);
+      rawTracks.push(track);
     }
-  } catch {
-    return {
-      songs: [],
-      total: 0,
-      skipped: 0,
-      trialSkipped: 0,
-      trialCount: 0,
-      message: "网易云音乐接口暂时不可达，已优先展示自定义曲目。",
-    };
+    if (rawTracks.length === 0 && failedPlaylists === playlistIds.length) {
+      return {
+        songs: [],
+        total: 0,
+        skipped: 0,
+        trialSkipped: 0,
+        trialCount: 0,
+        message: "网易云音乐接口暂时不可达，已优先展示自定义曲目。",
+      };
+    }
+  } else {
+    const batch = await mapWithConcurrency(
+      songIds,
+      CONCURRENCY,
+      async (id) => {
+        try {
+          const raw = await meting.song(id);
+          const parsed = JSON.parse(raw) as {
+            songs?: RawNeteaseTrack[];
+          };
+          return Array.isArray(parsed?.songs) ? parsed.songs : [];
+        } catch {
+          return [] as RawNeteaseTrack[];
+        }
+      },
+    );
+    rawTracks = batch.flat();
   }
 
   const total = rawTracks.length;

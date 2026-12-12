@@ -7,6 +7,7 @@ import {
   splitSiteNavTabs,
   type NavTabItem,
 } from "@/server/modules/settings/contracts";
+import { isExternalHref } from "./format";
 
 export function SiteFooter({
   title,
@@ -111,9 +112,7 @@ export function SiteFooter({
         </div>
         <div className="site-footer-links">
           {footerTabs.map((item) => {
-            const isExternal =
-              item.href.startsWith("http://") ||
-              item.href.startsWith("https://");
+            const isExternal = isExternalHref(item.href);
             if (isExternal) {
               return (
                 <a

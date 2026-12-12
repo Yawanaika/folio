@@ -78,6 +78,7 @@ export async function GET(
   };
 
   try {
+    assertWritable();
     enforceRateLimit(request, rateLimits.login);
 
     if (provider === "telegram") {
@@ -85,15 +86,14 @@ export async function GET(
         url.searchParams.get("intent") ?? "visitor",
       );
       const intent = intentParam.success ? intentParam.data : "visitor";
-      const returnTo = sanitizeReturnTo(
-        url.searchParams.get("returnTo"),
-        intent === "admin"
-          ? "/admin"
-          : intent === "bind_admin"
-            ? "/admin/settings#oauth"
-            : "/",
-      );
-      const admin = await getAdminSession();
+      // GET callbacks cannot carry a CSRF state token for Telegram widgets;
+      // privileged admin login/binding must use the same-origin POST endpoint.
+      if (intent !== "visitor") {
+        return redirectWithError(
+          "Telegram 管理员登录或绑定必须通过安全表单提交，请重试",
+        );
+      }
+      const returnTo = sanitizeReturnTo(url.searchParams.get("returnTo"), "/");
       const outcome = await getOAuthService().completeTelegramAuth({
         payload: telegramAuthPayloadSchema.parse({
           id: url.searchParams.get("id") ?? "",
@@ -104,22 +104,17 @@ export async function GET(
           auth_date: url.searchParams.get("auth_date") ?? "",
           hash: url.searchParams.get("hash") ?? "",
         }),
-        intent,
+        intent: "visitor",
         returnTo,
-        currentAdminId: admin?.id ?? null,
+        currentAdminId: null,
       });
 
       const headers = new Headers({
-        Location: buildRedirectUrl(
-          outcome.returnTo,
-          outcome.intent === "bind_admin" ? { oauth_bound: "telegram" } : undefined,
-        ),
+        Location: buildRedirectUrl(outcome.returnTo),
         "Cache-Control": "no-store",
       });
       if (outcome.intent === "visitor") {
         headers.append("Set-Cookie", buildOAuthCookieHeader(outcome.token));
-      } else if (outcome.intent === "admin") {
-        headers.append("Set-Cookie", buildAdminCookieHeader(outcome.adminToken));
       }
       return new Response(null, { status: 302, headers });
     }

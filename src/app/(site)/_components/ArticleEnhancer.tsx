@@ -9,7 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { TocEntry } from "@/server/markdown";
-import { copyTextToClipboard } from "./clipboard";
+import { copyTextToClipboard } from "@/lib/clipboard";
 
 const emptySubscribe = () => () => {};
 function useIsClient(): boolean {
@@ -317,6 +317,29 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
         )
       : null;
 
+  const readingToolButtons = (
+    <>
+      <button
+        type="button"
+        className={`toc-tool-btn${focusMode ? " is-active" : ""}`}
+        onClick={() => setFocusMode((v) => !v)}
+        aria-pressed={focusMode}
+      >
+        {focusMode ? "退出专注" : "专注阅读"}
+      </button>
+      {showBackTop ? (
+        <button
+          type="button"
+          className="toc-tool-btn"
+          onClick={scrollToTop}
+          aria-label="回到顶部"
+        >
+          顶部 ↑
+        </button>
+      ) : null}
+    </>
+  );
+
   return (
     <>
       {progressPortal}
@@ -359,47 +382,11 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
             </ul>
           </div>
 
-          <div className="toc-tools">
-            <button
-              type="button"
-              className={`toc-tool-btn${focusMode ? " is-active" : ""}`}
-              onClick={() => setFocusMode((v) => !v)}
-              aria-pressed={focusMode}
-            >
-              {focusMode ? "退出专注" : "专注阅读"}
-            </button>
-            {showBackTop ? (
-              <button
-                type="button"
-                className="toc-tool-btn"
-                onClick={scrollToTop}
-                aria-label="回到顶部"
-              >
-                顶部 ↑
-              </button>
-            ) : null}
-          </div>
+          <div className="toc-tools">{readingToolButtons}</div>
         </aside>
       ) : (
         <div className="reader-floating-tools" aria-label="阅读辅助">
-          <button
-            type="button"
-            className={`toc-tool-btn${focusMode ? " is-active" : ""}`}
-            onClick={() => setFocusMode((v) => !v)}
-            aria-pressed={focusMode}
-          >
-            {focusMode ? "退出专注" : "专注阅读"}
-          </button>
-          {showBackTop ? (
-            <button
-              type="button"
-              className="toc-tool-btn"
-              onClick={scrollToTop}
-              aria-label="回到顶部"
-            >
-              顶部 ↑
-            </button>
-          ) : null}
+          {readingToolButtons}
         </div>
       )}
     </>

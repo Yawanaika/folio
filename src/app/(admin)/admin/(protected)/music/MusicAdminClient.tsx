@@ -2,8 +2,13 @@
 
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { ImagePlus, Plus, Save, Trash2 } from "lucide-react";
-import { adminApi, ApiClientError } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
+import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
 import type { MediaDto } from "@/server/modules/media/contracts";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 import type {
   MusicPlaylistDto,
   MusicSourceMode,
@@ -90,10 +95,7 @@ export function MusicAdminClient({
   const [addingTrack, setAddingTrack] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
 
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   function syncEditFields(pl: MusicPlaylistDto | null) {
     if (!pl) return;
@@ -150,7 +152,7 @@ export function MusicAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "封面上传失败",
+        text: getApiErrorMessage(err, "封面上传失败"),
       });
     } finally {
       setUploadingCover(false);
@@ -186,7 +188,7 @@ export function MusicAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存网易云设置失败",
+        text: getApiErrorMessage(err, "保存网易云设置失败"),
       });
     } finally {
       setSavingNetease(false);
@@ -210,7 +212,7 @@ export function MusicAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "清除 Cookie 失败",
+        text: getApiErrorMessage(err, "清除 Cookie 失败"),
       });
     } finally {
       setSavingNetease(false);
@@ -249,7 +251,7 @@ export function MusicAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "创建歌单失败",
+        text: getApiErrorMessage(err, "创建歌单失败"),
       });
     } finally {
       setCreatingPl(false);
@@ -278,7 +280,7 @@ export function MusicAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存歌单失败",
+        text: getApiErrorMessage(err, "保存歌单失败"),
       });
     } finally {
       setSavingPlaylist(false);
@@ -301,7 +303,7 @@ export function MusicAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除歌单失败",
+        text: getApiErrorMessage(err, "删除歌单失败"),
       });
     }
   }
@@ -333,7 +335,7 @@ export function MusicAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "添加曲目失败",
+        text: getApiErrorMessage(err, "添加曲目失败"),
       });
     } finally {
       setAddingTrack(false);
@@ -350,7 +352,7 @@ export function MusicAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "更新失败",
+        text: getApiErrorMessage(err, "更新失败"),
       });
     }
   }
@@ -365,7 +367,7 @@ export function MusicAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除失败",
+        text: getApiErrorMessage(err, "删除失败"),
       });
     }
   }
@@ -401,13 +403,7 @@ export function MusicAdminClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <section className="admin-card" style={{ marginBottom: 20 }}>
         <div
@@ -561,7 +557,7 @@ export function MusicAdminClient({
                 <input
                   ref={newPlCoverRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                  accept={IMAGE_ACCEPT_ATTR}
                   hidden
                   onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -720,7 +716,7 @@ export function MusicAdminClient({
                   <input
                     ref={plCoverRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                    accept={IMAGE_ACCEPT_ATTR}
                     hidden
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -854,7 +850,7 @@ export function MusicAdminClient({
                   <input
                     ref={trackCoverRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                    accept={IMAGE_ACCEPT_ATTR}
                     hidden
                     onChange={(e) => {
                       const f = e.target.files?.[0];

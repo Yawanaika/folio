@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, count, desc, eq, isNull, or } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { env } from "@/server/env";
 import { musicPlaylist, musicTrack, siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
@@ -63,8 +64,10 @@ function toPublicSummary(pl: MusicPlaylistDto): PublicPlaylistSummary {
 }
 
 export function createMusicService(db: AppDatabase) {
-  function toTrackDto(row: typeof musicTrack.$inferSelect): MusicTrackDto {
-    const rw = createPublicMediaRewriter(db);
+  function toTrackDto(
+    row: typeof musicTrack.$inferSelect,
+    rw = createPublicMediaRewriter(db),
+  ): MusicTrackDto {
     return {
       id: row.id,
       playlistId: row.playlistId ?? null,
@@ -84,8 +87,8 @@ export function createMusicService(db: AppDatabase) {
   function toPlaylistDto(
     row: typeof musicPlaylist.$inferSelect,
     trackCount: number,
+    rw = createPublicMediaRewriter(db),
   ): MusicPlaylistDto {
-    const rw = createPublicMediaRewriter(db);
     return {
       id: row.id,
       title: row.title,
@@ -330,24 +333,28 @@ export function createMusicService(db: AppDatabase) {
     listAdminPlaylists(): MusicPlaylistDto[] {
       ensureDefaultPlaylist();
       const counts = countTracksByPlaylist(false);
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(musicPlaylist)
         .orderBy(asc(musicPlaylist.sortOrder), asc(musicPlaylist.id))
         .all()
-        .map((row) => toPlaylistDto(row, counts.get(row.id) ?? 0));
+        .map((row) => toPlaylistDto(row, counts.get(row.id) ?? 0, rw));
     },
 
     listPublicPlaylists(): MusicPlaylistDto[] {
-      ensureDefaultPlaylist();
+      if (!env.SITE_READ_ONLY) {
+        ensureDefaultPlaylist();
+      }
       const counts = countTracksByPlaylist(true);
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(musicPlaylist)
         .where(eq(musicPlaylist.isVisible, true))
         .orderBy(asc(musicPlaylist.sortOrder), asc(musicPlaylist.id))
         .all()
-        .map((row) => toPlaylistDto(row, counts.get(row.id) ?? 0));
+        .map((row) => toPlaylistDto(row, counts.get(row.id) ?? 0, rw));
     },
 
     createPlaylist(input: CreateMusicPlaylistInput): MusicPlaylistDto {
@@ -461,10 +468,11 @@ export function createMusicService(db: AppDatabase) {
             .from(musicTrack)
             .where(eq(musicTrack.playlistId, playlistId))
         : db.select().from(musicTrack);
+      const rw = createPublicMediaRewriter(db);
       return query
         .orderBy(asc(musicTrack.sortOrder), desc(musicTrack.createdAt))
         .all()
-        .map(toTrackDto);
+        .map((row) => toTrackDto(row, rw));
     },
 
     listPublicTracks(playlistId?: number, includeUnassigned = false): MusicTrackDto[] {
@@ -483,13 +491,14 @@ export function createMusicService(db: AppDatabase) {
             )
         : eq(musicTrack.isVisible, true);
 
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(musicTrack)
         .where(whereClause)
         .orderBy(asc(musicTrack.sortOrder), asc(musicTrack.id))
         .all()
-        .map(toTrackDto);
+        .map((row) => toTrackDto(row, rw));
     },
 
     createTrack(input: CreateMusicTrackInput): MusicTrackDto {
@@ -632,7 +641,6 @@ export function createMusicService(db: AppDatabase) {
         const songIds = parseNeteaseIdList(active.neteaseSongIds, 40);
         const runtimeOpts = resolveNeteaseRuntimeOptions();
         const resolved = await resolveNetease({
-          playlistId: playlistIds.length > 0 ? playlistIds.join(",") : undefined,
           playlistIds: playlistIds.length > 0 ? playlistIds : undefined,
           songIds: playlistIds.length > 0 ? undefined : songIds,
           cookie: runtimeOpts.cookie,

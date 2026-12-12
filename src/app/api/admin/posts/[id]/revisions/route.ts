@@ -1,11 +1,9 @@
-import { z } from "zod";
+import { positiveIntParam } from "@/server/http/params";
 import { requireAdmin } from "@/server/auth/guard";
 import { handle } from "@/server/http/handler";
 import { getPostsService } from "@/server/modules/posts";
 
 export const dynamic = "force-dynamic";
-
-const idParam = z.coerce.number().int().min(1);
 
 export async function GET(
   request: Request,
@@ -14,7 +12,7 @@ export async function GET(
   return handle(
     async () => {
       await requireAdmin();
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       return { items: getPostsService().listRevisions(id) };
     },
     { request },

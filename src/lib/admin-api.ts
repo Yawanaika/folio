@@ -17,6 +17,10 @@ export class ApiClientError extends Error {
   }
 }
 
+export function getApiErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof ApiClientError ? err.message : fallback;
+}
+
 interface ErrorEnvelope {
   error?: {
     code?: string;

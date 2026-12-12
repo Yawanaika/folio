@@ -1,29 +1,10 @@
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { getAdminSession } from "@/server/auth/guard";
-import { getSettingsService } from "@/server/modules/settings";
-import {
-  DEFAULT_HERO_SIGNATURE,
-  type HeroSignatureConfig,
-} from "@/server/modules/settings/contracts";
+import { loadAdminBrand } from "../_lib/brand-server";
 import { AdminShell } from "./AdminShell";
 
 export const dynamic = "force-dynamic";
-
-function loadAdminBrand(): { title: string; signature: HeroSignatureConfig } {
-  try {
-    const settings = getSettingsService().getPublic();
-    return {
-      title: settings.title,
-      signature: settings.hero.signature,
-    };
-  } catch {
-    return {
-      title: "Folio",
-      signature: DEFAULT_HERO_SIGNATURE,
-    };
-  }
-}
 
 export default async function ProtectedAdminLayout({
   children,

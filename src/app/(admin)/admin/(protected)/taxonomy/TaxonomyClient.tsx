@@ -2,8 +2,12 @@
 
 import { useState, type FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { adminApi, ApiClientError, toSlugCandidate } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage, toSlugCandidate } from "@/lib/admin-api";
 import type { CategoryDto, TagDto } from "@/server/modules/taxonomy";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 interface TaxonomyClientProps {
   initialCategories: CategoryDto[];
@@ -16,10 +20,7 @@ export function TaxonomyClient({
 }: TaxonomyClientProps) {
   const [categories, setCategories] = useState<CategoryDto[]>(initialCategories);
   const [tags, setTags] = useState<TagDto[]>(initialTags);
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   // Category form state
   const [catName, setCatName] = useState("");
@@ -62,7 +63,7 @@ export function TaxonomyClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "创建分类失败",
+        text: getApiErrorMessage(err, "创建分类失败"),
       });
     } finally {
       setCatBusy(false);
@@ -85,7 +86,7 @@ export function TaxonomyClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除分类失败",
+        text: getApiErrorMessage(err, "删除分类失败"),
       });
     }
   }
@@ -106,7 +107,7 @@ export function TaxonomyClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "创建标签失败",
+        text: getApiErrorMessage(err, "创建标签失败"),
       });
     } finally {
       setTagBusy(false);
@@ -123,7 +124,7 @@ export function TaxonomyClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除标签失败",
+        text: getApiErrorMessage(err, "删除标签失败"),
       });
     }
   }
@@ -137,13 +138,7 @@ export function TaxonomyClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <div className="admin-two-col">
         {/* Categories */}

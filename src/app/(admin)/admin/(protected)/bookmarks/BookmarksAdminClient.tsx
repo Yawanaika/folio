@@ -2,9 +2,14 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { ImagePlus, Plus, Star, Trash2 } from "lucide-react";
-import { adminApi, ApiClientError } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
+import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
 import type { BookmarkDto } from "@/server/modules/bookmarks/contracts";
 import type { MediaDto } from "@/server/modules/media/contracts";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 export function BookmarksAdminClient({
   initialItems,
@@ -23,10 +28,7 @@ export function BookmarksAdminClient({
   const [isFeatured, setIsFeatured] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   async function refresh() {
     const res = await adminApi.get<{ items: BookmarkDto[] }>(
@@ -48,7 +50,7 @@ export function BookmarksAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "上传失败",
+        text: getApiErrorMessage(err, "上传失败"),
       });
     } finally {
       setUploading(false);
@@ -83,7 +85,7 @@ export function BookmarksAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "添加书签失败",
+        text: getApiErrorMessage(err, "添加书签失败"),
       });
     } finally {
       setBusy(false);
@@ -100,7 +102,7 @@ export function BookmarksAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "更新失败",
+        text: getApiErrorMessage(err, "更新失败"),
       });
     }
   }
@@ -115,7 +117,7 @@ export function BookmarksAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "更新失败",
+        text: getApiErrorMessage(err, "更新失败"),
       });
     }
   }
@@ -130,7 +132,7 @@ export function BookmarksAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除失败",
+        text: getApiErrorMessage(err, "删除失败"),
       });
     }
   }
@@ -146,13 +148,7 @@ export function BookmarksAdminClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <section className="admin-card" style={{ marginBottom: 20 }}>
         <h2 className="admin-card-title">新增书签</h2>
@@ -216,7 +212,7 @@ export function BookmarksAdminClient({
               <input
                 ref={iconRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                accept={IMAGE_ACCEPT_ATTR}
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0];

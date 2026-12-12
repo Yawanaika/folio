@@ -18,22 +18,21 @@ import {
   type SteamGameItemDto,
 } from "@/server/modules/games/contracts";
 
-function formatHours(minutes: number): string {
-  if (minutes <= 0) return "0 小时";
+function formatPlaytime(minutes: number, unit: string): string {
+  if (minutes <= 0) return `0 ${unit}`;
   const hours = minutes / 60;
   if (hours >= 100) {
-    return `${Math.round(hours).toLocaleString("zh-CN")} 小时`;
+    return `${Math.round(hours).toLocaleString("zh-CN")} ${unit}`;
   }
-  return `${hours.toFixed(1)} 小时`;
+  return `${hours.toFixed(1)} ${unit}`;
+}
+
+function formatHours(minutes: number): string {
+  return formatPlaytime(minutes, "小时");
 }
 
 function formatCompactHours(minutes: number): string {
-  if (minutes <= 0) return "0 h";
-  const hours = minutes / 60;
-  if (hours >= 100) {
-    return `${Math.round(hours).toLocaleString("zh-CN")} h`;
-  }
-  return `${hours.toFixed(1)} h`;
+  return formatPlaytime(minutes, "h");
 }
 
 function formatDateShort(iso: string | null): string {
@@ -58,20 +57,7 @@ function formatSyncTime(iso: string | null): string {
 }
 
 function platformStatusClass(status: PlatformGameStatus): string {
-  switch (status) {
-    case "playing":
-      return "games-pstatus is-playing";
-    case "daily":
-      return "games-pstatus is-daily";
-    case "completed":
-      return "games-pstatus is-completed";
-    case "platinum":
-      return "games-pstatus is-platinum";
-    case "backlog":
-      return "games-pstatus is-backlog";
-    case "wishlist":
-      return "games-pstatus is-wishlist";
-  }
+  return `games-pstatus is-${status}`;
 }
 
 function BadgeMedalSvg({ size = 14 }: { size?: number }) {
@@ -98,12 +84,10 @@ function SteamCoverImage({
   title,
   primaryUrl,
   fallbackUrl,
-  className = "games-cover-img",
 }: {
   title: string;
   primaryUrl: string;
   fallbackUrl?: string;
-  className?: string;
 }) {
   const [stage, setStage] = useState<0 | 1 | 2>(primaryUrl ? 0 : 2);
   const src = stage === 0 ? primaryUrl : stage === 1 ? fallbackUrl || "" : "";
@@ -124,7 +108,7 @@ function SteamCoverImage({
     <img
       src={src}
       alt={title}
-      className={className}
+      className="games-cover-img"
       loading="lazy"
       referrerPolicy="no-referrer"
       onError={() => {

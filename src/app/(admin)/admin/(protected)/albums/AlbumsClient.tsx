@@ -5,11 +5,15 @@ import { useState, type FormEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import {
   adminApi,
-  ApiClientError,
   formatDateTime,
+  getApiErrorMessage,
   toSlugCandidate,
 } from "@/lib/admin-api";
 import type { AlbumDto } from "@/server/modules/albums/contracts";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
   const [albums, setAlbums] = useState<AlbumDto[]>(initialAlbums);
@@ -19,10 +23,7 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
   const [sortOrder, setSortOrder] = useState("0");
   const [isPublic, setIsPublic] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   async function refresh() {
     const res = await adminApi.get<{ items: AlbumDto[] }>("/api/admin/albums");
@@ -51,7 +52,7 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "创建相册失败",
+        text: getApiErrorMessage(err, "创建相册失败"),
       });
     } finally {
       setBusy(false);
@@ -68,7 +69,7 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "更新状态失败",
+        text: getApiErrorMessage(err, "更新状态失败"),
       });
     }
   }
@@ -89,7 +90,7 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除失败",
+        text: getApiErrorMessage(err, "删除失败"),
       });
     }
   }
@@ -105,13 +106,7 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <section className="admin-card" style={{ marginBottom: 20 }}>
         <h2 className="admin-card-title">新建相册</h2>

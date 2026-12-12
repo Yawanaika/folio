@@ -1,11 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { Link2, Save, Trash2 } from "lucide-react";
 import { OAuthProviderIcon } from "@/components/OAuthProviderIcons";
 import { TelegramLoginButton } from "@/components/TelegramLoginButton";
-import { adminApi, ApiClientError, formatDateTime } from "@/lib/admin-api";
+import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import type {
   OAuthAdminBindingDto,
   OAuthProvider,
@@ -82,6 +88,10 @@ export function OAuthSettingsPanel({
   const [bindings, setBindings] =
     useState<OAuthAdminBindingDto[]>(initialBindings);
   const [activeProvider, setActiveProvider] = useState<OAuthProvider>("github");
+  const activeProviderRef = useRef<OAuthProvider>(activeProvider);
+  useEffect(() => {
+    activeProviderRef.current = activeProvider;
+  }, [activeProvider]);
 
   const current =
     providers.find((p) => p.provider === activeProvider) ?? providers[0]!;
@@ -93,21 +103,44 @@ export function OAuthSettingsPanel({
   const [saving, setSaving] = useState(false);
   const [unbindingId, setUnbindingId] = useState<number | null>(null);
 
-  function applyProviderToForm(item: OAuthProviderSettingsView) {
+  const applyProviderToForm = useCallback((item: OAuthProviderSettingsView) => {
     setEnabled(item.enabled);
     setClientId(item.clientId);
     setClientSecret("");
     setClearClientSecret(false);
     setCallbackUrl(item.callbackUrl);
-  }
+  }, []);
 
   function selectProvider(provider: OAuthProvider) {
     setActiveProvider(provider);
+    activeProviderRef.current = provider;
     const found = providers.find((p) => p.provider === provider);
     if (found) {
       applyProviderToForm(found);
     }
   }
+
+  const refreshAll = useCallback(async () => {
+    try {
+      const res = await adminApi.get<{
+        providers: OAuthProviderSettingsView[];
+        bindings: OAuthAdminBindingDto[];
+      }>("/api/admin/oauth");
+      setProviders(res.providers);
+      setBindings(res.bindings);
+      const found = res.providers.find(
+        (p) => p.provider === activeProviderRef.current,
+      );
+      if (found) {
+        applyProviderToForm(found);
+      }
+    } catch (err) {
+      onNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "刷新第三方登录配置失败"),
+      });
+    }
+  }, [applyProviderToForm, onNotice]);
 
   // Display callback feedback when returning from admin binding flow
   useEffect(() => {
@@ -135,25 +168,7 @@ export function OAuthSettingsPanel({
         `${window.location.pathname}${next ? `?${next}` : ""}#oauth`,
       );
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  async function refreshAll() {
-    try {
-      const res = await adminApi.get<{
-        providers: OAuthProviderSettingsView[];
-        bindings: OAuthAdminBindingDto[];
-      }>("/api/admin/oauth");
-      setProviders(res.providers);
-      setBindings(res.bindings);
-      const found = res.providers.find((p) => p.provider === activeProvider);
-      if (found) {
-        applyProviderToForm(found);
-      }
-    } catch {
-      // Ignore refresh error
-    }
-  }
+  }, [onNotice, refreshAll]);
 
   async function onSaveProvider(e: FormEvent) {
     e.preventDefault();
@@ -184,10 +199,7 @@ export function OAuthSettingsPanel({
     } catch (err) {
       onNotice({
         type: "error",
-        text:
-          err instanceof ApiClientError
-            ? err.message
-            : "保存第三方登录配置失败",
+        text: getApiErrorMessage(err, "保存第三方登录配置失败"),
       });
     } finally {
       setSaving(false);
@@ -210,7 +222,7 @@ export function OAuthSettingsPanel({
     } catch (err) {
       onNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "解绑失败",
+        text: getApiErrorMessage(err, "解绑失败"),
       });
     } finally {
       setUnbindingId(null);
@@ -218,12 +230,10 @@ export function OAuthSettingsPanel({
   }
 
   const hint = PROVIDER_HINTS[activeProvider];
-  const enabledCount = providers.filter(
-    (p) => p.enabled && p.secretConfigured,
-  ).length;
   const enabledProviders = providers.filter(
     (p) => p.enabled && p.secretConfigured,
   );
+  const enabledCount = enabledProviders.length;
 
   return (
     <section id="oauth" className="admin-card">
@@ -442,7 +452,6 @@ export function OAuthSettingsPanel({
                 <TelegramLoginButton
                   key={item.provider}
                   botId={item.telegramBotId}
-                  botUsername={item.clientId}
                   intent="bind_admin"
                   returnTo="/admin/settings#oauth"
                   label="绑定 Telegram"

@@ -8,6 +8,7 @@ import {
   loadSafePublicSettings,
 } from "@/server/modules/settings";
 import { ArticleReader } from "../../_components/ArticleReader";
+import { postHref } from "../../_components/format";
 
 export const dynamic = "force-dynamic";
 
@@ -57,10 +58,7 @@ export default async function PostDetailPage({
   const linkKinds = new Map(post.outboundLinks.map((l) => [l.slug, l.kind]));
   const { html, toc } = await renderMarkdownWithToc(
     post.content,
-    (targetSlug) =>
-      linkKinds.get(targetSlug) === "note"
-        ? `/notes/${targetSlug}`
-        : `/posts/${targetSlug}`,
+    (targetSlug) => postHref(linkKinds.get(targetSlug) ?? "post", targetSlug),
   );
 
   return <ArticleReader post={post} html={html} toc={toc} />;

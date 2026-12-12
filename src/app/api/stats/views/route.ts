@@ -1,4 +1,6 @@
+import { z } from "zod";
 import { getPublicSiteUrl } from "@/server/env";
+import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
 import { buildVisitorKey, isBotUserAgent } from "@/server/http/ip";
 import { assertSameOrigin } from "@/server/http/origin";
@@ -11,6 +13,11 @@ import {
 } from "@/server/modules/reactions";
 
 export const dynamic = "force-dynamic";
+
+const siteViewBodySchema = z.object({
+  path: z.unknown().optional(),
+  referrer: z.unknown().optional(),
+});
 
 export async function GET(request: Request) {
   return handle(
@@ -37,18 +44,15 @@ export async function POST(request: Request) {
       let path = "/";
       let rawReferrer = "";
       try {
-        const body = (await request.json()) as {
-          path?: unknown;
-          referrer?: unknown;
-        };
-        if (typeof body?.path === "string" && body.path.startsWith("/")) {
+        const body = await parseJsonBody(request, siteViewBodySchema, 8 * 1024);
+        if (typeof body.path === "string" && body.path.startsWith("/")) {
           path = body.path;
         }
-        if (typeof body?.referrer === "string") {
+        if (typeof body.referrer === "string") {
           rawReferrer = body.referrer;
         }
       } catch {
-        // Default to "/" if body is empty
+        // Default to "/" if body is empty or not JSON
       }
 
       if (path.startsWith("/admin") || path.startsWith("/api")) {

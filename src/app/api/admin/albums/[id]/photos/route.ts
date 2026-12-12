@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { positiveIntParam } from "@/server/http/params";
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { errors } from "@/server/http/errors";
@@ -13,8 +13,6 @@ import { MAX_MEDIA_BYTES } from "@/server/storage/image";
 
 export const dynamic = "force-dynamic";
 
-const idParam = z.coerce.number().int().min(1);
-
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -25,7 +23,7 @@ export async function POST(
       assertWritable();
       await requireAdmin();
 
-      const albumId = idParam.parse((await context.params).id);
+      const albumId = positiveIntParam.parse((await context.params).id);
       const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
 
       if (contentType.includes("multipart/form-data")) {

@@ -12,6 +12,22 @@ export type PostKind = "post" | "note" | "page";
 export type PostMaturity = "seedling" | "budding" | "evergreen";
 export type PostStatus = "draft" | "scheduled" | "published" | "archived";
 
+export interface PostSnapshotRecord {
+  kind: PostKind;
+  maturity: PostMaturity | null;
+  title: string;
+  slug: string;
+  summary: string;
+  content: string;
+  cover: string;
+  categoryId: number | null;
+  tags: string[];
+  status: PostStatus;
+  isPinned: boolean;
+  publishedAt: string | null;
+  scheduledAt: string | null;
+}
+
 export const post = sqliteTable(
   "post",
   {
@@ -65,7 +81,7 @@ export const postDraft = sqliteTable("post_draft", {
     .primaryKey()
     .references(() => post.id, { onDelete: "cascade" }),
   snapshotJson: text("snapshot_json", { mode: "json" })
-    .$type<Record<string, unknown>>()
+    .$type<PostSnapshotRecord>()
     .notNull(),
   updatedAt: updatedAt(),
 });
@@ -78,7 +94,7 @@ export const postRevision = sqliteTable(
       .notNull()
       .references(() => post.id, { onDelete: "cascade" }),
     snapshotJson: text("snapshot_json", { mode: "json" })
-      .$type<Record<string, unknown>>()
+      .$type<PostSnapshotRecord>()
       .notNull(),
     createdAt: createdAt(),
   },

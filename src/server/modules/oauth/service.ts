@@ -655,7 +655,7 @@ export function createOAuthService(
                 .get();
               if (unified) return toPublicUser(unified);
               return {
-                id: ghRow.id,
+                id: 0,
                 provider: "github",
                 providerUserId: String(ghRow.githubId),
                 username: ghRow.login,

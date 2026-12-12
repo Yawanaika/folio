@@ -125,16 +125,6 @@ function FloatingMiniPlayer({
   const [pos, setPos] = useState<MiniPlayerPos | null>(() => readStoredPosition());
   const [dragging, setDragging] = useState(false);
 
-  const dragRef = useRef<{
-    pointerId: number;
-    startClientX: number;
-    startClientY: number;
-    originX: number;
-    originY: number;
-    width: number;
-    height: number;
-    moved: boolean;
-  } | null>(null);
   const suppressClickRef = useRef(false);
 
   useEffect(() => {
@@ -192,7 +182,6 @@ function FloatingMiniPlayer({
       height: rect.height,
       moved: false,
     };
-    dragRef.current = state;
     suppressClickRef.current = false;
 
     const handleMove = (moveEvent: PointerEvent) => {
@@ -240,7 +229,6 @@ function FloatingMiniPlayer({
         }, 0);
       }
 
-      dragRef.current = null;
       setDragging(false);
     };
 
@@ -543,7 +531,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       const audio = audioRef.current;
       const target = songs[index];
       if (audio && target) {
-        if (audio.src !== target.src) {
+        if (audio.getAttribute("src") !== target.src) {
           audio.src = target.src;
         }
         audio.currentTime = 0;
@@ -565,7 +553,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       audio.pause();
       setPlaying(false);
     } else {
-      if (!audio.src || audio.src !== currentSong.src) {
+      if (audio.getAttribute("src") !== currentSong.src) {
         audio.src = currentSong.src;
       }
       void audio.play().then(

@@ -47,12 +47,3 @@ export interface GithubPublicUser {
   profileUrl: string;
   bio: string;
 }
-
-export interface GithubAuthStatusResponse {
-  configured: boolean;
-  user: GithubPublicUser | null;
-  adminUser?: {
-    displayName: string;
-    username: string;
-  } | null;
-}

@@ -31,7 +31,7 @@ export default async function SearchPage({
           全文索引覆盖所有已公开的文章与书签收藏，支持中英文子串匹配。
         </p>
       </header>
-      <SearchClient initialQuery={sp.q ?? ""} />
+      <SearchClient key={sp.q ?? ""} initialQuery={sp.q ?? ""} />
     </div>
   );
 }

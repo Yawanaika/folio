@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { isSqliteUniqueError } from "@/server/db/errors";
 import { album, photo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
@@ -13,17 +14,11 @@ import type {
   UpdatePhotoInput,
 } from "./contracts";
 
-function isUniqueError(error: unknown): boolean {
-  const code =
-    typeof error === "object" && error !== null && "code" in error
-      ? String((error as { code?: unknown }).code ?? "")
-      : "";
-  return code === "SQLITE_CONSTRAINT_UNIQUE" || code === "SQLITE_CONSTRAINT";
-}
-
 export function createAlbumsService(db: AppDatabase) {
-  function toAlbumDto(row: typeof album.$inferSelect): AlbumDto {
-    const rw = createPublicMediaRewriter(db);
+  function toAlbumDto(
+    row: typeof album.$inferSelect,
+    rw = createPublicMediaRewriter(db),
+  ): AlbumDto {
     return {
       id: row.id,
       title: row.title,
@@ -41,8 +36,8 @@ export function createAlbumsService(db: AppDatabase) {
   function toPhotoDto(
     row: typeof photo.$inferSelect,
     albumInfo?: { title: string; slug: string },
+    rw = createPublicMediaRewriter(db),
   ): PhotoDto {
-    const rw = createPublicMediaRewriter(db);
     return {
       id: row.id,
       albumId: row.albumId,
@@ -82,13 +77,14 @@ export function createAlbumsService(db: AppDatabase) {
 
   return {
     listPublicAlbums(): AlbumDto[] {
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(album)
         .where(eq(album.isPublic, true))
         .orderBy(asc(album.sortOrder), desc(album.createdAt))
         .all()
-        .map(toAlbumDto);
+        .map((row) => toAlbumDto(row, rw));
     },
 
     listPublicPhotos(albumSlug?: string): PhotoDto[] {
@@ -108,33 +104,36 @@ export function createAlbumsService(db: AppDatabase) {
         .orderBy(asc(photo.sortOrder), desc(photo.createdAt), desc(photo.id))
         .all();
 
+      const rw = createPublicMediaRewriter(db);
       return rows.map((r) =>
-        toPhotoDto(r.photo, { title: r.albumTitle, slug: r.albumSlug }),
+        toPhotoDto(r.photo, { title: r.albumTitle, slug: r.albumSlug }, rw),
       );
     },
 
     listAdminAlbums(): AlbumDto[] {
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(album)
         .orderBy(asc(album.sortOrder), desc(album.createdAt))
         .all()
-        .map(toAlbumDto);
+        .map((row) => toAlbumDto(row, rw));
     },
 
     getAdminAlbumById(id: number): { album: AlbumDto; photos: PhotoDto[] } {
       const found = db.select().from(album).where(eq(album.id, id)).get();
       if (!found) throw errors.notFound("相册不存在");
 
+      const rw = createPublicMediaRewriter(db);
       const photos = db
         .select()
         .from(photo)
         .where(eq(photo.albumId, id))
         .orderBy(asc(photo.sortOrder), desc(photo.createdAt), desc(photo.id))
         .all()
-        .map((p) => toPhotoDto(p, { title: found.title, slug: found.slug }));
+        .map((p) => toPhotoDto(p, { title: found.title, slug: found.slug }, rw));
 
-      return { album: toAlbumDto(found), photos };
+      return { album: toAlbumDto(found, rw), photos };
     },
 
     createAlbum(input: CreateAlbumInput): AlbumDto {
@@ -157,7 +156,7 @@ export function createAlbumsService(db: AppDatabase) {
         if (!created) throw errors.internal("创建相册失败");
         return toAlbumDto(created);
       } catch (error) {
-        if (isUniqueError(error)) {
+        if (isSqliteUniqueError(error)) {
           throw errors.conflict(`相册 Slug "${input.slug}" 已存在`);
         }
         throw error;
@@ -192,7 +191,7 @@ export function createAlbumsService(db: AppDatabase) {
         if (!updated) throw errors.notFound("相册不存在");
         return toAlbumDto(updated);
       } catch (error) {
-        if (isUniqueError(error)) {
+        if (isSqliteUniqueError(error)) {
           throw errors.conflict(`相册 Slug "${input.slug}" 已存在`);
         }
         throw error;

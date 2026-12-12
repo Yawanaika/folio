@@ -1,22 +1,12 @@
 import "server-only";
-import crypto from "node:crypto";
-import { env } from "@/server/env";
+import { createSecretBox } from "@/server/crypto/secret-box";
 import { errors } from "@/server/http/errors";
 
-const PREFIX = "enc:v1:";
-
-function deriveKey(): Buffer {
-  const secret = env.AUTH_SECRET;
-  if (!secret || secret.length < 32) {
-    throw errors.validation(
-      "请先配置至少 32 个字符的 AUTH_SECRET，网易云 Cookie 才能安全加密保存",
-    );
-  }
-  return crypto
-    .createHash("sha256")
-    .update(`folio-music-netease:${secret}`)
-    .digest();
-}
+const musicSecretBox = createSecretBox({
+  namespace: "folio-music-netease",
+  prefix: "enc:v1:",
+  label: "网易云 Cookie",
+});
 
 /**
  * Normalizes a pasted Netease cookie value or full Cookie header into a safe
@@ -61,46 +51,9 @@ export function buildNeteaseCookieHint(normalizedCookie: string): string {
 }
 
 export function encryptMusicSecret(plaintext: string): string {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", deriveKey(), iv);
-  const ciphertext = Buffer.concat([
-    cipher.update(plaintext, "utf8"),
-    cipher.final(),
-  ]);
-  return (
-    PREFIX +
-    [iv, cipher.getAuthTag(), ciphertext]
-      .map((part) => part.toString("base64url"))
-      .join(".")
-  );
+  return musicSecretBox.encrypt(plaintext);
 }
 
 export function decryptMusicSecret(encoded: string): string {
-  if (!encoded.startsWith(PREFIX)) {
-    throw errors.internal("网易云 Cookie 加密格式无效，请在后台重新保存");
-  }
-  const parts = encoded.slice(PREFIX.length).split(".");
-  const ivText = parts[0];
-  const tagText = parts[1];
-  const ciphertextText = parts[2];
-  if (parts.length !== 3 || !ivText || !tagText || !ciphertextText) {
-    throw errors.internal("网易云 Cookie 数据损坏，请在后台重新保存");
-  }
-
-  try {
-    const decipher = crypto.createDecipheriv(
-      "aes-256-gcm",
-      deriveKey(),
-      Buffer.from(ivText, "base64url"),
-    );
-    decipher.setAuthTag(Buffer.from(tagText, "base64url"));
-    return Buffer.concat([
-      decipher.update(Buffer.from(ciphertextText, "base64url")),
-      decipher.final(),
-    ]).toString("utf8");
-  } catch {
-    throw errors.internal(
-      "无法解密网易云 Cookie，请确认 AUTH_SECRET 与保存时一致",
-    );
-  }
+  return musicSecretBox.decrypt(encoded);
 }

@@ -1,14 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Check, MessageSquareReply, ShieldAlert, Trash2 } from "lucide-react";
-import { adminApi, ApiClientError, formatDateTime } from "@/lib/admin-api";
+import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import type { CommentStatus, CommentTargetType } from "@/server/db/schema";
 import type {
   AdminCommentDto,
   AdminCommentListResult,
 } from "@/server/modules/comments/contracts";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 const TARGET_LABELS: Record<CommentTargetType, string> = {
   guestbook: "留言板",
@@ -41,26 +45,36 @@ export function CommentsAdminClient({
   const [replyingId, setReplyingId] = useState<number | null>(null);
   const [replyContent, setReplyContent] = useState("");
   const [replyBusy, setReplyBusy] = useState(false);
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
+  const refreshReqIdRef = useRef(0);
 
   async function refresh(
     nextStatus: "" | CommentStatus = statusFilter,
     nextTarget: "" | CommentTargetType = targetFilter,
   ) {
+    const reqId = ++refreshReqIdRef.current;
     const qs = new URLSearchParams();
     if (nextStatus) qs.set("status", nextStatus);
     if (nextTarget) qs.set("targetType", nextTarget);
     const url = qs.toString()
       ? `/api/admin/comments?${qs.toString()}`
       : "/api/admin/comments";
-    const res = await adminApi.get<AdminCommentListResult>(url);
-    setItems(res.items);
-    setPendingCount(res.pendingCount);
-    setRequireApproval(res.settings.requireApproval);
-    setAllowGuestComments(res.settings.allowGuestComments);
+    try {
+      const res = await adminApi.get<AdminCommentListResult>(url);
+      if (reqId === refreshReqIdRef.current) {
+        setItems(res.items);
+        setPendingCount(res.pendingCount);
+        setRequireApproval(res.settings.requireApproval);
+        setAllowGuestComments(res.settings.allowGuestComments);
+      }
+    } catch (err) {
+      if (reqId === refreshReqIdRef.current) {
+        setNotice({
+          type: "error",
+          text: getApiErrorMessage(err, "加载评论列表失败"),
+        });
+      }
+    }
   }
 
   async function onSaveModerationSettings(next: {
@@ -79,7 +93,7 @@ export function CommentsAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存评论设置失败",
+        text: getApiErrorMessage(err, "保存评论设置失败"),
       });
     }
   }
@@ -93,7 +107,7 @@ export function CommentsAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "更新失败",
+        text: getApiErrorMessage(err, "更新失败"),
       });
     }
   }
@@ -108,7 +122,7 @@ export function CommentsAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除失败",
+        text: getApiErrorMessage(err, "删除失败"),
       });
     }
   }
@@ -130,7 +144,7 @@ export function CommentsAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "回复失败",
+        text: getApiErrorMessage(err, "回复失败"),
       });
     } finally {
       setReplyBusy(false);
@@ -180,13 +194,7 @@ export function CommentsAdminClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <div className="admin-toolbar">
         <select

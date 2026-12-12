@@ -15,7 +15,12 @@ import type {
   SearchResult,
 } from "@/server/modules/search/contracts";
 import type { NavTabItem } from "@/server/modules/settings/contracts";
-import { formatEditorialDate, postHref } from "./format";
+import {
+  formatEditorialDate,
+  hostnameOf,
+  isExternalHref,
+  postHref,
+} from "./format";
 import { useOptionalMusicPlayer } from "./MusicPlayerContext";
 
 interface CommandPaletteProps {
@@ -47,14 +52,6 @@ type PaletteOption =
       href: string;
       external: boolean;
     };
-
-function hostnameOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
-}
 
 function hitToOption(hit: SearchHit): PaletteOption {
   const isBookmark = hit.kind === "bookmark";
@@ -199,8 +196,7 @@ function CommandPaletteDialog({
 
     for (const tab of navTabs) {
       if (!tab.enabled || tab.href === "/search" || tab.href === "/") continue;
-      const isExternal =
-        tab.href.startsWith("http://") || tab.href.startsWith("https://");
+      const isExternal = isExternalHref(tab.href);
       quickNavs.push({
         id: `nav-${tab.id}`,
         group: "nav",

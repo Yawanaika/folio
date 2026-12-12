@@ -5,6 +5,7 @@ import {
   buildActivityHeatmap,
   getActivityHeatmapStartDate,
 } from "@/lib/activity-heatmap";
+import { isVideoMedia, stripVideoHintHash } from "@/lib/media-type";
 import { getAlbumsService } from "@/server/modules/albums";
 import { getGamesService } from "@/server/modules/games";
 import {
@@ -25,7 +26,11 @@ import { getTaxonomyService } from "@/server/modules/taxonomy";
 import { HomeHero } from "./_components/HomeHero";
 import { RandomWanderCard } from "./_components/RandomWanderCard";
 import { StudyActivityHeatmap } from "./_components/StudyActivityHeatmap";
-import { formatEditorialDate, postHref } from "./_components/format";
+import {
+  formatEditorialDate,
+  isExternalHref,
+  postHref,
+} from "./_components/format";
 
 export const dynamic = "force-dynamic";
 
@@ -449,13 +454,25 @@ export default async function HomePage() {
                       style={{ "--stagger-i": idx } as CSSProperties}
                     >
                       <span className="home-film-media">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={photo.url}
-                          alt={photo.title || photo.caption || "书房摄影记录"}
-                          className="home-film-img"
-                          loading="lazy"
-                        />
+                        {isVideoMedia(photo) ? (
+                          <video
+                            src={stripVideoHintHash(photo.url)}
+                            className="home-film-img"
+                            muted
+                            playsInline
+                            preload="metadata"
+                          />
+                        ) : (
+                          <>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={photo.url}
+                              alt={photo.title || photo.caption || "书房摄影记录"}
+                              className="home-film-img"
+                              loading="lazy"
+                            />
+                          </>
+                        )}
                       </span>
                       <span className="home-film-meta">
                         <span className="home-film-index" aria-hidden="true">
@@ -493,9 +510,7 @@ export default async function HomePage() {
                 {nowSpotlight.items.length > 0 ? (
                   <ul className="now-slip-list">
                     {nowSpotlight.items.map((item) => {
-                      const isExternal =
-                        item.url.startsWith("http://") ||
-                        item.url.startsWith("https://");
+                      const isExternal = isExternalHref(item.url);
                       return (
                         <li key={item.id} className="now-slip-item">
                           <span className="now-slip-tag">

@@ -65,8 +65,6 @@ export const saveOAuthSettingsInput = z.object({
   callbackUrl: optionalCallbackUrlSchema,
 });
 
-export type SaveOAuthSettingsInput = z.infer<typeof saveOAuthSettingsInput>;
-
 export interface OAuthProviderSettingsView {
   provider: OAuthProvider;
   label: string;

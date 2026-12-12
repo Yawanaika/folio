@@ -1,4 +1,5 @@
 import "server-only";
+import { escapeLikePattern } from "@/server/db/errors";
 import type { DatabaseConnection } from "@/server/db/open";
 import type { PostKind, PostMaturity } from "@/server/db/schema";
 import type { SearchHit, SearchQuery, SearchResult } from "./contracts";
@@ -109,10 +110,6 @@ function buildHighlightedSnippet(
     .join("|");
   const highlightRegex = new RegExp(`(${escapedPattern})`, "gi");
   return escapedExcerpt.replace(highlightRegex, "<mark>$1</mark>");
-}
-
-function escapeLikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, "\\$&");
 }
 
 /**

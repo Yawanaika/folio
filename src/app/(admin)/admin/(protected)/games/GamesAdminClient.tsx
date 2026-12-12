@@ -17,8 +17,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { adminApi, ApiClientError, formatDateTime } from "@/lib/admin-api";
+import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
+import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
 import type { MediaDto } from "@/server/modules/media/contracts";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 import {
   GAME_PLATFORM_GROUPS,
   GAME_PLATFORM_GROUP_LABELS,
@@ -125,10 +130,7 @@ export function GamesAdminClient({
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   function resetGameForm() {
     setEditingGameId(null);
@@ -242,7 +244,7 @@ export function GamesAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存失败",
+        text: getApiErrorMessage(err, "保存失败"),
       });
       return false;
     } finally {
@@ -263,7 +265,7 @@ export function GamesAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "上传失败",
+        text: getApiErrorMessage(err, "上传失败"),
       });
     } finally {
       setUploadingCover(false);
@@ -385,7 +387,7 @@ export function GamesAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "同步 Steam 数据失败",
+        text: getApiErrorMessage(err, "同步 Steam 数据失败"),
       });
     } finally {
       setSyncing(false);
@@ -427,13 +429,7 @@ export function GamesAdminClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       {/* Top Studio Tabs */}
       <div
@@ -648,7 +644,7 @@ export function GamesAdminClient({
                     <input
                       ref={coverInputRef}
                       type="file"
-                      accept="image/*"
+                      accept={IMAGE_ACCEPT_ATTR}
                       style={{ display: "none" }}
                       onChange={(e) => {
                         const file = e.target.files?.[0];

@@ -28,6 +28,7 @@ import {
 import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { adminApi } from "@/lib/admin-api";
 import type { HeroSignatureConfig } from "@/server/modules/settings/contracts";
+import { resolveAdminBrandStrokeWidth } from "../_lib/constants";
 
 interface AdminShellProps {
   user: {
@@ -89,9 +90,7 @@ export function AdminShell({
   const router = useRouter();
   const navRef = useRef<HTMLElement | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
-  const brandStrokeWidth = Number(
-    Math.max(signature.strokeWidth, 3.6).toFixed(2),
-  );
+  const brandStrokeWidth = resolveAdminBrandStrokeWidth(signature.strokeWidth);
 
   useEffect(() => {
     const activeLink = navRef.current?.querySelector<HTMLElement>(
@@ -106,6 +105,9 @@ export function AdminShell({
       await adminApi.post("/api/auth/logout");
       router.replace("/admin/login");
       router.refresh();
+    } catch {
+      // Fall back to login page even if the logout request fails
+      router.replace("/admin/login");
     } finally {
       setLoggingOut(false);
     }

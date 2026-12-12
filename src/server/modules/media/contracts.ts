@@ -6,8 +6,6 @@ export const mediaListQuery = z.object({
   type: z.enum(["all", "image", "video"]).optional().default("all"),
 });
 
-export type MediaListQuery = z.infer<typeof mediaListQuery>;
-
 export interface MediaDto {
   id: number;
   storage: string;

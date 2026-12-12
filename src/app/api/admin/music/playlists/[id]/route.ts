@@ -1,8 +1,8 @@
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
-import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
+import { parsePositiveIntId } from "@/server/http/params";
 import { revalidateMusic } from "@/server/http/revalidate";
 import { assertWritable } from "@/server/http/write-guard";
 import {
@@ -11,14 +11,6 @@ import {
 } from "@/server/modules/music";
 
 export const dynamic = "force-dynamic";
-
-function parseId(raw: string): number {
-  const id = Number(raw);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw errors.badRequest("无效的歌单 ID");
-  }
-  return id;
-}
 
 export async function PATCH(
   request: Request,
@@ -32,7 +24,7 @@ export async function PATCH(
 
       const { id } = await context.params;
       const input = await parseJsonBody(request, updateMusicPlaylistInput);
-      const updated = getMusicService().updatePlaylist(parseId(id), input);
+      const updated = getMusicService().updatePlaylist(parsePositiveIntId(id, "无效的歌单 ID"), input);
       revalidateMusic();
       return updated;
     },
@@ -51,7 +43,7 @@ export async function DELETE(
       await requireAdmin();
 
       const { id } = await context.params;
-      getMusicService().deletePlaylist(parseId(id));
+      getMusicService().deletePlaylist(parsePositiveIntId(id, "无效的歌单 ID"));
       revalidateMusic();
       return { deleted: true };
     },

@@ -64,7 +64,7 @@ export class SlidingWindowLimiter {
   }
 }
 
-export const defaultLimiter = new SlidingWindowLimiter();
+const defaultLimiter = new SlidingWindowLimiter();
 
 export const rateLimits = {
   login: { name: "login", limit: 10, windowMs: 15 * 60_000 },

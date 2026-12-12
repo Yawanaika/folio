@@ -25,8 +25,8 @@ import {
 } from "lucide-react";
 import {
   adminApi,
-  ApiClientError,
   formatDateTime,
+  getApiErrorMessage,
   toSlugCandidate,
 } from "@/lib/admin-api";
 import {
@@ -44,6 +44,10 @@ import type {
   PostSnapshot,
 } from "@/server/modules/posts";
 import type { CategoryDto } from "@/server/modules/taxonomy";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 interface PostEditorClientProps {
   mode: "create" | "edit";
@@ -117,10 +121,11 @@ export function PostEditorClient({
   const [pendingDraft, setPendingDraft] = useState<PostDraftDto | null>(
     initialDraft ?? null,
   );
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
+  const savingRef = useRef(false);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autosaveSeqRef = useRef(0);
+  const lastCleanSnapshotRef = useRef<string | null>(null);
 
   const [revisionsOpen, setRevisionsOpen] = useState(false);
   const [revisions, setRevisions] = useState<PostRevisionDto[]>([]);
@@ -171,6 +176,7 @@ export function PostEditorClient({
   // Debounced server-side safe Markdown preview
   useEffect(() => {
     if (viewMode === "write") return;
+    let cancelled = false;
     const timer = setTimeout(async () => {
       try {
         const res = await adminApi.post<{
@@ -178,42 +184,60 @@ export function PostEditorClient({
           wordCount: number;
           readingTime: number;
         }>("/api/admin/markdown/preview", { markdown: content });
-        setPreviewHtml(res.html);
-        setMetrics({ wordCount: res.wordCount, readingTime: res.readingTime });
+        if (!cancelled) {
+          setPreviewHtml(res.html);
+          setMetrics({ wordCount: res.wordCount, readingTime: res.readingTime });
+        }
       } catch {
         // Ignore transient preview errors while typing.
       }
     }, 350);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [content, viewMode]);
 
   // Debounced silent autosave draft for existing posts
-  const mountedRef = useRef(false);
+  const postId = initialPost?.id ?? null;
   useEffect(() => {
-    if (mode !== "edit" || !initialPost) return;
-    if (!mountedRef.current) {
-      mountedRef.current = true;
+    if (mode !== "edit" || !postId) return;
+    const snapshot = buildSnapshot();
+    const serialized = JSON.stringify(snapshot);
+    if (lastCleanSnapshotRef.current === null) {
+      lastCleanSnapshotRef.current = serialized;
       return;
     }
     if (pendingDraft) return;
+    if (serialized === lastCleanSnapshotRef.current) return;
     if (!title.trim() || !slug.trim()) return;
 
+    const seq = ++autosaveSeqRef.current;
     const timer = setTimeout(async () => {
+      if (savingRef.current || seq !== autosaveSeqRef.current) return;
       try {
         setDraftState("自动保存草稿中…");
-        await adminApi.put(
-          `/api/admin/posts/${initialPost.id}/draft`,
-          buildSnapshot(),
-        );
-        setDraftState(`草稿已暂存 ${formatDateTime(new Date().toISOString())}`);
+        await adminApi.put(`/api/admin/posts/${postId}/draft`, snapshot);
+        if (seq === autosaveSeqRef.current && !savingRef.current) {
+          setDraftState(`草稿已暂存 ${formatDateTime(new Date().toISOString())}`);
+        }
       } catch {
-        setDraftState("");
+        if (seq === autosaveSeqRef.current) {
+          setDraftState("");
+        }
       }
     }, 2500);
-    return () => clearTimeout(timer);
-  }, [buildSnapshot, initialPost, mode, pendingDraft, slug, title]);
+    autosaveTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (autosaveTimerRef.current === timer) {
+        autosaveTimerRef.current = null;
+      }
+    };
+  }, [buildSnapshot, mode, pendingDraft, postId, slug, title]);
 
   const handleSave = useCallback(async () => {
+    if (savingRef.current) return;
     setNotice(null);
     if (!title.trim()) {
       setNotice({ type: "error", text: "请填写标题" });
@@ -228,6 +252,12 @@ export function PostEditorClient({
       return;
     }
 
+    savingRef.current = true;
+    autosaveSeqRef.current++;
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -254,10 +284,16 @@ export function PostEditorClient({
         router.replace(`/admin/posts/${created.id}`);
         router.refresh();
       } else if (initialPost) {
-        await adminApi.patch<PostDetailDto>(
+        const updated = await adminApi.patch<PostDetailDto>(
           `/api/admin/posts/${initialPost.id}`,
           payload,
         );
+        lastCleanSnapshotRef.current = JSON.stringify({
+          ...payload,
+          title: payload.title || "Untitled",
+          slug: payload.slug || "untitled",
+          publishedAt: updated.publishedAt,
+        });
         setPendingDraft(null);
         setDraftState("");
         setNotice({ type: "ok", text: "已保存并生成新版本快照" });
@@ -266,9 +302,10 @@ export function PostEditorClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存失败",
+        text: getApiErrorMessage(err, "保存失败"),
       });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }, [
@@ -337,7 +374,7 @@ export function PostEditorClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "媒体上传失败",
+        text: getApiErrorMessage(err, "媒体上传失败"),
       });
     } finally {
       setUploading(false);
@@ -357,7 +394,7 @@ export function PostEditorClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "封面上传失败",
+        text: getApiErrorMessage(err, "封面上传失败"),
       });
     } finally {
       setUploading(false);
@@ -390,27 +427,52 @@ export function PostEditorClient({
     }
   }
 
+  function applyFormFields(fields: {
+    kind: PostKind;
+    maturity: PostMaturity | null;
+    title: string;
+    slug: string;
+    summary: string;
+    content: string;
+    cover: string;
+    categoryId: number | null;
+    tags: string[];
+    status: PostStatus;
+    isPinned: boolean;
+    scheduledAt: string | null;
+  }) {
+    setKind(fields.kind);
+    setMaturity(fields.maturity ?? "");
+    setTitle(fields.title);
+    setSlug(fields.slug);
+    setSummary(fields.summary);
+    setContent(fields.content);
+    setCover(fields.cover);
+    setCategoryId(fields.categoryId ? String(fields.categoryId) : "");
+    setTagsText(fields.tags.join(", "));
+    setStatus(fields.status);
+    setIsPinned(fields.isPinned);
+    setScheduledAt(toDatetimeLocalValue(fields.scheduledAt));
+  }
+
   function applyDraftSnapshot(snapshot: PostSnapshot) {
-    setKind(snapshot.kind);
-    setMaturity(snapshot.maturity ?? "");
-    setTitle(snapshot.title);
-    setSlug(snapshot.slug);
-    setSummary(snapshot.summary);
-    setContent(snapshot.content);
-    setCover(snapshot.cover);
-    setCategoryId(snapshot.categoryId ? String(snapshot.categoryId) : "");
-    setTagsText(snapshot.tags.join(", "));
-    setStatus(snapshot.status);
-    setIsPinned(snapshot.isPinned);
-    setScheduledAt(toDatetimeLocalValue(snapshot.scheduledAt));
+    applyFormFields(snapshot);
     setPendingDraft(null);
     setNotice({ type: "ok", text: "已恢复未提交的自动草稿，记得点击保存" });
   }
 
   async function discardDraft() {
     if (!initialPost) return;
-    await adminApi.delete(`/api/admin/posts/${initialPost.id}/draft`);
-    setPendingDraft(null);
+    try {
+      await adminApi.delete(`/api/admin/posts/${initialPost.id}/draft`);
+      lastCleanSnapshotRef.current = JSON.stringify(buildSnapshot());
+      setPendingDraft(null);
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "丢弃草稿失败"),
+      });
+    }
   }
 
   async function openRevisions() {
@@ -425,7 +487,7 @@ export function PostEditorClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "读取历史版本失败",
+        text: getApiErrorMessage(err, "读取历史版本失败"),
       });
     } finally {
       setLoadingRevisions(false);
@@ -441,25 +503,43 @@ export function PostEditorClient({
       const restored = await adminApi.post<PostDetailDto>(
         `/api/admin/posts/${initialPost.id}/revisions/${revisionId}/restore`,
       );
-      setKind(restored.kind);
-      setMaturity(restored.maturity ?? "");
-      setTitle(restored.title);
-      setSlug(restored.slug);
-      setSummary(restored.summary);
-      setContent(restored.content);
-      setCover(restored.cover);
-      setCategoryId(restored.category ? String(restored.category.id) : "");
-      setTagsText(restored.tags.map((t) => t.name).join(", "));
-      setStatus(restored.status);
-      setIsPinned(restored.isPinned);
-      setScheduledAt(toDatetimeLocalValue(restored.scheduledAt));
+      const restoredTags = restored.tags.map((t) => t.name);
+      applyFormFields({
+        kind: restored.kind,
+        maturity: restored.maturity,
+        title: restored.title,
+        slug: restored.slug,
+        summary: restored.summary,
+        content: restored.content,
+        cover: restored.cover,
+        categoryId: restored.category ? restored.category.id : null,
+        tags: restoredTags,
+        status: restored.status,
+        isPinned: restored.isPinned,
+        scheduledAt: restored.scheduledAt,
+      });
+      lastCleanSnapshotRef.current = JSON.stringify({
+        kind: restored.kind,
+        maturity: restored.maturity,
+        title: restored.title.trim() || "Untitled",
+        slug: restored.slug.trim() || "untitled",
+        summary: restored.summary,
+        content: restored.content,
+        cover: restored.cover,
+        categoryId: restored.category ? restored.category.id : null,
+        tags: restoredTags,
+        status: restored.status,
+        isPinned: restored.isPinned,
+        publishedAt: restored.publishedAt,
+        scheduledAt: restored.scheduledAt,
+      });
       setRevisionsOpen(false);
       setNotice({ type: "ok", text: "已回滚至所选历史版本" });
       router.refresh();
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "回滚失败",
+        text: getApiErrorMessage(err, "回滚失败"),
       });
     }
   }
@@ -533,20 +613,7 @@ export function PostEditorClient({
         </div>
       ) : null}
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-          <button
-            type="button"
-            className="admin-btn admin-btn-sm admin-btn-ghost"
-            onClick={() => setNotice(null)}
-          >
-            <X size={13} />
-          </button>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} onDismiss={() => setNotice(null)} />
 
       <div className="admin-card" style={{ marginBottom: 14 }}>
         <div className="admin-editor-meta">
@@ -669,7 +736,7 @@ export function PostEditorClient({
               <input
                 ref={coverInputRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                accept={IMAGE_ACCEPT_ATTR}
                 hidden
                 onChange={(e) => {
                   const file = e.target.files?.[0];

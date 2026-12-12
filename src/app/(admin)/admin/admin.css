@@ -599,12 +599,6 @@ a.admin-btn-primary:hover:not(:disabled) {
   color: var(--brand);
 }
 
-.admin-badge-danger {
-  background: var(--danger-soft);
-  border-color: #e3c0bc;
-  color: var(--danger);
-}
-
 /* Banners */
 .admin-banner {
   padding: 11px 16px;

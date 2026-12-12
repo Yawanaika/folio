@@ -1,6 +1,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { env } from "@/server/env";
 import { siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
@@ -38,7 +39,7 @@ export interface GamesServiceOptions {
   now?: () => number;
 }
 
-const inFlightSyncs = new Map<string, Promise<SteamSnapshotDto | null>>();
+const inFlightSyncs = new Map<string, Promise<SteamSnapshotDto>>();
 
 function parseStoredCache(raw: unknown): StoredSteamCache | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -164,65 +165,69 @@ export function createGamesService(
     }
 
     const lockKey = `${target.targetKey}:${target.apiKey ? "api" : "xml"}`;
-    const existingFlight = inFlightSyncs.get(lockKey);
-    if (existingFlight) {
-      return existingFlight;
+    const prevCache = readCache();
+    let runPromise = inFlightSyncs.get(lockKey);
+
+    if (!runPromise) {
+      runPromise = (async (): Promise<SteamSnapshotDto> => {
+        try {
+          const snapshot = target.apiKey
+            ? await fetchSteamSnapshotViaWebApi({
+                fetchImpl,
+                apiKey: target.apiKey,
+                identifier: target.identifier!,
+                includeAchievements: config.showAchievements,
+                includeBadges: config.showBadges,
+                recentGamesLimit: config.recentGamesLimit,
+              })
+            : await fetchSteamSnapshotViaPublicXml({
+                fetchImpl,
+                identifier: target.identifier!,
+                recentGamesLimit: config.recentGamesLimit,
+                includeBadges: config.showBadges,
+                includeAchievements: config.showAchievements,
+              });
+
+          writeCache({
+            status: "ok",
+            targetKey: target.targetKey,
+            snapshot,
+            lastError: null,
+            attemptedAt: new Date(nowFn()).toISOString(),
+          });
+          return snapshot;
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : "同步 Steam 游戏动态失败";
+          writeCache({
+            status: "error",
+            targetKey: target.targetKey,
+            snapshot:
+              prevCache?.targetKey === target.targetKey
+                ? prevCache.snapshot
+                : null,
+            lastError: message.slice(0, 500),
+            attemptedAt: new Date(nowFn()).toISOString(),
+          });
+          throw err;
+        } finally {
+          inFlightSyncs.delete(lockKey);
+        }
+      })();
+
+      inFlightSyncs.set(lockKey, runPromise);
     }
 
-    const runPromise = (async (): Promise<SteamSnapshotDto | null> => {
-      const prevCache = readCache();
-      try {
-        const snapshot = target.apiKey
-          ? await fetchSteamSnapshotViaWebApi({
-              fetchImpl,
-              apiKey: target.apiKey,
-              identifier: target.identifier!,
-              includeAchievements: config.showAchievements,
-              includeBadges: config.showBadges,
-              recentGamesLimit: config.recentGamesLimit,
-            })
-          : await fetchSteamSnapshotViaPublicXml({
-              fetchImpl,
-              identifier: target.identifier!,
-              recentGamesLimit: config.recentGamesLimit,
-              includeBadges: config.showBadges,
-              includeAchievements: config.showAchievements,
-            });
-
-        writeCache({
-          status: "ok",
-          targetKey: target.targetKey,
-          snapshot,
-          lastError: null,
-          attemptedAt: new Date(nowFn()).toISOString(),
-        });
-        return snapshot;
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "同步 Steam 游戏动态失败";
-        writeCache({
-          status: "error",
-          targetKey: target.targetKey,
-          snapshot:
-            prevCache?.targetKey === target.targetKey
-              ? prevCache.snapshot
-              : null,
-          lastError: message.slice(0, 500),
-          attemptedAt: new Date(nowFn()).toISOString(),
-        });
-        if (throwOnError) {
-          throw err;
-        }
-        return prevCache?.targetKey === target.targetKey
-          ? prevCache.snapshot
-          : null;
-      } finally {
-        inFlightSyncs.delete(lockKey);
+    try {
+      return await runPromise;
+    } catch (err) {
+      if (throwOnError) {
+        throw err;
       }
-    })();
-
-    inFlightSyncs.set(lockKey, runPromise);
-    return runPromise;
+      return prevCache?.targetKey === target.targetKey
+        ? prevCache.snapshot
+        : null;
+    }
   }
 
   function isCacheFresh(
@@ -315,7 +320,7 @@ export function createGamesService(
 
         snapshot = hasMatchingSnapshot ? cache.snapshot : null;
 
-        const allowSync = opts?.allowSync ?? true;
+        const allowSync = (opts?.allowSync ?? true) && !env.SITE_READ_ONLY;
         if (allowSync && rawConfig.autoSync && target.identifier) {
           const fresh = isCacheFresh(
             cache,

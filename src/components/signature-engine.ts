@@ -72,7 +72,7 @@ function cubicLength(
   return len;
 }
 
-export function measurePathLength(d: string): number {
+function measurePathLength(d: string): number {
   const tokens = d.match(/[MLC]|-?\d+(?:\.\d+)?/g);
   if (!tokens) return 40;
   let i = 0;

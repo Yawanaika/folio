@@ -14,6 +14,7 @@ export function PostEngagement({ slug, initialLikes }: PostEngagementProps) {
 
   // Delayed view tracking avoids counting Next.js <Link prefetch> requests.
   useEffect(() => {
+    let cancelled = false;
     const viewTimer = setTimeout(() => {
       void fetch(`/api/posts/${encodeURIComponent(slug)}/view`, {
         method: "POST",
@@ -27,14 +28,17 @@ export function PostEngagement({ slug, initialLikes }: PostEngagementProps) {
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { likes?: number; liked?: boolean } | null) => {
-        if (data && typeof data.likes === "number") {
+        if (!cancelled && data && typeof data.likes === "number") {
           setLikes(data.likes);
           setLiked(Boolean(data.liked));
         }
       })
       .catch(() => {});
 
-    return () => clearTimeout(viewTimer);
+    return () => {
+      cancelled = true;
+      clearTimeout(viewTimer);
+    };
   }, [slug]);
 
   async function toggleLike() {
@@ -50,6 +54,8 @@ export function PostEngagement({ slug, initialLikes }: PostEngagementProps) {
         setLikes(data.likes);
         setLiked(data.liked);
       }
+    } catch {
+      // Ignore transient network errors on like toggle
     } finally {
       setBusy(false);
     }

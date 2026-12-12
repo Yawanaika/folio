@@ -1,12 +1,13 @@
 import "server-only";
 import type { Metadata } from "next";
+import { getDb } from "@/server/db/client";
 import { getPublicSiteUrl } from "@/server/env";
 import {
   DEFAULT_PUBLIC_SITE_SETTINGS,
   normalizeTwitterHandle,
   type PublicSiteSettings,
 } from "./contracts";
-import { getSettingsService } from "./index";
+import { createSettingsService } from "./service";
 
 export interface PageMetadataOptions {
   title?: string;
@@ -28,7 +29,7 @@ export interface PageMetadataOptions {
 
 export function loadSafePublicSettings(): PublicSiteSettings {
   try {
-    return getSettingsService().getPublic();
+    return createSettingsService(getDb()).getPublic();
   } catch {
     return DEFAULT_PUBLIC_SITE_SETTINGS;
   }

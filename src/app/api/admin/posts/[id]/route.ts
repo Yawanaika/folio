@@ -1,15 +1,13 @@
-import { z } from "zod";
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
+import { positiveIntParam } from "@/server/http/params";
 import { revalidateContent } from "@/server/http/revalidate";
 import { assertWritable } from "@/server/http/write-guard";
 import { getPostsService, updatePostInput } from "@/server/modules/posts";
 
 export const dynamic = "force-dynamic";
-
-const idParam = z.coerce.number().int().min(1);
 
 export async function GET(
   request: Request,
@@ -18,7 +16,7 @@ export async function GET(
   return handle(
     async () => {
       await requireAdmin();
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       return getPostsService().getAdminById(id);
     },
     { request },
@@ -35,10 +33,16 @@ export async function PATCH(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       const input = await parseJsonBody(request, updatePostInput);
-      const updated = getPostsService().update(id, input);
+      const service = getPostsService();
+      const prevSlug =
+        input.slug !== undefined ? service.getAdminById(id).slug : undefined;
+      const updated = service.update(id, input);
       revalidateContent(updated.slug);
+      if (prevSlug && prevSlug !== updated.slug) {
+        revalidateContent(prevSlug);
+      }
       return updated;
     },
     { request },
@@ -55,7 +59,7 @@ export async function DELETE(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       const { slug } = getPostsService().delete(id);
       revalidateContent(slug);
       return { ok: true, id };

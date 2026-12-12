@@ -11,8 +11,10 @@ import type {
 } from "./contracts";
 
 export function createFriendsService(db: AppDatabase) {
-  function toDto(row: typeof friendLink.$inferSelect): FriendLinkDto {
-    const rw = createPublicMediaRewriter(db);
+  function toDto(
+    row: typeof friendLink.$inferSelect,
+    rw = createPublicMediaRewriter(db),
+  ): FriendLinkDto {
     return {
       id: row.id,
       name: row.name,
@@ -29,22 +31,24 @@ export function createFriendsService(db: AppDatabase) {
 
   return {
     listPublic(): FriendLinkDto[] {
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(friendLink)
         .where(eq(friendLink.isVisible, true))
         .orderBy(asc(friendLink.sortOrder), asc(friendLink.id))
         .all()
-        .map(toDto);
+        .map((row) => toDto(row, rw));
     },
 
     listAdmin(): FriendLinkDto[] {
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(friendLink)
         .orderBy(asc(friendLink.sortOrder), desc(friendLink.createdAt))
         .all()
-        .map(toDto);
+        .map((row) => toDto(row, rw));
     },
 
     create(input: CreateFriendInput): FriendLinkDto {

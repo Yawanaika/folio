@@ -23,8 +23,10 @@ function splitTagList(raw: string): string[] {
 }
 
 export function createBookmarksService(db: AppDatabase) {
-  function toDto(row: typeof bookmark.$inferSelect): BookmarkDto {
-    const rw = createPublicMediaRewriter(db);
+  function toDto(
+    row: typeof bookmark.$inferSelect,
+    rw = createPublicMediaRewriter(db),
+  ): BookmarkDto {
     return {
       id: row.id,
       title: row.title,
@@ -44,6 +46,7 @@ export function createBookmarksService(db: AppDatabase) {
 
   return {
     listAdmin(): BookmarkDto[] {
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(bookmark)
@@ -53,7 +56,7 @@ export function createBookmarksService(db: AppDatabase) {
           desc(bookmark.createdAt),
         )
         .all()
-        .map(toDto);
+        .map((row) => toDto(row, rw));
     },
 
     listPublic(category?: string): BookmarkDto[] {
@@ -61,6 +64,7 @@ export function createBookmarksService(db: AppDatabase) {
       const whereClause = cleanCat
         ? and(eq(bookmark.isVisible, true), eq(bookmark.category, cleanCat))
         : eq(bookmark.isVisible, true);
+      const rw = createPublicMediaRewriter(db);
       return db
         .select()
         .from(bookmark)
@@ -71,7 +75,7 @@ export function createBookmarksService(db: AppDatabase) {
           desc(bookmark.createdAt),
         )
         .all()
-        .map(toDto);
+        .map((row) => toDto(row, rw));
     },
 
     listPublicCategories(): BookmarkCategorySummary[] {

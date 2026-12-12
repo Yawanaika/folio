@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { adminApi, ApiClientError, formatDateTime } from "@/lib/admin-api";
+import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import type { PaginatedAuditDto } from "@/server/modules/audit";
 
 const RESOURCE_TYPES = [
@@ -40,7 +40,7 @@ export function AuditClient({
       setData(res);
       setPage(nextPage);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "加载审计日志失败");
+      setError(getApiErrorMessage(err, "加载审计日志失败"));
     } finally {
       setLoading(false);
     }

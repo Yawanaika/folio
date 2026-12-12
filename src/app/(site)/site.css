@@ -1065,21 +1065,6 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   overflow-x: clip;
 }
 
-/* Editorial Rule Dividers */
-.editorial-double-rule {
-  border: 0;
-  border-top: 1px solid var(--rule-strong);
-  border-bottom: 1px solid var(--rule);
-  height: 4px;
-  margin: 0;
-}
-
-.editorial-rule {
-  border: 0;
-  border-top: 1px solid var(--rule);
-  margin: 0;
-}
-
 /* Home Editorial Spread */
 .spread-intro {
   padding-bottom: 24px;
@@ -2057,10 +2042,6 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   background-size: 100% 1px;
 }
 
-.garden-item-title:hover {
-  color: var(--vermilion);
-}
-
 .lead-summary {
   margin: 0 0 16px;
   font-size: var(--text-base);
@@ -2259,15 +2240,6 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
 
 .garden-item:last-child {
   border-bottom: none;
-}
-
-.garden-item-title {
-  display: block;
-  font-family: var(--font-serif);
-  font-size: var(--text-base);
-  font-weight: 600;
-  line-height: 1.4;
-  margin-bottom: 4px;
 }
 
 /* Home Sidebar Recent Memos */
@@ -4167,44 +4139,6 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   font-size: 0.8125rem;
   color: var(--ink-muted);
   line-height: 1.5;
-}
-
-.comment-github-btn,
-.site-root a.comment-github-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 35px;
-  padding: 0 14px;
-  border: 1px solid var(--ink);
-  border-radius: 3px;
-  background: var(--ink);
-  color: var(--paper);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-  text-decoration: none;
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    transform 120ms ease;
-}
-
-.comment-github-btn:hover,
-.site-root a.comment-github-btn:hover {
-  background: var(--btn-primary-hover);
-  border-color: var(--btn-primary-hover);
-  color: var(--paper);
-}
-
-.comment-github-btn:active,
-.site-root a.comment-github-btn:active {
-  transform: scale(0.985);
 }
 
 .comment-oauth-buttons {

@@ -3,12 +3,16 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { ArrowUpRight, Plus, Save, Trash2 } from "lucide-react";
-import { adminApi, ApiClientError, formatDateTime } from "@/lib/admin-api";
+import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import type {
   NowEntry,
   NowPageConfig,
   NowSection,
 } from "@/server/modules/now/contracts";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 export function NowAdminClient({
   initialConfig,
@@ -23,10 +27,7 @@ export function NowAdminClient({
   const [markdown, setMarkdown] = useState(initialConfig.markdown);
   const [updatedAt, setUpdatedAt] = useState(initialConfig.updatedAt ?? "");
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   function addSection() {
     setSections((prev) => [
@@ -135,7 +136,7 @@ export function NowAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存失败",
+        text: getApiErrorMessage(err, "保存失败"),
       });
     } finally {
       setSaving(false);
@@ -160,13 +161,7 @@ export function NowAdminClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <form
         onSubmit={onSave}

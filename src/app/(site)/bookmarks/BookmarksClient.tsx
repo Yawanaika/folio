@@ -5,14 +5,7 @@ import type {
   BookmarkCategorySummary,
   BookmarkDto,
 } from "@/server/modules/bookmarks/contracts";
-
-function hostnameOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
-}
+import { hostnameOf } from "../_components/format";
 
 export function BookmarksClient({
   items,

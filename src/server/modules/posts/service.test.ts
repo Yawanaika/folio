@@ -184,4 +184,46 @@ describe("posts domain service", () => {
       sqlite.close();
     }
   });
+
+  it("orders prev/next deterministically when posts share the exact same publishedAt", () => {
+    const { sqlite, posts } = setup();
+    try {
+      const sameIso = "2026-01-10T10:00:00.000Z";
+      const first = posts.create({
+        kind: "post",
+        maturity: null,
+        title: "First",
+        slug: "same-ts-first",
+        summary: "",
+        content: "a",
+        cover: "",
+        tags: [],
+        status: "published",
+        isPinned: false,
+        publishedAt: sameIso,
+      });
+      const second = posts.create({
+        kind: "post",
+        maturity: null,
+        title: "Second",
+        slug: "same-ts-second",
+        summary: "",
+        content: "b",
+        cover: "",
+        tags: [],
+        status: "published",
+        isPinned: false,
+        publishedAt: sameIso,
+      });
+
+      const firstDetail = posts.getPublicBySlug(first.slug);
+      const secondDetail = posts.getPublicBySlug(second.slug);
+      expect(firstDetail?.prev).toBeNull();
+      expect(firstDetail?.next?.slug).toBe(second.slug);
+      expect(secondDetail?.prev?.slug).toBe(first.slug);
+      expect(secondDetail?.next).toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
 });

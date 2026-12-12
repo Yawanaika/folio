@@ -1,8 +1,8 @@
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
-import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
+import { parsePositiveIntId } from "@/server/http/params";
 import { revalidateBookmarks } from "@/server/http/revalidate";
 import { assertWritable } from "@/server/http/write-guard";
 import {
@@ -11,14 +11,6 @@ import {
 } from "@/server/modules/bookmarks";
 
 export const dynamic = "force-dynamic";
-
-function parseId(raw: string): number {
-  const id = Number(raw);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw errors.badRequest("无效的书签 ID");
-  }
-  return id;
-}
 
 export async function PATCH(
   request: Request,
@@ -32,7 +24,7 @@ export async function PATCH(
 
       const { id } = await context.params;
       const input = await parseJsonBody(request, updateBookmarkInput);
-      const updated = getBookmarksService().update(parseId(id), input);
+      const updated = getBookmarksService().update(parsePositiveIntId(id, "无效的书签 ID"), input);
       revalidateBookmarks();
       return updated;
     },
@@ -51,7 +43,7 @@ export async function DELETE(
       await requireAdmin();
 
       const { id } = await context.params;
-      getBookmarksService().delete(parseId(id));
+      getBookmarksService().delete(parsePositiveIntId(id, "无效的书签 ID"));
       revalidateBookmarks();
       return { deleted: true };
     },

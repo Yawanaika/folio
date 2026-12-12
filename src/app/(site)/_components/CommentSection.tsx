@@ -23,7 +23,7 @@ import type {
   OAuthPublicUser,
   OAuthStatusResponse,
 } from "@/server/modules/oauth/contracts";
-import { formatEditorialDate } from "./format";
+import { formatEditorialDate, formatEditorialDateTime } from "./format";
 
 const AUTHOR_STORAGE_KEY = "folio-comment-author";
 
@@ -66,17 +66,6 @@ function getClientSavedAuthor(): SavedAuthor {
   }
 }
 
-function formatCommentTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return formatEditorialDate(iso);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${y}.${m}.${day} ${hh}:${mm}`;
-}
-
 function currentReturnTo(): string {
   if (typeof window === "undefined") return "/";
   return `${window.location.pathname}${window.location.search}${window.location.hash}`;
@@ -102,6 +91,11 @@ export function CommentSection({
   onCountChange,
 }: CommentSectionProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const onCountChangeRef = useRef(onCountChange);
+  useEffect(() => {
+    onCountChangeRef.current = onCountChange;
+  }, [onCountChange]);
+
   const [items, setItems] = useState<PublicCommentDto[]>(
     initialData?.items ?? [],
   );
@@ -144,27 +138,38 @@ export function CommentSection({
     text: string;
   } | null>(null);
 
-  const fetchAuthStatus = useCallback(async (initialOAuthError?: string | null) => {
-    try {
-      const res = await fetch("/api/auth/oauth/status", {
-        credentials: "same-origin",
-      });
-      if (res.ok) {
-        const data = (await res.json()) as OAuthStatusResponse;
-        setProviders(data.providers ?? []);
-        setAllowGuestComments(data.allowGuestComments);
-        setOauthUser(data.user ?? null);
-        setAdminUser(data.adminUser ?? null);
+  const fetchAuthStatus = useCallback(
+    async (
+      initialOAuthError?: string | null,
+      isCancelled?: () => boolean,
+    ) => {
+      try {
+        const res = await fetch("/api/auth/oauth/status", {
+          credentials: "same-origin",
+        });
+        if (res.ok && !isCancelled?.()) {
+          const data = (await res.json()) as OAuthStatusResponse;
+          setProviders(data.providers ?? []);
+          setAllowGuestComments(data.allowGuestComments);
+          setOauthUser(data.user ?? null);
+          setAdminUser(data.adminUser ?? null);
+        }
+      } catch {
+        // Keep default guest state if auth status check fails transiently
+      } finally {
+        if (!isCancelled?.()) {
+          if (initialOAuthError) {
+            setFeedback({ type: "error", text: initialOAuthError });
+          }
+          setAuthLoaded(true);
+        }
       }
-    } finally {
-      if (initialOAuthError) {
-        setFeedback({ type: "error", text: initialOAuthError });
-      }
-      setAuthLoaded(true);
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
+    let cancelled = false;
     let oauthError: string | null = null;
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
@@ -180,7 +185,10 @@ export function CommentSection({
       }
     }
 
-    void fetchAuthStatus(oauthError);
+    void fetchAuthStatus(oauthError, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [fetchAuthStatus]);
 
   const fetchComments = useCallback(async () => {
@@ -196,11 +204,13 @@ export function CommentSection({
       const data = (await res.json()) as CommentListResult;
       setItems(data.items ?? []);
       setTotal(data.total ?? 0);
-      onCountChange?.(data.total ?? 0);
+      onCountChangeRef.current?.(data.total ?? 0);
+    } catch {
+      // Preserve currently rendered comments on transient refresh failure
     } finally {
       setLoading(false);
     }
-  }, [onCountChange, targetId, targetType]);
+  }, [targetId, targetType]);
 
   useEffect(() => {
     if (initialData) return;
@@ -218,7 +228,7 @@ export function CommentSection({
         if (data) {
           setItems(data.items ?? []);
           setTotal(data.total ?? 0);
-          onCountChange?.(data.total ?? 0);
+          onCountChangeRef.current?.(data.total ?? 0);
         }
         setLoading(false);
       })
@@ -228,16 +238,20 @@ export function CommentSection({
     return () => {
       cancelled = true;
     };
-  }, [initialData, onCountChange, targetId, targetType]);
+  }, [initialData, targetId, targetType]);
 
   async function handleOAuthLogout() {
     setLoggingOut(true);
     try {
-      await fetch("/api/auth/oauth/logout", {
+      const res = await fetch("/api/auth/oauth/logout", {
         method: "POST",
         credentials: "same-origin",
       });
-      setOauthUser(null);
+      if (res.ok) {
+        setOauthUser(null);
+      }
+    } catch {
+      setFeedback({ type: "error", text: "退出登录失败，请稍后重试" });
     } finally {
       setLoggingOut(false);
     }
@@ -342,7 +356,6 @@ export function CommentSection({
             <TelegramLoginButton
               key={item.provider}
               botId={item.telegramBotId}
-              botUsername={item.telegramBotUsername}
               intent="visitor"
               returnTo={returnTo}
               label={item.label}
@@ -437,7 +450,7 @@ export function CommentSection({
             ) : null}
 
             <time className="comment-time" dateTime={item.createdAt}>
-              {formatCommentTime(item.createdAt)}
+              {formatEditorialDateTime(item.createdAt, formatEditorialDate(item.createdAt))}
             </time>
 
             <button

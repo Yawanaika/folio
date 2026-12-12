@@ -18,7 +18,8 @@ import {
   NavTabIconSvg,
 } from "@/components/NavTabIconSvg";
 import { HERO_SOCIAL_META, SocialIconSvg } from "@/components/SocialIconSvg";
-import { adminApi, ApiClientError } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
+import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
 import type { ImagebedAuthMode } from "@/server/db/schema";
 import {
   IMAGEBED_CHANNELS,
@@ -51,6 +52,10 @@ import {
 } from "@/server/modules/settings/contracts";
 import { HeroSignatureWorkshop } from "./HeroSignatureWorkshop";
 import { OAuthSettingsPanel } from "./OAuthSettingsPanel";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 interface SettingsClientProps {
   initialSite: PublicSiteSettings;
@@ -95,7 +100,6 @@ export function SettingsClient({
 
   // Homepage Fullscreen Personal Hero settings
   const [heroEnabled, setHeroEnabled] = useState(initialSite.hero.enabled);
-  const [heroKicker] = useState(initialSite.hero.kicker);
   const [heroRole, setHeroRole] = useState(initialSite.hero.role);
   const [heroBio, setHeroBio] = useState(initialSite.hero.bio);
   const [heroAvatar, setHeroAvatar] = useState(initialSite.hero.avatar);
@@ -144,10 +148,7 @@ export function SettingsClient({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [pwdBusy, setPwdBusy] = useState(false);
 
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   async function onUploadFavicon(file: File) {
     setUploadingFavicon(true);
@@ -162,7 +163,7 @@ export function SettingsClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "图标上传失败",
+        text: getApiErrorMessage(err, "图标上传失败"),
       });
     } finally {
       setUploadingFavicon(false);
@@ -185,7 +186,7 @@ export function SettingsClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "封面图上传失败",
+        text: getApiErrorMessage(err, "封面图上传失败"),
       });
     } finally {
       setUploadingOgImage(false);
@@ -222,7 +223,7 @@ export function SettingsClient({
       setNotice({
         type: "error",
         text:
-          err instanceof ApiClientError ? err.message : "保存分享卡片设置失败",
+          getApiErrorMessage(err, "保存分享卡片设置失败"),
       });
     } finally {
       setShareBusy(false);
@@ -277,7 +278,7 @@ export function SettingsClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存站点设置失败",
+        text: getApiErrorMessage(err, "保存站点设置失败"),
       });
     } finally {
       setSiteBusy(false);
@@ -297,7 +298,7 @@ export function SettingsClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "头像上传失败",
+        text: getApiErrorMessage(err, "头像上传失败"),
       });
     } finally {
       setUploadingHeroAvatar(false);
@@ -324,7 +325,7 @@ export function SettingsClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "二维码上传失败",
+        text: getApiErrorMessage(err, "二维码上传失败"),
       });
     } finally {
       setUploadingQrId(null);
@@ -417,7 +418,7 @@ export function SettingsClient({
         settings: {
           "site.hero": {
             enabled: heroEnabled,
-            kicker: heroKicker.trim(),
+            kicker: initialSite.hero.kicker.trim(),
             role: heroRole.trim(),
             bio: heroBio.trim(),
             avatar: heroAvatar.trim(),
@@ -437,7 +438,7 @@ export function SettingsClient({
       setNotice({
         type: "error",
         text:
-          err instanceof ApiClientError ? err.message : "保存首页封面设置失败",
+          getApiErrorMessage(err, "保存首页封面设置失败"),
       });
     } finally {
       setHeroBusy(false);
@@ -493,7 +494,7 @@ export function SettingsClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存导航配置失败",
+        text: getApiErrorMessage(err, "保存导航配置失败"),
       });
     } finally {
       setNavBusy(false);
@@ -529,7 +530,7 @@ export function SettingsClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存图床配置失败",
+        text: getApiErrorMessage(err, "保存图床配置失败"),
       });
     } finally {
       setIbBusy(false);
@@ -552,7 +553,7 @@ export function SettingsClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "连接测试失败",
+        text: getApiErrorMessage(err, "连接测试失败"),
       });
     } finally {
       setTestingIb(false);
@@ -579,7 +580,7 @@ export function SettingsClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "修改密码失败",
+        text: getApiErrorMessage(err, "修改密码失败"),
       });
     } finally {
       setPwdBusy(false);
@@ -597,13 +598,7 @@ export function SettingsClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         {/* Homepage Fullscreen Personal Hero Customization */}
@@ -701,7 +696,7 @@ export function SettingsClient({
                 <input
                   ref={heroAvatarInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                  accept={IMAGE_ACCEPT_ATTR}
                   hidden
                   onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -779,7 +774,7 @@ export function SettingsClient({
               <input
                 ref={socialQrInputRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                accept={IMAGE_ACCEPT_ATTR}
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -1038,11 +1033,15 @@ export function SettingsClient({
           <p className="admin-help" style={{ marginBottom: 12 }}>
             归属「顶栏」直接作为一级入口展示；归属「藏馆」自动收拢至顶栏「藏馆 ⌄」下拉菜单（下拉菜单位置随列表中首个藏馆条目决定）；归属「页脚」展示在全站底部；
             <code>/search</code> 固定渲染为顶栏右侧 <code>⌘K</code> 按钮。
-            {splitSiteNavTabs(navTabs).headerItems.length > 6 ? (
-              <span style={{ color: "var(--accent)", marginLeft: 6 }}>
-                当前顶栏共 {splitSiteNavTabs(navTabs).headerItems.length} 个入口，建议保持在 5–6 个以内以维持克制感。
-              </span>
-            ) : null}
+            {(() => {
+              const headerItemCount =
+                splitSiteNavTabs(navTabs).headerItems.length;
+              return headerItemCount > 6 ? (
+                <span style={{ color: "var(--accent)", marginLeft: 6 }}>
+                  当前顶栏共 {headerItemCount} 个入口，建议保持在 5–6 个以内以维持克制感。
+                </span>
+              ) : null;
+            })()}
           </p>
 
           <div className="admin-table-wrap">
@@ -1273,7 +1272,7 @@ export function SettingsClient({
                   <input
                     ref={faviconInputRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                    accept={IMAGE_ACCEPT_ATTR}
                     hidden
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -1381,9 +1380,6 @@ export function SettingsClient({
         <section className="admin-card">
           <h2 className="admin-card-title">
             <span>社交分享卡片（Open Graph / X）</span>
-            {/*<span className="admin-badge admin-mono">*/}
-            {/*  twitter:card = {twitterCard}*/}
-            {/*</span>*/}
           </h2>
           <div className="admin-share-layout">
             <form
@@ -1413,7 +1409,7 @@ export function SettingsClient({
                   <input
                     ref={ogImageInputRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                    accept={IMAGE_ACCEPT_ATTR}
                     hidden
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -1560,7 +1556,7 @@ export function SettingsClient({
         <OAuthSettingsPanel
           initialProviders={initialOAuthProviders}
           initialBindings={initialAdminBindings}
-          onNotice={(n) => setNotice(n)}
+          onNotice={setNotice}
         />
 
         {/* CloudFlare-ImgBed Config */}

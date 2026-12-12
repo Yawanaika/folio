@@ -1,6 +1,7 @@
 import "server-only";
 import { asc, desc, eq } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { isSqliteUniqueError } from "@/server/db/errors";
 import { category, tag } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import type {
@@ -11,14 +12,6 @@ import type {
   UpdateCategoryInput,
   UpdateTagInput,
 } from "./contracts";
-
-function isUniqueConstraintError(error: unknown): boolean {
-  const code =
-    typeof error === "object" && error !== null && "code" in error
-      ? String((error as { code?: unknown }).code ?? "")
-      : "";
-  return code === "SQLITE_CONSTRAINT_UNIQUE" || code === "SQLITE_CONSTRAINT";
-}
 
 function toCategoryDto(row: typeof category.$inferSelect): CategoryDto {
   return {
@@ -77,7 +70,7 @@ export function createTaxonomyService(db: AppDatabase) {
         if (!created) throw errors.internal("创建分类失败");
         return toCategoryDto(created);
       } catch (error) {
-        if (isUniqueConstraintError(error)) {
+        if (isSqliteUniqueError(error)) {
           throw errors.conflict("分类名称或 Slug 已存在");
         }
         throw error;
@@ -111,7 +104,7 @@ export function createTaxonomyService(db: AppDatabase) {
         if (!updated) throw errors.notFound("分类不存在");
         return toCategoryDto(updated);
       } catch (error) {
-        if (isUniqueConstraintError(error)) {
+        if (isSqliteUniqueError(error)) {
           throw errors.conflict("分类名称或 Slug 已存在");
         }
         throw error;
@@ -150,7 +143,7 @@ export function createTaxonomyService(db: AppDatabase) {
         if (!created) throw errors.internal("创建标签失败");
         return toTagDto(created);
       } catch (error) {
-        if (isUniqueConstraintError(error)) {
+        if (isSqliteUniqueError(error)) {
           throw errors.conflict("标签名称或 Slug 已存在");
         }
         throw error;
@@ -174,7 +167,7 @@ export function createTaxonomyService(db: AppDatabase) {
         if (!updated) throw errors.notFound("标签不存在");
         return toTagDto(updated);
       } catch (error) {
-        if (isUniqueConstraintError(error)) {
+        if (isSqliteUniqueError(error)) {
           throw errors.conflict("标签名称或 Slug 已存在");
         }
         throw error;

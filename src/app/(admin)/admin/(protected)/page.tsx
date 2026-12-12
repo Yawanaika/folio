@@ -8,21 +8,9 @@ import { getMediaService } from "@/server/modules/media";
 import { getMemosService } from "@/server/modules/memos";
 import { getPostsService } from "@/server/modules/posts";
 import { getReactionsService } from "@/server/modules/reactions";
+import { POST_KIND_LABELS, POST_STATUS_META } from "../_lib/constants";
 
 export const dynamic = "force-dynamic";
-
-const KIND_LABELS: Record<string, string> = {
-  post: "长文",
-  note: "笔记",
-  page: "独立页",
-};
-
-const STATUS_LABELS: Record<string, { label: string; cls: string }> = {
-  published: { label: "已发布", cls: "admin-badge admin-badge-ok" },
-  draft: { label: "草稿", cls: "admin-badge" },
-  scheduled: { label: "定时", cls: "admin-badge admin-badge-warn" },
-  archived: { label: "归档", cls: "admin-badge" },
-};
 
 export default function AdminDashboardPage() {
   const postsService = getPostsService();
@@ -140,7 +128,7 @@ export default function AdminDashboardPage() {
                 </thead>
                 <tbody>
                   {recentPosts.items.map((item) => {
-                    const st = STATUS_LABELS[item.status] ?? {
+                    const st = POST_STATUS_META[item.status] ?? {
                       label: item.status,
                       cls: "admin-badge",
                     };
@@ -155,7 +143,7 @@ export default function AdminDashboardPage() {
                           </Link>
                         </td>
                         <td className="admin-nowrap">
-                          {KIND_LABELS[item.kind] ?? item.kind}
+                          {POST_KIND_LABELS[item.kind] ?? item.kind}
                         </td>
                         <td>
                           <span className={st.cls}>{st.label}</span>

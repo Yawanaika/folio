@@ -6,6 +6,7 @@ import {
   loadSafePublicSettings,
   toAbsoluteSiteUrl,
 } from "@/server/modules/settings";
+import { hostnameOf } from "../_components/format";
 import { FriendExchangeCard } from "./FriendExchangeCard";
 
 export const dynamic = "force-dynamic";
@@ -16,14 +17,6 @@ export async function generateMetadata(): Promise<Metadata> {
     description: "邻里书房与常去的独立站点",
     path: "/friends",
   });
-}
-
-function hostnameOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
 }
 
 export default function FriendsPage() {

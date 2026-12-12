@@ -1,11 +1,12 @@
 import "server-only";
 import {
   and,
+  asc,
   desc,
   eq,
   gt,
   inArray,
-  like,
+  lt,
   lte,
   ne,
   or,
@@ -13,6 +14,8 @@ import {
   type SQL,
 } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
+import { escapeLikePattern, isSqliteUniqueError } from "@/server/db/errors";
+import { env } from "@/server/env";
 import {
   category,
   post,
@@ -25,29 +28,22 @@ import {
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import { computeTextMetrics, extractInternalLinks } from "@/server/markdown";
-import type {
-  AdminPostListQuery,
-  CreatePostInput,
-  PaginatedPostsDto,
-  PostCategoryRef,
-  PostDetailDto,
-  PostDraftDto,
-  PostLinkRef,
-  PostRevisionDto,
-  PostSnapshot,
-  PostSummaryDto,
-  PostTagRef,
-  PublicPostListQuery,
-  UpdatePostInput,
+import {
+  postSnapshotSchema,
+  type AdminPostListQuery,
+  type CreatePostInput,
+  type PaginatedPostsDto,
+  type PostCategoryRef,
+  type PostDetailDto,
+  type PostDraftDto,
+  type PostLinkRef,
+  type PostRevisionDto,
+  type PostSnapshot,
+  type PostSummaryDto,
+  type PostTagRef,
+  type PublicPostListQuery,
+  type UpdatePostInput,
 } from "./contracts";
-
-function isUniqueError(error: unknown): boolean {
-  const code =
-    typeof error === "object" && error !== null && "code" in error
-      ? String((error as { code?: unknown }).code ?? "")
-      : "";
-  return code === "SQLITE_CONSTRAINT_UNIQUE" || code === "SQLITE_CONSTRAINT";
-}
 
 function slugifyTagName(name: string): string {
   const normalized = name
@@ -284,7 +280,7 @@ export function createPostsService(db: AppDatabase) {
     };
   }
 
-  function queryPostIdsByTag(tagSlug: string): number[] | null {
+  function queryPostIdsByTag(tagSlug: string): number[] {
     const tagRow = db
       .select({ id: tag.id })
       .from(tag)
@@ -313,6 +309,8 @@ export function createPostsService(db: AppDatabase) {
      * Promotes any scheduled posts whose `scheduledAt <= now` into `published`.
      */
     publishDueScheduledPosts(now = new Date()): number {
+      if (env.SITE_READ_ONLY) return 0;
+
       const due = db
         .select({ id: post.id, categoryId: post.categoryId, scheduledAt: post.scheduledAt })
         .from(post)
@@ -379,7 +377,7 @@ export function createPostsService(db: AppDatabase) {
 
       if (query.tag) {
         const taggedPostIds = queryPostIdsByTag(query.tag);
-        if (!taggedPostIds || taggedPostIds.length === 0) {
+        if (taggedPostIds.length === 0) {
           return {
             items: [],
             total: 0,
@@ -473,7 +471,10 @@ export function createPostsService(db: AppDatabase) {
             and(
               eq(post.status, "published"),
               eq(post.kind, row.kind),
-              lte(post.publishedAt, row.publishedAt),
+              or(
+                lt(post.publishedAt, row.publishedAt),
+                and(eq(post.publishedAt, row.publishedAt), lt(post.id, row.id)),
+              ),
               ne(post.id, row.id),
             ),
           )
@@ -494,11 +495,14 @@ export function createPostsService(db: AppDatabase) {
             and(
               eq(post.status, "published"),
               eq(post.kind, row.kind),
-              gt(post.publishedAt, row.publishedAt),
+              or(
+                gt(post.publishedAt, row.publishedAt),
+                and(eq(post.publishedAt, row.publishedAt), gt(post.id, row.id)),
+              ),
               ne(post.id, row.id),
             ),
           )
-          .orderBy(post.publishedAt, post.id)
+          .orderBy(asc(post.publishedAt), asc(post.id))
           .limit(1)
           .get();
 
@@ -575,7 +579,7 @@ export function createPostsService(db: AppDatabase) {
       }
       if (query.tag) {
         const taggedPostIds = queryPostIdsByTag(query.tag);
-        if (!taggedPostIds || taggedPostIds.length === 0) {
+        if (taggedPostIds.length === 0) {
           return {
             items: [],
             total: 0,
@@ -587,8 +591,10 @@ export function createPostsService(db: AppDatabase) {
         conditions.push(inArray(post.id, taggedPostIds));
       }
       if (query.q) {
-        const pat = `%${query.q}%`;
-        conditions.push(or(like(post.title, pat), like(post.slug, pat))!);
+        const pat = `%${escapeLikePattern(query.q)}%`;
+        conditions.push(
+          sql`(${post.title} LIKE ${pat} ESCAPE '\\' OR ${post.slug} LIKE ${pat} ESCAPE '\\')`,
+        );
       }
 
       const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -735,7 +741,7 @@ export function createPostsService(db: AppDatabase) {
 
         return this.getAdminById(createdId);
       } catch (error) {
-        if (isUniqueError(error)) {
+        if (isSqliteUniqueError(error)) {
           throw errors.conflict(`Slug "${input.slug}" 已被占用`);
         }
         throw error;
@@ -850,8 +856,12 @@ export function createPostsService(db: AppDatabase) {
 
         return this.getAdminById(id);
       } catch (error) {
-        if (isUniqueError(error)) {
-          throw errors.conflict(`Slug "${input.slug}" 已被占用`);
+        if (isSqliteUniqueError(error)) {
+          throw errors.conflict(
+            input.slug
+              ? `Slug "${input.slug}" 已被占用`
+              : "Slug 或标签已被占用",
+          );
         }
         throw error;
       }
@@ -886,7 +896,7 @@ export function createPostsService(db: AppDatabase) {
       if (!row) return null;
       return {
         postId: row.postId,
-        snapshot: row.snapshotJson as unknown as PostSnapshot,
+        snapshot: row.snapshotJson,
         updatedAt: row.updatedAt.toISOString(),
       };
     },
@@ -937,7 +947,7 @@ export function createPostsService(db: AppDatabase) {
         .map((r) => ({
           id: r.id,
           postId: r.postId,
-          snapshot: r.snapshotJson as unknown as PostSnapshot,
+          snapshot: r.snapshotJson,
           createdAt: r.createdAt.toISOString(),
         }));
     },
@@ -952,7 +962,7 @@ export function createPostsService(db: AppDatabase) {
         .get();
       if (!rev) throw errors.notFound("历史版本不存在");
 
-      const snapshot = rev.snapshotJson as unknown as PostSnapshot;
+      const snapshot = postSnapshotSchema.parse(rev.snapshotJson);
       return this.update(postId, {
         kind: snapshot.kind,
         maturity: snapshot.maturity,

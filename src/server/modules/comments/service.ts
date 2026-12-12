@@ -235,11 +235,23 @@ export function createCommentsService(db: AppDatabase) {
         authorUrl = input.authorUrl || context.oauthUser.profileUrl;
         authorAvatar = context.oauthUser.avatar;
         authorProvider = context.oauthUser.provider;
-        const accountRow = db
-          .select({ id: oauthAccount.id, email: oauthAccount.email })
-          .from(oauthAccount)
-          .where(eq(oauthAccount.id, context.oauthUser.id))
-          .get();
+        const accountRow =
+          context.oauthUser.id > 0
+            ? db
+                .select({ id: oauthAccount.id, email: oauthAccount.email })
+                .from(oauthAccount)
+                .where(
+                  and(
+                    eq(oauthAccount.id, context.oauthUser.id),
+                    eq(oauthAccount.provider, context.oauthUser.provider),
+                    eq(
+                      oauthAccount.providerUserId,
+                      context.oauthUser.providerUserId,
+                    ),
+                  ),
+                )
+                .get()
+            : undefined;
         if (accountRow) {
           oauthAccountId = accountRow.id;
           authorEmail = accountRow.email || input.authorEmail;

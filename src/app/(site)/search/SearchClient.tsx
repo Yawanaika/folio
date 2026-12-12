@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { SearchResult } from "@/server/modules/search/contracts";
-import { formatEditorialDate, postHref } from "../_components/format";
+import { formatEditorialDate, hostnameOf, postHref } from "../_components/format";
 
 type SearchFilterKind = "" | "article" | "bookmark";
 
@@ -13,44 +13,53 @@ const KIND_TABS: Array<{ key: SearchFilterKind; label: string }> = [
   { key: "bookmark", label: "书签" },
 ];
 
-function hostnameOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return url;
-  }
-}
-
 export function SearchClient({ initialQuery }: { initialQuery: string }) {
   const [query, setQuery] = useState(initialQuery);
   const [kind, setKind] = useState<SearchFilterKind>("");
   const [result, setResult] = useState<SearchResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const runSearch = useCallback(
     async (term: string, filterKind: SearchFilterKind) => {
+      abortRef.current?.abort();
       const cleaned = term.trim();
       if (!cleaned) {
+        abortRef.current = null;
+        setLoading(false);
+        setError(null);
         setResult(null);
         return;
       }
 
+      const controller = new AbortController();
+      abortRef.current = controller;
       setLoading(true);
       setError(null);
       try {
         const params = new URLSearchParams({ q: cleaned, limit: "30" });
         if (filterKind) params.set("kind", filterKind);
-        const res = await fetch(`/api/search?${params.toString()}`);
+        const res = await fetch(`/api/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
         if (!res.ok) {
           throw new Error("搜索服务暂时不可用");
         }
         const data = (await res.json()) as SearchResult;
-        setResult(data);
+        if (!controller.signal.aborted) {
+          setResult(data);
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "搜索失败");
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "搜索失败");
+        }
       } finally {
-        setLoading(false);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setLoading(false);
+        }
       }
     },
     [],
@@ -59,23 +68,30 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
   useEffect(() => {
     const cleaned = initialQuery.trim();
     if (!cleaned) return;
-    let cancelled = false;
+    const controller = new AbortController();
+    abortRef.current = controller;
     const params = new URLSearchParams({ q: cleaned, limit: "30" });
-    void fetch(`/api/search?${params.toString()}`)
+    void fetch(`/api/search?${params.toString()}`, {
+      signal: controller.signal,
+    })
       .then((res) => {
         if (!res.ok) throw new Error("搜索服务暂时不可用");
         return res.json() as Promise<SearchResult>;
       })
       .then((data) => {
-        if (!cancelled) setResult(data);
+        if (!controller.signal.aborted) setResult(data);
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : "搜索失败");
         }
       });
     return () => {
-      cancelled = true;
+      controller.abort();
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
     };
   }, [initialQuery]);
 

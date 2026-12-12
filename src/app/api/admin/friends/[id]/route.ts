@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { positiveIntParam } from "@/server/http/params";
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
@@ -12,8 +12,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const idParam = z.coerce.number().int().min(1);
-
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -24,7 +22,7 @@ export async function PATCH(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       const input = await parseJsonBody(request, updateFriendInput);
       const updated = getFriendsService().update(id, input);
       revalidateFriends();
@@ -44,7 +42,7 @@ export async function DELETE(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       getFriendsService().delete(id);
       revalidateFriends();
       return { ok: true, id };

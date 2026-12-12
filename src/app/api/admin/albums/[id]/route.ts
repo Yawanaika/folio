@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { positiveIntParam } from "@/server/http/params";
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
@@ -9,8 +9,6 @@ import { getAlbumsService, updateAlbumInput } from "@/server/modules/albums";
 
 export const dynamic = "force-dynamic";
 
-const idParam = z.coerce.number().int().min(1);
-
 export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -18,7 +16,7 @@ export async function GET(
   return handle(
     async () => {
       await requireAdmin();
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       return getAlbumsService().getAdminAlbumById(id);
     },
     { request },
@@ -35,7 +33,7 @@ export async function PATCH(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       const input = await parseJsonBody(request, updateAlbumInput);
       const updated = getAlbumsService().updateAlbum(id, input);
       revalidatePhotos();
@@ -55,7 +53,7 @@ export async function DELETE(
       assertWritable();
       await requireAdmin();
 
-      const id = idParam.parse((await context.params).id);
+      const id = positiveIntParam.parse((await context.params).id);
       getAlbumsService().deleteAlbum(id);
       revalidatePhotos();
       return { ok: true, id };

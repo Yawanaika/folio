@@ -15,6 +15,7 @@ import {
   type NavTabItem,
 } from "@/server/modules/settings/contracts";
 import { CommandPalette } from "./CommandPalette";
+import { isExternalHref } from "./format";
 
 interface ViewTransitionLike {
   ready: Promise<void>;
@@ -32,7 +33,7 @@ interface ExternalLinkGroup {
 type DropdownKey = "collection" | "external";
 
 function isTabActive(pathname: string, href: string): boolean {
-  if (href.startsWith("http://") || href.startsWith("https://")) return false;
+  if (isExternalHref(href)) return false;
   if (
     href === "/posts" &&
     (pathname === "/archive" ||
@@ -453,9 +454,7 @@ export function SiteHeader({
           {headerItems.map((entry) => {
             if (entry.kind === "link") {
               const item = entry.tab;
-              const isExternal =
-                item.href.startsWith("http://") ||
-                item.href.startsWith("https://");
+              const isExternal = isExternalHref(item.href);
               const active = isTabActive(pathname, item.href);
 
               if (isExternal) {
@@ -531,9 +530,7 @@ export function SiteHeader({
                     >
                       <div className="site-nav-dropdown-list">
                         {entry.tabs.map((item) => {
-                          const isExternal =
-                            item.href.startsWith("http://") ||
-                            item.href.startsWith("https://");
+                          const isExternal = isExternalHref(item.href);
                           const active = isTabActive(pathname, item.href);
 
                           if (isExternal) {

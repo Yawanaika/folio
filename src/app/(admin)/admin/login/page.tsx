@@ -3,29 +3,11 @@ import { redirect } from "next/navigation";
 import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { getAdminSession } from "@/server/auth/guard";
 import { getOAuthService, type OAuthPublicProviderInfo } from "@/server/modules/oauth";
-import { getSettingsService } from "@/server/modules/settings";
-import {
-  DEFAULT_HERO_SIGNATURE,
-  type HeroSignatureConfig,
-} from "@/server/modules/settings/contracts";
+import { loadAdminBrand } from "../_lib/brand-server";
+import { resolveAdminBrandStrokeWidth } from "../_lib/constants";
 import { LoginForm } from "./LoginForm";
 
 export const dynamic = "force-dynamic";
-
-function loadAdminBrand(): { title: string; signature: HeroSignatureConfig } {
-  try {
-    const settings = getSettingsService().getPublic();
-    return {
-      title: settings.title,
-      signature: settings.hero.signature,
-    };
-  } catch {
-    return {
-      title: "Folio",
-      signature: DEFAULT_HERO_SIGNATURE,
-    };
-  }
-}
 
 function loadEnabledOAuthProviders(): OAuthPublicProviderInfo[] {
   try {
@@ -51,8 +33,8 @@ export default async function AdminLoginPage({
 
   const brand = loadAdminBrand();
   const enabledProviders = loadEnabledOAuthProviders();
-  const brandStrokeWidth = Number(
-    Math.max(brand.signature.strokeWidth, 3.6).toFixed(2),
+  const brandStrokeWidth = resolveAdminBrandStrokeWidth(
+    brand.signature.strokeWidth,
   );
 
   return (

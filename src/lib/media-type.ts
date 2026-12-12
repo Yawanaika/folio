@@ -61,7 +61,7 @@ export function isVideoMedia(input: {
  * browser requests the clean media URL.
  */
 export function stripVideoHintHash(rawUrl: string): string {
-  return rawUrl.replace(/#video$/i, "");
+  return rawUrl.replace(/#video(?:&.*)?$/i, "");
 }
 
 export function buildMediaMarkdown(

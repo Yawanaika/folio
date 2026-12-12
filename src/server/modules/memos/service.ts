@@ -1,5 +1,5 @@
 import "server-only";
-import { and, count, desc, eq, gte, like } from "drizzle-orm";
+import { and, count, desc, eq, gte } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { memo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -23,8 +23,10 @@ function parseMemoTags(rawTags: string, content: string): string[] {
 }
 
 export function createMemosService(db: AppDatabase) {
-  function toDto(row: typeof memo.$inferSelect): MemoDto {
-    const rw = createPublicMediaRewriter(db);
+  function toDto(
+    row: typeof memo.$inferSelect,
+    rw = createPublicMediaRewriter(db),
+  ): MemoDto {
     const images = (Array.isArray(row.imagesJson) ? row.imagesJson : []).map(
       (url) => rw(url),
     );
@@ -69,6 +71,7 @@ export function createMemosService(db: AppDatabase) {
       const totalRow = db.select({ total: count() }).from(memo).get();
       const total = totalRow?.total ?? 0;
 
+      const rw = createPublicMediaRewriter(db);
       const items = db
         .select()
         .from(memo)
@@ -76,7 +79,7 @@ export function createMemosService(db: AppDatabase) {
         .limit(size)
         .offset((page - 1) * size)
         .all()
-        .map(toDto);
+        .map((row) => toDto(row, rw));
 
       return {
         items,
@@ -98,36 +101,23 @@ export function createMemosService(db: AppDatabase) {
       const cleanTag = params.tag?.replace(/^#+/, "").trim();
       const tags = collectPublicTags();
 
+      const rw = createPublicMediaRewriter(db);
+
       if (cleanTag) {
-        const allPublic = db
+        const matchedRows = db
           .select()
           .from(memo)
-          .where(
-            and(
-              eq(memo.isPublic, true),
-              like(memo.tags, `%${cleanTag}%`),
-            ),
-          )
+          .where(eq(memo.isPublic, true))
           .orderBy(desc(memo.isPinned), desc(memo.createdAt))
           .all()
-          .map(toDto);
+          .filter((row) =>
+            parseMemoTags(row.tags, row.content).includes(cleanTag),
+          );
 
-        // Also match inline #tag in content accurately
-        const matched = allPublic.filter((m) => m.tagList.includes(cleanTag));
-        const fallbackAll =
-          matched.length > 0
-            ? matched
-            : db
-                .select()
-                .from(memo)
-                .where(eq(memo.isPublic, true))
-                .orderBy(desc(memo.isPinned), desc(memo.createdAt))
-                .all()
-                .map(toDto)
-                .filter((m) => m.tagList.includes(cleanTag));
-
-        const total = fallbackAll.length;
-        const sliced = fallbackAll.slice((page - 1) * size, page * size);
+        const total = matchedRows.length;
+        const sliced = matchedRows
+          .slice((page - 1) * size, page * size)
+          .map((row) => toDto(row, rw));
         return {
           items: sliced,
           total,
@@ -153,7 +143,7 @@ export function createMemosService(db: AppDatabase) {
         .limit(size)
         .offset((page - 1) * size)
         .all()
-        .map(toDto);
+        .map((row) => toDto(row, rw));
 
       return {
         items,

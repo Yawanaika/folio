@@ -2,7 +2,8 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { ImagePlus, Pencil, Plus, Save, Star, Trash2, X } from "lucide-react";
-import { adminApi, ApiClientError } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
+import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import {
   PROJECT_STATUSES,
@@ -10,6 +11,10 @@ import {
   type ProjectDto,
   type ProjectStatus,
 } from "@/server/modules/projects/contracts";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 export function ProjectsAdminClient({
   initialItems,
@@ -36,10 +41,7 @@ export function ProjectsAdminClient({
 
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   async function refresh() {
     const res = await adminApi.get<{ items: ProjectDto[] }>(
@@ -97,7 +99,7 @@ export function ProjectsAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "上传失败",
+        text: getApiErrorMessage(err, "上传失败"),
       });
     } finally {
       setUploading(false);
@@ -139,12 +141,10 @@ export function ProjectsAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text:
-          err instanceof ApiClientError
-            ? err.message
-            : editingId !== null
-              ? "更新项目失败"
-              : "添加项目失败",
+        text: getApiErrorMessage(
+          err,
+          editingId !== null ? "更新项目失败" : "添加项目失败",
+        ),
       });
     } finally {
       setBusy(false);
@@ -161,7 +161,7 @@ export function ProjectsAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "更新失败",
+        text: getApiErrorMessage(err, "更新失败"),
       });
     }
   }
@@ -176,7 +176,7 @@ export function ProjectsAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "更新失败",
+        text: getApiErrorMessage(err, "更新失败"),
       });
     }
   }
@@ -192,7 +192,7 @@ export function ProjectsAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除失败",
+        text: getApiErrorMessage(err, "删除失败"),
       });
     }
   }
@@ -208,13 +208,7 @@ export function ProjectsAdminClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <section className="admin-card" style={{ marginBottom: 20 }}>
         <h2 className="admin-card-title">
@@ -354,7 +348,7 @@ export function ProjectsAdminClient({
               <input
                 ref={coverRef}
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                accept={IMAGE_ACCEPT_ATTR}
                 hidden
                 onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -520,7 +514,6 @@ export function ProjectsAdminClient({
                       >
                         <span
                           className={`admin-badge ${item.isFeatured ? "admin-badge-published" : ""}`}
-                          style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
                         >
                           <Star size={11} />
                           <span>{item.isFeatured ? "精选" : "常规"}</span>

@@ -74,8 +74,6 @@ export const commentModerationSettingsSchema = z.object({
 });
 
 export type CreateCommentInput = z.infer<typeof createCommentInput>;
-export type AdminReplyCommentInput = z.infer<typeof adminReplyCommentInput>;
-export type UpdateCommentStatusInput = z.infer<typeof updateCommentStatusInput>;
 export type CommentModerationSettings = z.infer<
   typeof commentModerationSettingsSchema
 >;

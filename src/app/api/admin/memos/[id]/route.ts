@@ -1,21 +1,13 @@
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
-import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
+import { parsePositiveIntId } from "@/server/http/params";
 import { revalidateMemos } from "@/server/http/revalidate";
 import { assertWritable } from "@/server/http/write-guard";
 import { getMemosService, updateMemoInput } from "@/server/modules/memos";
 
 export const dynamic = "force-dynamic";
-
-function parseId(raw: string): number {
-  const id = Number(raw);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw errors.badRequest("无效的碎碎念 ID");
-  }
-  return id;
-}
 
 export async function PATCH(
   request: Request,
@@ -29,7 +21,7 @@ export async function PATCH(
 
       const { id } = await context.params;
       const input = await parseJsonBody(request, updateMemoInput);
-      const updated = getMemosService().update(parseId(id), input);
+      const updated = getMemosService().update(parsePositiveIntId(id, "无效的碎碎念 ID"), input);
       revalidateMemos();
       return updated;
     },
@@ -48,7 +40,7 @@ export async function DELETE(
       await requireAdmin();
 
       const { id } = await context.params;
-      getMemosService().delete(parseId(id));
+      getMemosService().delete(parsePositiveIntId(id, "无效的碎碎念 ID"));
       revalidateMemos();
       return { deleted: true };
     },

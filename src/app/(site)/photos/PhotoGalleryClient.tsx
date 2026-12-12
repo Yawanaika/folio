@@ -38,6 +38,7 @@ export function PhotoGalleryClient({
           target.isContentEditable);
       if (event.key === "Escape") {
         setLightboxIndex(null);
+        setShowComments(false);
       } else if (!isTyping && event.key === "ArrowRight") {
         setLightboxIndex((prev) =>
           prev === null ? null : (prev + 1) % visiblePhotos.length,
@@ -149,7 +150,10 @@ export function PhotoGalleryClient({
           role="dialog"
           aria-modal="true"
           aria-label={activePhoto.title || "照片大图预览"}
-          onClick={() => setLightboxIndex(null)}
+          onClick={() => {
+            setLightboxIndex(null);
+            setShowComments(false);
+          }}
         >
           <div
             className="lightbox-sheet"

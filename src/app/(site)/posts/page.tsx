@@ -4,7 +4,11 @@ import type { CSSProperties } from "react";
 import { getPostsService } from "@/server/modules/posts";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
-import { formatEditorialDate, postHref } from "../_components/format";
+import {
+  buildPagedHref,
+  formatEditorialDate,
+  postHref,
+} from "../_components/format";
 import { PostsPageHeader } from "../_components/PostsPageHeader";
 
 export const dynamic = "force-dynamic";
@@ -37,11 +41,7 @@ export default async function PostsIndexPage({
   });
 
   function buildPageHref(nextPage: number): string {
-    const q = new URLSearchParams();
-    if (activeCategory) q.set("category", activeCategory);
-    if (nextPage > 1) q.set("page", String(nextPage));
-    const qs = q.toString();
-    return qs ? `/posts?${qs}` : "/posts";
+    return buildPagedHref("/posts", nextPage, { category: activeCategory });
   }
 
   return (

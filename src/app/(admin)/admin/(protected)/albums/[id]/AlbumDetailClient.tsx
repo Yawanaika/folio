@@ -11,9 +11,13 @@ import {
   Trash2,
   UploadCloud,
 } from "lucide-react";
-import { adminApi, ApiClientError } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import { isVideoMedia, MEDIA_ACCEPT_ATTR } from "@/lib/media-type";
 import type { AlbumDto, PhotoDto } from "@/server/modules/albums/contracts";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../../_components/AdminNoticeBanner";
 
 interface AlbumDetailClientProps {
   initialAlbum: AlbumDto;
@@ -38,10 +42,7 @@ export function AlbumDetailClient({
   const [photoTakenAt, setPhotoTakenAt] = useState("");
   const [adding, setAdding] = useState(false);
 
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   async function refresh() {
     const res = await adminApi.get<{ album: AlbumDto; photos: PhotoDto[] }>(
@@ -69,10 +70,16 @@ export function AlbumDetailClient({
       await refresh();
       setNotice({ type: "ok", text: `成功上传 ${okCount} 份影像至本相册` });
     } catch (err) {
-      if (okCount > 0) await refresh();
+      if (okCount > 0) {
+        try {
+          await refresh();
+        } catch {
+          // Keep original upload error below
+        }
+      }
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "影像上传失败",
+        text: getApiErrorMessage(err, "影像上传失败"),
       });
     } finally {
       setUploading(false);
@@ -103,7 +110,7 @@ export function AlbumDetailClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "添加照片失败",
+        text: getApiErrorMessage(err, "添加照片失败"),
       });
     } finally {
       setAdding(false);
@@ -119,7 +126,7 @@ export function AlbumDetailClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "设置封面失败",
+        text: getApiErrorMessage(err, "设置封面失败"),
       });
     }
   }
@@ -136,7 +143,7 @@ export function AlbumDetailClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "移除失败",
+        text: getApiErrorMessage(err, "移除失败"),
       });
     }
   }
@@ -160,13 +167,7 @@ export function AlbumDetailClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       {/* Direct upload to ImgBed */}
       <div

@@ -9,16 +9,7 @@ import {
 } from "@/server/modules/projects/contracts";
 
 function statusClassName(status: ProjectStatus): string {
-  switch (status) {
-    case "active":
-      return "project-status is-active";
-    case "building":
-      return "project-status is-building";
-    case "maintaining":
-      return "project-status is-maintaining";
-    case "archived":
-      return "project-status is-archived";
-  }
+  return `project-status is-${status}`;
 }
 
 function ProjectActions({ item }: { item: ProjectDto }) {

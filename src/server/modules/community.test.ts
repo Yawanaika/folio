@@ -335,6 +335,24 @@ describe("bookmarks, multi-playlist music, memos, now, and comments modules", ()
 
       comments.delete(memoCmt.comment.id);
       expect(memos.getById(m1.id)?.commentCount).toBe(1);
+
+      // Tag filter matches both field-tagged and legacy inline-#tag-only memos
+      const taggedField = memos.create({
+        content: "字段标签记录",
+        images: [],
+        tags: "reading",
+        mood: "",
+        isPinned: false,
+        isPublic: true,
+      });
+      sqlite
+        .prepare(
+          "INSERT INTO memo (content, images_json, tags, mood, is_pinned, is_public, likes, comment_count, created_at, updated_at) VALUES (?, '[]', '', '', 0, 1, 0, 0, ?, ?)",
+        )
+        .run("行内标签 #reading 补充", Date.now(), Date.now());
+      const readingList = memos.listPublic({ tag: "reading", page: 1, size: 10 });
+      expect(readingList.total).toBe(2);
+      expect(readingList.items.some((m) => m.id === taggedField.id)).toBe(true);
     } finally {
       sqlite.close();
     }

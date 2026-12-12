@@ -17,7 +17,7 @@ import type {
   HeroSocialItem,
   HomeHeroConfig,
 } from "@/server/modules/settings/contracts";
-import { copyTextToClipboard } from "./clipboard";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { useOptionalMusicPlayer } from "./MusicPlayerContext";
 
 export interface HomeHeroProps {
@@ -195,7 +195,6 @@ export function HomeHero({
       const shellHeight = shell.offsetHeight;
       const compactHeight = compact.offsetHeight;
       const range = Math.max(1, shellHeight - compactHeight);
-      rangeRef.current = range;
 
       const y = Math.max(0, Math.min(window.scrollY, range));
       const prev = lastSyncRef.current;
@@ -482,11 +481,9 @@ export function HomeHero({
                             <span className="home-hero-audio-label">
                               {musicPlayer.loading
                                 ? "装入唱片中…"
-                                : musicPlayer.playing && musicPlayer.currentSong
+                                : musicPlayer.currentSong
                                   ? musicPlayer.currentSong.title
-                                  : musicPlayer.currentSong
-                                    ? musicPlayer.currentSong.title
-                                    : music.playlistTitle || "放点书房音乐"}
+                                  : music.playlistTitle || "放点书房音乐"}
                             </span>
                             <span className="home-hero-audio-sub">
                               {musicPlayer.playing

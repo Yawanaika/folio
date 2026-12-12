@@ -6,7 +6,7 @@ import {
   NAV_TAB_ICON_LABELS,
   NavTabIconSvg,
 } from "@/components/NavTabIconSvg";
-import { adminApi, ApiClientError } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import type {
   ExternalLinkDto,
   ExternalLinksMenuConfig,
@@ -15,6 +15,10 @@ import {
   NAV_TAB_ICONS,
   type NavTabIcon,
 } from "@/server/modules/settings/contracts";
+import {
+  AdminNoticeBanner,
+  type AdminNotice,
+} from "../../_components/AdminNoticeBanner";
 
 interface ExternalLinksAdminClientProps {
   initialConfig: ExternalLinksMenuConfig;
@@ -44,19 +48,13 @@ export function ExternalLinksAdminClient({
   const [isVisible, setIsVisible] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  const [notice, setNotice] = useState<{
-    type: "ok" | "error";
-    text: string;
-  } | null>(null);
+  const [notice, setNotice] = useState<AdminNotice>(null);
 
   async function refresh() {
     const res = await adminApi.get<{
       config: ExternalLinksMenuConfig;
       items: ExternalLinkDto[];
     }>("/api/admin/external-links");
-    setMenuEnabled(res.config.enabled);
-    setMenuLabel(res.config.label);
-    setMenuIcon(res.config.icon);
     setItems(res.items);
   }
 
@@ -100,7 +98,7 @@ export function ExternalLinksAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "保存配置失败",
+        text: getApiErrorMessage(err, "保存配置失败"),
       });
     } finally {
       setSavingConfig(false);
@@ -137,12 +135,10 @@ export function ExternalLinksAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text:
-          err instanceof ApiClientError
-            ? err.message
-            : editingId !== null
-              ? "更新外链失败"
-              : "添加外链失败",
+        text: getApiErrorMessage(
+          err,
+          editingId !== null ? "更新外链失败" : "添加外链失败",
+        ),
       });
     } finally {
       setBusy(false);
@@ -159,7 +155,7 @@ export function ExternalLinksAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "更新状态失败",
+        text: getApiErrorMessage(err, "更新状态失败"),
       });
     }
   }
@@ -175,7 +171,7 @@ export function ExternalLinksAdminClient({
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof ApiClientError ? err.message : "删除失败",
+        text: getApiErrorMessage(err, "删除失败"),
       });
     }
   }
@@ -193,13 +189,7 @@ export function ExternalLinksAdminClient({
         </div>
       </header>
 
-      {notice ? (
-        <div
-          className={`admin-banner ${notice.type === "error" ? "admin-banner-error" : "admin-banner-ok"}`}
-        >
-          <span>{notice.text}</span>
-        </div>
-      ) : null}
+      <AdminNoticeBanner notice={notice} />
 
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         {/* Dropdown Navigation Entry Config */}
