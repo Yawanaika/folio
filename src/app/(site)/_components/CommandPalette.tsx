@@ -78,12 +78,23 @@ function hitToOption(hit: SearchHit): PaletteOption {
   };
 }
 
-export function CommandPalette({
-  open,
+interface SearchState {
+  query: string;
+  hits: SearchHit[];
+  total: number;
+}
+
+const EMPTY_SEARCH: SearchState = {
+  query: "",
+  hits: [],
+  total: 0,
+};
+
+function CommandPaletteDialog({
   onClose,
   navTabs,
   onToggleTheme,
-}: CommandPaletteProps) {
+}: Omit<CommandPaletteProps, "open">) {
   const router = useRouter();
   const pathname = usePathname();
   const musicPlayer = useOptionalMusicPlayer();
@@ -91,20 +102,21 @@ export function CommandPalette({
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<SearchHit[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [searchState, setSearchState] = useState<SearchState>(EMPTY_SEARCH);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  // Reset state and focus input when opened
-  useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setHits([]);
-    setTotal(0);
-    setLoading(false);
-    setActiveIndex(0);
+  const cleanedQuery = query.trim();
+  const hasQuery = cleanedQuery.length > 0;
+  const searchMatched = hasQuery && searchState.query === cleanedQuery;
+  const hits = searchMatched ? searchState.hits : EMPTY_SEARCH.hits;
+  const total = searchMatched ? searchState.total : 0;
+  const loading = hasQuery && !searchMatched;
 
+  const isMusicPlaying = Boolean(musicPlayer?.playing);
+  const currentSongTitle = musicPlayer?.currentSong?.title ?? "";
+
+  // Focus input and lock background scroll while mounted
+  useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus();
     });
@@ -116,41 +128,35 @@ export function CommandPalette({
       window.cancelAnimationFrame(frame);
       document.body.style.overflow = prevOverflow;
     };
-  }, [open]);
+  }, []);
 
   // Debounced live search against /api/search
   useEffect(() => {
-    if (!open) return;
-    const cleaned = query.trim();
-    if (!cleaned) {
-      setHits([]);
-      setTotal(0);
-      setLoading(false);
-      setActiveIndex(0);
-      return;
-    }
+    if (!cleanedQuery) return;
 
     const controller = new AbortController();
-    setLoading(true);
-
     const timer = window.setTimeout(() => {
-      const params = new URLSearchParams({ q: cleaned, limit: "8" });
+      const params = new URLSearchParams({ q: cleanedQuery, limit: "8" });
       void fetch(`/api/search?${params.toString()}`, {
         signal: controller.signal,
       })
         .then((res) => (res.ok ? (res.json() as Promise<SearchResult>) : null))
         .then((data) => {
           if (controller.signal.aborted) return;
-          setHits(data?.items ?? []);
-          setTotal(data?.total ?? 0);
+          setSearchState({
+            query: cleanedQuery,
+            hits: data?.items ?? [],
+            total: data?.total ?? 0,
+          });
           setActiveIndex(0);
-          setLoading(false);
         })
         .catch(() => {
           if (controller.signal.aborted) return;
-          setHits([]);
-          setTotal(0);
-          setLoading(false);
+          setSearchState({
+            query: cleanedQuery,
+            hits: [],
+            total: 0,
+          });
         });
     }, 180);
 
@@ -158,19 +164,21 @@ export function CommandPalette({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [open, query]);
+  }, [cleanedQuery]);
 
   const options = useMemo<PaletteOption[]>(() => {
-    const cleaned = query.trim();
-    if (cleaned) {
+    if (cleanedQuery) {
       const hitItems = hits.map(hitToOption);
       return [
         ...hitItems,
         {
           id: "action-full-search",
           group: "action",
-          title: `在全文搜索页查看「${cleaned}」`,
-          subtitle: total > hits.length ? `共 ${total} 条匹配结果` : "按类型筛选并查看完整结果",
+          title: `在全文搜索页查看「${cleanedQuery}」`,
+          subtitle:
+            total > hits.length
+              ? `共 ${total} 条匹配结果`
+              : "按类型筛选并查看完整结果",
           badge: "搜索页",
           action: "full-search",
         },
@@ -216,10 +224,10 @@ export function CommandPalette({
       {
         id: "action-music",
         group: "action",
-        title: musicPlayer?.playing
-          ? `暂停书房唱片：${musicPlayer.currentSong?.title ?? "正在播放"}`
+        title: isMusicPlaying
+          ? `暂停书房唱片：${currentSongTitle || "正在播放"}`
           : "播放书房唱片音乐",
-        subtitle: musicPlayer?.playing
+        subtitle: isMusicPlaying
           ? "暂停当前背景音乐"
           : "唤起迷你黑胶播放器并开始播放书房歌单",
         badge: "音乐",
@@ -245,10 +253,13 @@ export function CommandPalette({
     );
 
     return quickNavs;
-  }, [hits, musicPlayer?.currentSong?.title, musicPlayer?.playing, navTabs, query, total]);
+  }, [cleanedQuery, currentSongTitle, hits, isMusicPlaying, navTabs, total]);
 
   const executeOption = useCallback(
-    (item: PaletteOption | undefined, origin?: { clientX: number; clientY: number }) => {
+    (
+      item: PaletteOption | undefined,
+      origin?: { clientX: number; clientY: number },
+    ) => {
       if (!item) return;
       if (item.group === "action" && item.action === "toggle-theme") {
         onClose();
@@ -289,9 +300,12 @@ export function CommandPalette({
         return;
       }
       if (item.group === "action" && item.action === "full-search") {
-        const cleaned = query.trim();
         onClose();
-        router.push(cleaned ? `/search?q=${encodeURIComponent(cleaned)}` : "/search");
+        router.push(
+          cleanedQuery
+            ? `/search?q=${encodeURIComponent(cleanedQuery)}`
+            : "/search",
+        );
         return;
       }
       if (item.href) {
@@ -303,17 +317,25 @@ export function CommandPalette({
         }
       }
     },
-    [musicPlayer, onClose, onToggleTheme, pathname, query, router],
+    [cleanedQuery, musicPlayer, onClose, onToggleTheme, pathname, router],
   );
 
   // Scroll highlighted option into view
   useEffect(() => {
-    if (!open || !listRef.current) return;
+    if (!listRef.current) return;
     const activeEl = listRef.current.querySelector<HTMLElement>(
       `[data-cmd-index="${activeIndex}"]`,
     );
     activeEl?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, open]);
+  }, [activeIndex]);
+
+  function onQueryChange(nextValue: string) {
+    setQuery(nextValue);
+    setActiveIndex(0);
+    if (!nextValue.trim()) {
+      setSearchState(EMPTY_SEARCH);
+    }
+  }
 
   function onInputKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
     if (e.key === "Escape") {
@@ -340,12 +362,6 @@ export function CommandPalette({
       executeOption(options[activeIndex]);
     }
   }
-
-  if (!open || typeof document === "undefined") {
-    return null;
-  }
-
-  const hasQuery = query.trim().length > 0;
 
   return createPortal(
     <div
@@ -378,7 +394,7 @@ export function CommandPalette({
             className="cmd-input"
             placeholder="检索文章、书签，或快速前往书房栏目…"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => onQueryChange(e.target.value)}
             onKeyDown={onInputKeyDown}
             aria-label="快捷检索与导航"
           />
@@ -467,5 +483,24 @@ export function CommandPalette({
       </div>
     </div>,
     document.querySelector(".site-root") ?? document.body,
+  );
+}
+
+export function CommandPalette({
+  open,
+  onClose,
+  navTabs,
+  onToggleTheme,
+}: CommandPaletteProps) {
+  if (!open || typeof document === "undefined") {
+    return null;
+  }
+
+  return (
+    <CommandPaletteDialog
+      onClose={onClose}
+      navTabs={navTabs}
+      onToggleTheme={onToggleTheme}
+    />
   );
 }
