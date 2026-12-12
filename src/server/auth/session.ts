@@ -6,7 +6,6 @@ import {
   ADMIN_JWT_ISSUER,
   ADMIN_SESSION_TTL_SECONDS,
   GITHUB_JWT_AUDIENCE,
-  GITHUB_SESSION_TTL_SECONDS,
   OAUTH_JWT_AUDIENCE,
   OAUTH_SESSION_TTL_SECONDS,
   OAUTH_STATE_JWT_AUDIENCE,
@@ -83,23 +82,6 @@ export async function verifyAdminToken(
   } catch {
     return null;
   }
-}
-
-export async function signGithubToken(payload: {
-  userId: number;
-  login: string;
-}): Promise<string> {
-  return new SignJWT({
-    login: payload.login,
-    role: "github",
-  })
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuer(ADMIN_JWT_ISSUER)
-    .setAudience(GITHUB_JWT_AUDIENCE)
-    .setSubject(String(payload.userId))
-    .setIssuedAt()
-    .setExpirationTime(`${GITHUB_SESSION_TTL_SECONDS}s`)
-    .sign(getAuthSecret());
 }
 
 export async function verifyGithubToken(

@@ -15,7 +15,6 @@ import {
   type OAuthProviderKey,
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
-import type { GithubPublicUser } from "@/server/modules/github-auth/contracts";
 import type { OAuthPublicUser } from "@/server/modules/oauth/contracts";
 import {
   commentModerationSettingsSchema,
@@ -206,23 +205,20 @@ export function createCommentsService(db: AppDatabase) {
         isAdmin?: boolean;
         adminName?: string;
         oauthUser?: OAuthPublicUser | null;
-        githubUser?: GithubPublicUser | null;
         requireOAuthAuth?: boolean;
-        requireGithubAuth?: boolean;
       },
     ): { comment: PublicCommentDto; status: CommentStatus } {
       const normalizedTargetId =
         input.targetType === "guestbook" ? 0 : input.targetId;
       assertTargetExists(input.targetType, normalizedTargetId);
 
-      // Resolve commenter identity: Unified OAuth user > Legacy GitHub user > Admin > Guest
+      // Resolve commenter identity: Unified OAuth user > Admin > Guest
       let authorName = "";
       let authorEmail = "";
       let authorUrl = "";
       let authorAvatar = "";
       let authorProvider: OAuthProviderKey | "" = "";
       let authorProfileUrl = "";
-      let githubUserId: number | null = null;
       let oauthAccountId: number | null = null;
 
       if (context.oauthUser) {
@@ -258,16 +254,6 @@ export function createCommentsService(db: AppDatabase) {
         } else {
           authorEmail = input.authorEmail;
         }
-      } else if (context.githubUser) {
-        authorName = (
-          context.githubUser.name ||
-          context.githubUser.login
-        ).slice(0, 40);
-        authorUrl = context.githubUser.profileUrl;
-        authorAvatar = context.githubUser.avatar;
-        authorProvider = "github";
-        authorProfileUrl = context.githubUser.profileUrl;
-        githubUserId = context.githubUser.id;
       } else if (context.isAdmin) {
         authorName = (
           input.authorName.trim() ||
@@ -279,9 +265,6 @@ export function createCommentsService(db: AppDatabase) {
       } else {
         if (context.requireOAuthAuth) {
           throw errors.unauthorized("请先使用第三方账号登录后再发表评论");
-        }
-        if (context.requireGithubAuth) {
-          throw errors.unauthorized("请先使用 GitHub 登录后再发表评论");
         }
         authorName = input.authorName.trim();
         if (!authorName) {
@@ -328,7 +311,6 @@ export function createCommentsService(db: AppDatabase) {
           targetType: input.targetType,
           targetId: normalizedTargetId,
           parentId,
-          githubUserId,
           oauthAccountId,
           authorProvider,
           authorProfileUrl,

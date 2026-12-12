@@ -3,9 +3,6 @@ import {
   ADMIN_COOKIE,
   ADMIN_SESSION_TTL_SECONDS,
   GITHUB_COOKIE,
-  GITHUB_SESSION_TTL_SECONDS,
-  GITHUB_STATE_COOKIE,
-  GITHUB_STATE_TTL_SECONDS,
   OAUTH_COOKIE,
   OAUTH_SESSION_TTL_SECONDS,
   OAUTH_STATE_COOKIE,
@@ -69,42 +66,12 @@ export function clearAdminCookieHeader(): string {
   });
 }
 
-export function buildGithubCookieHeader(token: string): string {
-  return serializeCookie(GITHUB_COOKIE, token, {
-    maxAge: GITHUB_SESSION_TTL_SECONDS,
-    httpOnly: true,
-    sameSite: "Lax",
-    path: "/",
-    secure: env.NODE_ENV === "production",
-  });
-}
-
 export function clearGithubCookieHeader(): string {
   return serializeCookie(GITHUB_COOKIE, "", {
     maxAge: 0,
     httpOnly: true,
     sameSite: "Lax",
     path: "/",
-    secure: env.NODE_ENV === "production",
-  });
-}
-
-export function buildGithubStateCookieHeader(state: string): string {
-  return serializeCookie(GITHUB_STATE_COOKIE, state, {
-    maxAge: GITHUB_STATE_TTL_SECONDS,
-    httpOnly: true,
-    sameSite: "Lax",
-    path: "/api/auth/github",
-    secure: env.NODE_ENV === "production",
-  });
-}
-
-export function clearGithubStateCookieHeader(): string {
-  return serializeCookie(GITHUB_STATE_COOKIE, "", {
-    maxAge: 0,
-    httpOnly: true,
-    sameSite: "Lax",
-    path: "/api/auth/github",
     secure: env.NODE_ENV === "production",
   });
 }
