@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { isVideoUrl, stripVideoHintHash } from "@/lib/media-type";
 import type { MemoDto, MemoListResult } from "@/server/modules/memos/contracts";
 import { CommentSection } from "../_components/CommentSection";
@@ -53,11 +54,16 @@ export function MemosTimelineClient({
 
   useEffect(() => {
     if (!previewImg) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setPreviewImg(null);
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
   }, [previewImg]);
 
   async function onToggleLike(memoItem: MemoDto) {
@@ -314,30 +320,33 @@ export function MemosTimelineClient({
         </nav>
       ) : null}
 
-      {previewImg ? (
-        <div
-          className="lightbox-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="图片预览"
-          onClick={() => setPreviewImg(null)}
-        >
-          <div
-            className="memo-img-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={previewImg} alt="动态配图预览" />
-            <button
-              type="button"
-              className="like-button"
+      {previewImg && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className="lightbox-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-label="图片预览"
               onClick={() => setPreviewImg(null)}
             >
-              关闭
-            </button>
-          </div>
-        </div>
-      ) : null}
+              <div
+                className="memo-img-modal"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={previewImg} alt="动态配图预览" />
+                <button
+                  type="button"
+                  className="like-button"
+                  onClick={() => setPreviewImg(null)}
+                >
+                  关闭
+                </button>
+              </div>
+            </div>,
+            document.querySelector(".site-root") ?? document.body,
+          )
+        : null}
     </div>
   );
 }
