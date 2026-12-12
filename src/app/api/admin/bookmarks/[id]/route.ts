@@ -7,6 +7,7 @@ import { revalidateBookmarks } from "@/server/http/revalidate";
 import { assertWritable } from "@/server/http/write-guard";
 import {
   getBookmarksService,
+  resolveBookmarkUpdateInput,
   updateBookmarkInput,
 } from "@/server/modules/bookmarks";
 
@@ -23,8 +24,12 @@ export async function PATCH(
       await requireAdmin();
 
       const { id } = await context.params;
-      const input = await parseJsonBody(request, updateBookmarkInput);
-      const updated = getBookmarksService().update(parsePositiveIntId(id, "无效的书签 ID"), input);
+      const bookmarkId = parsePositiveIntId(id, "无效的书签 ID");
+      const rawInput = await parseJsonBody(request, updateBookmarkInput);
+      const service = getBookmarksService();
+      const existing = service.getById(bookmarkId);
+      const input = await resolveBookmarkUpdateInput(existing, rawInput);
+      const updated = service.update(bookmarkId, input);
       revalidateBookmarks();
       return updated;
     },

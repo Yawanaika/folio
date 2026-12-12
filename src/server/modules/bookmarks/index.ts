@@ -7,4 +7,13 @@ export function getBookmarksService() {
 }
 
 export * from "./contracts";
+export {
+  decodeHtmlBuffer,
+  decodeHtmlEntities,
+  extractBookmarkMetadataFromHtml,
+  fallbackTitleFromUrl,
+  fetchBookmarkMetadata,
+  resolveBookmarkCreateInput,
+  resolveBookmarkUpdateInput,
+} from "./metadata";
 export { createBookmarksService } from "./service";

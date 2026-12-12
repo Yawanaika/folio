@@ -10,6 +10,7 @@ import type {
   CreateBookmarkInput,
   UpdateBookmarkInput,
 } from "./contracts";
+import { fallbackTitleFromUrl } from "./metadata";
 
 function splitTagList(raw: string): string[] {
   return [
@@ -91,12 +92,23 @@ export function createBookmarksService(db: AppDatabase) {
       }));
     },
 
+    getById(id: number): BookmarkDto {
+      const existing = db
+        .select()
+        .from(bookmark)
+        .where(eq(bookmark.id, id))
+        .get();
+      if (!existing) throw errors.notFound("书签不存在");
+      return toDto(existing);
+    },
+
     create(input: CreateBookmarkInput): BookmarkDto {
       const now = new Date();
+      const title = input.title.trim() || fallbackTitleFromUrl(input.url);
       const created = db
         .insert(bookmark)
         .values({
-          title: input.title,
+          title,
           url: input.url,
           description: input.description,
           category: input.category,
@@ -122,10 +134,16 @@ export function createBookmarksService(db: AppDatabase) {
         .get();
       if (!existing) throw errors.notFound("书签不存在");
 
+      const effectiveUrl = input.url ?? existing.url;
+      const resolvedTitle =
+        input.title !== undefined
+          ? input.title.trim() || fallbackTitleFromUrl(effectiveUrl)
+          : undefined;
+
       const updated = db
         .update(bookmark)
         .set({
-          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}),
           ...(input.url !== undefined ? { url: input.url } : {}),
           ...(input.description !== undefined
             ? { description: input.description }

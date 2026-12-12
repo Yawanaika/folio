@@ -28,7 +28,7 @@ const optionalIconSchema = z
   );
 
 export const createBookmarkInput = z.object({
-  title: z.string().trim().min(1, "书签标题不能为空").max(120),
+  title: z.string().trim().max(120).default(""),
   url: httpUrlSchema,
   description: z.string().trim().max(400).default(""),
   category: z.string().trim().min(1).max(40).default("常用"),
@@ -39,9 +39,24 @@ export const createBookmarkInput = z.object({
   isVisible: z.boolean().default(true),
 });
 
+export const bookmarkMetadataInput = z.object({
+  url: httpUrlSchema,
+});
+
+export type BookmarkMetadataInput = z.infer<typeof bookmarkMetadataInput>;
+
+export interface BookmarkMetadataDto {
+  url: string;
+  finalUrl: string;
+  title: string;
+  fallbackTitle: string;
+  icon: string;
+  fetched: boolean;
+}
+
 export const updateBookmarkInput = z
   .object({
-    title: z.string().trim().min(1).max(120).optional(),
+    title: z.string().trim().max(120).optional(),
     url: httpUrlSchema.optional(),
     description: z.string().trim().max(400).optional(),
     category: z.string().trim().min(1).max(40).optional(),

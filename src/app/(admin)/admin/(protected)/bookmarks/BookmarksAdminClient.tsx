@@ -1,15 +1,99 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
-import { ImagePlus, Plus, Star, Trash2 } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+} from "react";
+import {
+  ImagePlus,
+  Pencil,
+  Plus,
+  Save,
+  Sparkles,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
-import type { BookmarkDto } from "@/server/modules/bookmarks/contracts";
+import type {
+  BookmarkDto,
+  BookmarkMetadataDto,
+} from "@/server/modules/bookmarks/contracts";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
+
+function parseValidHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    if (!parsed.hostname) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function AdminBookmarkIcon({
+  icon,
+  title,
+  size = 28,
+}: {
+  icon: string;
+  title: string;
+  size?: number;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = Boolean(icon) && failedSrc !== icon;
+
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        borderRadius: 6,
+        border: "1px solid var(--border)",
+        background: "var(--surface-muted)",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        overflow: "hidden",
+        flexShrink: 0,
+        fontSize: Math.max(11, Math.round(size * 0.45)),
+        fontWeight: 600,
+        color: "var(--ink-secondary)",
+      }}
+    >
+      {showImage ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={icon}
+          alt=""
+          loading="lazy"
+          onError={() => setFailedSrc(icon)}
+          style={{
+            width: Math.round(size * 0.65),
+            height: Math.round(size * 0.65),
+            objectFit: "contain",
+          }}
+        />
+      ) : (
+        (title.trim().slice(0, 1) || "书").toUpperCase()
+      )}
+    </span>
+  );
+}
 
 export function BookmarksAdminClient({
   initialItems,
@@ -17,7 +101,16 @@ export function BookmarksAdminClient({
   initialItems: BookmarkDto[];
 }) {
   const iconRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const fetchSeqRef = useRef(0);
+  const lastAutoFetchedUrlRef = useRef("");
+  const titleRef = useRef("");
+  const iconValueRef = useRef("");
+  const autoFilledTitleRef = useRef("");
+  const autoFilledIconRef = useRef("");
+
   const [items, setItems] = useState<BookmarkDto[]>(initialItems);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [title, setTitle] = useState("");
   const [url, setUrl] = useState("");
   const [category, setCategory] = useState("开发工具");
@@ -26,15 +119,193 @@ export function BookmarksAdminClient({
   const [description, setDescription] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
   const [isFeatured, setIsFeatured] = useState(false);
+  const [isVisible, setIsVisible] = useState(true);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [fetchingMeta, setFetchingMeta] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
+
+  function updateTitle(next: string, fromAuto = false) {
+    titleRef.current = next;
+    autoFilledTitleRef.current = fromAuto ? next : "";
+    setTitle(next);
+  }
+
+  function updateIcon(next: string, fromAuto = false) {
+    iconValueRef.current = next;
+    autoFilledIconRef.current = fromAuto ? next : "";
+    setIcon(next);
+  }
+
+  function resetForm() {
+    fetchSeqRef.current += 1;
+    setFetchingMeta(false);
+    lastAutoFetchedUrlRef.current = "";
+    setEditingId(null);
+    updateTitle("", false);
+    setUrl("");
+    setCategory("开发工具");
+    setTags("");
+    updateIcon("", false);
+    setDescription("");
+    setSortOrder("0");
+    setIsFeatured(false);
+    setIsVisible(true);
+  }
+
+  function startEdit(item: BookmarkDto) {
+    fetchSeqRef.current += 1;
+    setFetchingMeta(false);
+    setNotice(null);
+    setEditingId(item.id);
+    setUrl(item.url);
+    lastAutoFetchedUrlRef.current = parseValidHttpUrl(item.url) ?? "";
+    updateTitle(item.title, false);
+    updateIcon(item.icon, false);
+    setCategory(item.category);
+    setTags(item.tags);
+    setDescription(item.description);
+    setSortOrder(String(item.sortOrder));
+    setIsFeatured(item.isFeatured);
+    setIsVisible(item.isVisible);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fetchSeqRef.current += 1;
+    };
+  }, []);
 
   async function refresh() {
     const res = await adminApi.get<{ items: BookmarkDto[] }>(
       "/api/admin/bookmarks",
     );
-    setItems(res.items);
+    if (mountedRef.current) {
+      setItems(res.items);
+    }
+  }
+
+  async function fetchMetadataForUrl(
+    targetUrl: string,
+    { manual }: { manual: boolean },
+  ) {
+    const normalized = parseValidHttpUrl(targetUrl);
+    if (!normalized) {
+      if (manual) {
+        setNotice({
+          type: "error",
+          text: "请先输入有效的 http(s):// 链接地址",
+        });
+      }
+      return;
+    }
+
+    const canFillTitleNow =
+      !titleRef.current.trim() ||
+      titleRef.current === autoFilledTitleRef.current;
+    const canFillIconNow =
+      !iconValueRef.current.trim() ||
+      iconValueRef.current === autoFilledIconRef.current;
+
+    if (!manual && !canFillTitleNow && !canFillIconNow) {
+      return;
+    }
+    if (!manual && lastAutoFetchedUrlRef.current === normalized) {
+      return;
+    }
+
+    const seq = ++fetchSeqRef.current;
+    lastAutoFetchedUrlRef.current = normalized;
+    setFetchingMeta(true);
+    if (manual) {
+      setNotice(null);
+    }
+
+    try {
+      const meta = await adminApi.post<BookmarkMetadataDto>(
+        "/api/admin/bookmarks/metadata",
+        { url: normalized },
+      );
+      if (!mountedRef.current || fetchSeqRef.current !== seq) return;
+
+      const titleIsAutoOrEmpty =
+        !titleRef.current.trim() ||
+        titleRef.current === autoFilledTitleRef.current;
+      const iconIsAutoOrEmpty =
+        !iconValueRef.current.trim() ||
+        iconValueRef.current === autoFilledIconRef.current;
+
+      let filledTitle = false;
+      let filledIcon = false;
+
+      if (titleIsAutoOrEmpty) {
+        if (meta.title) {
+          updateTitle(meta.title, true);
+          filledTitle = true;
+        } else if (autoFilledTitleRef.current) {
+          updateTitle("", false);
+        }
+      }
+
+      if (iconIsAutoOrEmpty) {
+        if (meta.icon) {
+          updateIcon(meta.icon, true);
+          filledIcon = true;
+        } else if (autoFilledIconRef.current) {
+          updateIcon("", false);
+        }
+      }
+
+      if (manual) {
+        if (filledTitle && filledIcon) {
+          setNotice({ type: "ok", text: "已自动获取书签名称与图标" });
+        } else if (filledTitle) {
+          setNotice({ type: "ok", text: "已自动获取书签名称" });
+        } else if (filledIcon) {
+          setNotice({ type: "ok", text: "已自动获取书签图标" });
+        } else if (meta.fetched) {
+          setNotice({
+            type: "ok",
+            text: "名称和图标均为手动填写，未覆盖；清空后可重新自动获取",
+          });
+        } else {
+          setNotice({
+            type: "error",
+            text: "未能从目标页面自动获取名称或图标，留空提交将默认使用域名作为名称",
+          });
+        }
+      }
+    } catch (err) {
+      if (!mountedRef.current || fetchSeqRef.current !== seq) return;
+      lastAutoFetchedUrlRef.current = "";
+      if (manual) {
+        setNotice({
+          type: "error",
+          text: getApiErrorMessage(err, "自动获取站点信息失败"),
+        });
+      }
+    } finally {
+      if (mountedRef.current && fetchSeqRef.current === seq) {
+        setFetchingMeta(false);
+      }
+    }
+  }
+
+  function onUrlPaste(e: ClipboardEvent<HTMLInputElement>) {
+    const pasted = e.clipboardData.getData("text");
+    const el = e.currentTarget;
+    const replacesAll =
+      el.value.trim() === "" ||
+      (el.selectionStart === 0 && el.selectionEnd === el.value.length);
+    if (!replacesAll) return;
+
+    const normalized = parseValidHttpUrl(pasted);
+    if (normalized) {
+      void fetchMetadataForUrl(normalized, { manual: false });
+    }
   }
 
   async function onUploadIcon(file: File) {
@@ -45,61 +316,98 @@ export function BookmarksAdminClient({
         "/api/admin/media/upload",
         file,
       );
-      setIcon(uploaded.url);
+      if (!mountedRef.current) return;
+      updateIcon(uploaded.url, false);
       setNotice({ type: "ok", text: "图标已上传至自建图床" });
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotice({
         type: "error",
         text: getApiErrorMessage(err, "上传失败"),
       });
     } finally {
-      setUploading(false);
+      if (mountedRef.current) {
+        setUploading(false);
+      }
     }
   }
 
-  async function onCreate(e: FormEvent) {
+  async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setNotice(null);
     setBusy(true);
+    fetchSeqRef.current += 1;
+    setFetchingMeta(false);
+
+    const payload = {
+      title,
+      url,
+      category: category.trim() || "常用",
+      tags,
+      icon,
+      description,
+      sortOrder: Number(sortOrder) || 0,
+      isFeatured,
+      isVisible,
+    };
+
     try {
-      await adminApi.post("/api/admin/bookmarks", {
-        title,
-        url,
-        category: category.trim() || "常用",
-        tags,
-        icon,
-        description,
-        sortOrder: Number(sortOrder) || 0,
-        isFeatured,
-        isVisible: true,
-      });
-      setTitle("");
-      setUrl("");
-      setTags("");
-      setIcon("");
-      setDescription("");
-      setSortOrder("0");
-      setIsFeatured(false);
-      await refresh();
-      setNotice({ type: "ok", text: "书签已添加并同步至全局搜索索引" });
+      if (editingId !== null) {
+        const updated = await adminApi.patch<BookmarkDto>(
+          `/api/admin/bookmarks/${editingId}`,
+          payload,
+        );
+        if (!mountedRef.current) return;
+        resetForm();
+        await refresh();
+        if (!mountedRef.current) return;
+        setNotice({
+          type: "ok",
+          text: `已更新书签「${updated.title}」并同步至全局搜索索引`,
+        });
+      } else {
+        const created = await adminApi.post<BookmarkDto>(
+          "/api/admin/bookmarks",
+          payload,
+        );
+        if (!mountedRef.current) return;
+        resetForm();
+        await refresh();
+        if (!mountedRef.current) return;
+        setNotice({
+          type: "ok",
+          text: `已添加书签「${created.title}」并同步至全局搜索索引`,
+        });
+      }
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotice({
         type: "error",
-        text: getApiErrorMessage(err, "添加书签失败"),
+        text: getApiErrorMessage(
+          err,
+          editingId !== null ? "更新书签失败" : "添加书签失败",
+        ),
       });
     } finally {
-      setBusy(false);
+      if (mountedRef.current) {
+        setBusy(false);
+      }
     }
   }
 
   async function onToggleFeatured(item: BookmarkDto) {
     setNotice(null);
     try {
+      const next = !item.isFeatured;
       await adminApi.patch(`/api/admin/bookmarks/${item.id}`, {
-        isFeatured: !item.isFeatured,
+        isFeatured: next,
       });
+      if (mountedRef.current && editingId === item.id) {
+        setIsFeatured(next);
+      }
       await refresh();
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotice({
         type: "error",
         text: getApiErrorMessage(err, "更新失败"),
@@ -110,11 +418,16 @@ export function BookmarksAdminClient({
   async function onToggleVisible(item: BookmarkDto) {
     setNotice(null);
     try {
+      const next = !item.isVisible;
       await adminApi.patch(`/api/admin/bookmarks/${item.id}`, {
-        isVisible: !item.isVisible,
+        isVisible: next,
       });
+      if (mountedRef.current && editingId === item.id) {
+        setIsVisible(next);
+      }
       await refresh();
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotice({
         type: "error",
         text: getApiErrorMessage(err, "更新失败"),
@@ -127,15 +440,23 @@ export function BookmarksAdminClient({
     setNotice(null);
     try {
       await adminApi.delete(`/api/admin/bookmarks/${item.id}`);
+      if (!mountedRef.current) return;
+      if (editingId === item.id) {
+        resetForm();
+      }
       await refresh();
+      if (!mountedRef.current) return;
       setNotice({ type: "ok", text: `已删除书签「${item.title}」` });
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotice({
         type: "error",
         text: getApiErrorMessage(err, "删除失败"),
       });
     }
   }
+
+  const hasValidUrl = parseValidHttpUrl(url) !== null;
 
   return (
     <div>
@@ -151,26 +472,53 @@ export function BookmarksAdminClient({
       <AdminNoticeBanner notice={notice} />
 
       <section className="admin-card" style={{ marginBottom: 20 }}>
-        <h2 className="admin-card-title">新增书签</h2>
-        <form onSubmit={onCreate} className="admin-form-grid-2">
-          <div className="admin-field">
-            <label className="admin-label">书签标题</label>
-            <input
-              className="admin-input"
-              required
-              placeholder="如：SQLite FTS5 官方文档"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
+        <h2 className="admin-card-title">
+          <span>
+            {editingId !== null ? `编辑书签 #${editingId}` : "新增书签"}
+          </span>
+          {editingId !== null ? (
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              onClick={resetForm}
+            >
+              <X size={12} />
+              <span>取消编辑</span>
+            </button>
+          ) : null}
+        </h2>
+        <form onSubmit={onSubmit} className="admin-form-grid-2">
           <div className="admin-field">
             <label className="admin-label">链接地址</label>
+            <div style={{ display: "flex", gap: 6 }}>
+              <input
+                className="admin-input admin-mono"
+                required
+                placeholder="https://..."
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                onBlur={() => void fetchMetadataForUrl(url, { manual: false })}
+                onPaste={onUrlPaste}
+              />
+              <button
+                type="button"
+                className="admin-btn admin-nowrap"
+                disabled={fetchingMeta || !hasValidUrl}
+                onClick={() => void fetchMetadataForUrl(url, { manual: true })}
+                title="自动获取未手动填写的名称与图标"
+              >
+                <Sparkles size={14} />
+                <span>{fetchingMeta ? "获取中…" : "自动获取"}</span>
+              </button>
+            </div>
+          </div>
+          <div className="admin-field">
+            <label className="admin-label">书签名称（留空自动获取）</label>
             <input
-              className="admin-input admin-mono"
-              required
-              placeholder="https://..."
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
+              className="admin-input"
+              placeholder="留空将自动获取网页标题"
+              value={title}
+              onChange={(e) => updateTitle(e.target.value, false)}
             />
           </div>
           <div className="admin-field">
@@ -192,17 +540,24 @@ export function BookmarksAdminClient({
             />
           </div>
           <div className="admin-field">
-            <label className="admin-label">图标 URL（可选）</label>
-            <div style={{ display: "flex", gap: 6 }}>
+            <label className="admin-label">图标 URL（留空自动获取）</label>
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              {icon.trim() ? (
+                <AdminBookmarkIcon
+                  icon={icon.trim()}
+                  title={title || url}
+                  size={34}
+                />
+              ) : null}
               <input
                 className="admin-input admin-mono"
-                placeholder="https://..."
+                placeholder="留空将自动获取网站图标"
                 value={icon}
-                onChange={(e) => setIcon(e.target.value)}
+                onChange={(e) => updateIcon(e.target.value, false)}
               />
               <button
                 type="button"
-                className="admin-btn"
+                className="admin-btn admin-nowrap"
                 disabled={uploading}
                 onClick={() => iconRef.current?.click()}
               >
@@ -240,7 +595,10 @@ export function BookmarksAdminClient({
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
-          <div className="admin-form-span-2">
+          <div
+            className="admin-form-span-2"
+            style={{ display: "flex", flexWrap: "wrap", gap: 18 }}
+          >
             <label className="admin-checkbox">
               <input
                 type="checkbox"
@@ -249,16 +607,46 @@ export function BookmarksAdminClient({
               />
               <span>设为精选书签（优先置顶展示）</span>
             </label>
+            <label className="admin-checkbox">
+              <input
+                type="checkbox"
+                checked={isVisible}
+                onChange={(e) => setIsVisible(e.target.checked)}
+              />
+              <span>在前台公开显示</span>
+            </label>
           </div>
-          <div className="admin-form-span-2">
+          <div
+            className="admin-form-span-2"
+            style={{ display: "flex", gap: 8, alignItems: "center" }}
+          >
             <button
               type="submit"
               className="admin-btn admin-btn-primary"
               disabled={busy}
             >
-              <Plus size={14} />
-              <span>{busy ? "添加中…" : "添加书签"}</span>
+              {editingId !== null ? <Save size={14} /> : <Plus size={14} />}
+              <span>
+                {busy
+                  ? editingId !== null
+                    ? "保存中…"
+                    : "添加中…"
+                  : editingId !== null
+                    ? "保存修改"
+                    : "添加书签"}
+              </span>
             </button>
+            {editingId !== null ? (
+              <button
+                type="button"
+                className="admin-btn"
+                disabled={busy}
+                onClick={resetForm}
+              >
+                <X size={14} />
+                <span>取消编辑</span>
+              </button>
+            ) : null}
           </div>
         </form>
       </section>
@@ -284,16 +672,45 @@ export function BookmarksAdminClient({
                 {items.map((item) => (
                   <tr key={item.id}>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{item.title}</div>
                       <div
-                        className="admin-mono"
-                        style={{ fontSize: 11, color: "var(--ink-muted)" }}
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: 10,
+                        }}
                       >
-                        {item.url}
+                        <AdminBookmarkIcon
+                          icon={item.icon}
+                          title={item.title}
+                          size={28}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontWeight: 600,
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                            }}
+                          >
+                            <span>{item.title}</span>
+                            {editingId === item.id ? (
+                              <span className="admin-badge admin-badge-ok">
+                                编辑中
+                              </span>
+                            ) : null}
+                          </div>
+                          <div
+                            className="admin-mono"
+                            style={{ fontSize: 11, color: "var(--ink-muted)" }}
+                          >
+                            {item.url}
+                          </div>
+                          {item.description ? (
+                            <div className="admin-help">{item.description}</div>
+                          ) : null}
+                        </div>
                       </div>
-                      {item.description ? (
-                        <div className="admin-help">{item.description}</div>
-                      ) : null}
                     </td>
                     <td className="admin-nowrap">{item.category}</td>
                     <td>
@@ -328,14 +745,25 @@ export function BookmarksAdminClient({
                       </button>
                     </td>
                     <td className="admin-num">{item.sortOrder}</td>
-                    <td style={{ textAlign: "right" }}>
-                      <button
-                        type="button"
-                        className="admin-btn admin-btn-sm admin-btn-danger"
-                        onClick={() => void onDelete(item)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      <div style={{ display: "inline-flex", gap: 4 }}>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm"
+                          onClick={() => startEdit(item)}
+                        >
+                          <Pencil size={12} />
+                          <span>编辑</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-danger"
+                          onClick={() => void onDelete(item)}
+                          aria-label={`删除书签 ${item.title}`}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

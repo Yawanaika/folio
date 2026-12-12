@@ -7,6 +7,29 @@ import type {
 } from "@/server/modules/bookmarks/contracts";
 import { hostnameOf } from "../_components/format";
 
+function BookmarkIcon({ icon, title }: { icon: string; title: string }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = Boolean(icon) && failedSrc !== icon;
+
+  return (
+    <div className="bookmark-icon-box">
+      {showImage ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={icon}
+          alt=""
+          loading="lazy"
+          onError={() => setFailedSrc(icon)}
+        />
+      ) : (
+        <span className="bookmark-monogram">
+          {title.slice(0, 1).toUpperCase()}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function BookmarksClient({
   items,
   categories,
@@ -104,16 +127,7 @@ export function BookmarksClient({
                     className={`bookmark-card${item.isFeatured ? " featured" : ""}`}
                   >
                     <div className="bookmark-card-top">
-                      <div className="bookmark-icon-box">
-                        {item.icon ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={item.icon} alt="" loading="lazy" />
-                        ) : (
-                          <span className="bookmark-monogram">
-                            {item.title.slice(0, 1).toUpperCase()}
-                          </span>
-                        )}
-                      </div>
+                      <BookmarkIcon icon={item.icon} title={item.title} />
                       <div className="bookmark-head-meta">
                         <div className="bookmark-head-row">
                           <span className="bookmark-title">{item.title}</span>

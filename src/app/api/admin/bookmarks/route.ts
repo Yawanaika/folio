@@ -7,6 +7,7 @@ import { assertWritable } from "@/server/http/write-guard";
 import {
   createBookmarkInput,
   getBookmarksService,
+  resolveBookmarkCreateInput,
 } from "@/server/modules/bookmarks";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +29,8 @@ export async function POST(request: Request) {
       assertWritable();
       await requireAdmin();
 
-      const input = await parseJsonBody(request, createBookmarkInput);
+      const rawInput = await parseJsonBody(request, createBookmarkInput);
+      const input = await resolveBookmarkCreateInput(rawInput);
       const created = getBookmarksService().create(input);
       revalidateBookmarks();
       return Response.json(created, { status: 201 });
