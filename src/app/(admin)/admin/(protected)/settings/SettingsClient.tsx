@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { BotSettingsView } from "@/server/modules/bot/contracts";
 import type { ImagebedSettingsView } from "@/server/modules/imagebed/contracts";
 import type {
   OAuthAdminBindingDto,
@@ -14,6 +15,7 @@ import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
+import { BotSettingsCard } from "./BotSettingsCard";
 import { HeroSettingsCard } from "./HeroSettingsCard";
 import { ImagebedSettingsCard } from "./ImagebedSettingsCard";
 import { NavTabsSettingsCard } from "./NavTabsSettingsCard";
@@ -24,6 +26,7 @@ import { SiteIdentityAndPasswordCards } from "./SiteIdentityAndPasswordCards";
 interface SettingsClientProps {
   initialSite: PublicSiteSettings;
   initialImagebed: ImagebedSettingsView;
+  initialBot: BotSettingsView;
   initialOAuthProviders: OAuthProviderSettingsView[];
   initialAdminBindings: OAuthAdminBindingDto[];
   siteUrl: string;
@@ -32,6 +35,7 @@ interface SettingsClientProps {
 export function SettingsClient({
   initialSite,
   initialImagebed,
+  initialBot,
   initialOAuthProviders,
   initialAdminBindings,
   siteUrl,
@@ -117,6 +121,8 @@ export function SettingsClient({
           initialImagebed={initialImagebed}
           onNotice={setNotice}
         />
+
+        <BotSettingsCard initialBot={initialBot} onNotice={setNotice} />
       </div>
     </div>
   );

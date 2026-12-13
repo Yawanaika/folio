@@ -11,6 +11,7 @@ import {
   commentTargetTypeSchema,
   createCommentInput,
   getCommentsService,
+  notifyCommentCreatedAsync,
 } from "@/server/modules/comments";
 import { getOAuthService } from "@/server/modules/oauth";
 
@@ -62,6 +63,7 @@ export async function POST(request: Request) {
         requireOAuthAuth,
       });
       revalidateComments();
+      notifyCommentCreatedAsync(result.comment.id);
       return Response.json(result, { status: 201 });
     },
     { request },

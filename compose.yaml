@@ -41,6 +41,9 @@ services:
       IMAGEBED_UPLOAD_CHANNEL: ${IMAGEBED_UPLOAD_CHANNEL:-default}
       IMAGEBED_CHANNEL_NAME: ${IMAGEBED_CHANNEL_NAME:-}
       IMAGEBED_UPLOAD_FOLDER: ${IMAGEBED_UPLOAD_FOLDER:-}
+      BOT_API_TOKEN: ${BOT_API_TOKEN:-}
+      BOT_WEBHOOK_URL: ${BOT_WEBHOOK_URL:-}
+      BOT_WEBHOOK_SECRET: ${BOT_WEBHOOK_SECRET:-}
     volumes:
       # 持久化 SQLite 数据与在线热备留在宿主目录，便于备份与迁移。
       # 镜像以 node (uid 1000, gid 1000) 运行，首次 up 前确保目录可写，见 docs/deployment.md。

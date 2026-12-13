@@ -3,6 +3,7 @@ import type {
   CommentStatus,
   CommentTargetType,
   OAuthProviderKey,
+  PostKind,
 } from "@/server/db/schema";
 
 export const commentTargetTypeSchema = z.enum([
@@ -95,12 +96,55 @@ export interface PublicCommentDto {
   replies: PublicCommentDto[];
 }
 
+export interface CommentTargetDetail {
+  type: CommentTargetType;
+  id: number;
+  label: string;
+  title: string;
+  excerpt: string;
+  postKind: PostKind | "";
+  albumTitle: string;
+  albumSlug: string;
+  href: string;
+  thumbnailUrl: string;
+}
+
+export interface CommentParentSummary {
+  id: number;
+  authorName: string;
+  excerpt: string;
+}
+
+export interface CommentWebhookPayload {
+  event: "comment.created";
+  deliveryId: string;
+  occurredAt: string;
+  comment: {
+    id: number;
+    status: CommentStatus;
+    content: string;
+    createdAt: string;
+    author: {
+      name: string;
+      email: string;
+      url: string;
+      provider: OAuthProviderKey | "";
+      profileUrl: string;
+      isAdmin: boolean;
+    };
+    target: CommentTargetDetail & { url: string };
+    parent: CommentParentSummary | null;
+  };
+}
+
 export interface AdminCommentDto {
   id: number;
   targetType: CommentTargetType;
   targetId: number;
   targetLabel: string;
   targetHref: string;
+  targetDetail?: CommentTargetDetail;
+  parent?: CommentParentSummary | null;
   parentId: number | null;
   authorName: string;
   authorEmail: string;

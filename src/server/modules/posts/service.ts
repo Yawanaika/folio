@@ -1,4 +1,5 @@
 import "server-only";
+import crypto from "node:crypto";
 import {
   and,
   asc,
@@ -70,6 +71,69 @@ function toLinkRef(row: {
     slug: row.slug,
     summary: row.summary,
   };
+}
+
+function buildFallbackPostSlugBase(
+  title: string,
+  kind: typeof post.$inferSelect.kind,
+  now: Date,
+): { base: string; appendSuffixByDefault: boolean } {
+  const ascii = title
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 80);
+
+  if (ascii.length >= 3) {
+    return { base: ascii, appendSuffixByDefault: false };
+  }
+
+  const stamp = now.toISOString().slice(0, 10).replace(/-/g, "");
+  return { base: `${kind}-${stamp}`, appendSuffixByDefault: true };
+}
+
+function resolveUniquePostSlug(
+  tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+  rawSlug: string | undefined,
+  title: string,
+  kind: typeof post.$inferSelect.kind,
+  now: Date,
+): string {
+  const explicit = rawSlug?.trim();
+  if (explicit) {
+    return explicit;
+  }
+
+  const { base, appendSuffixByDefault } = buildFallbackPostSlugBase(
+    title,
+    kind,
+    now,
+  );
+
+  if (!appendSuffixByDefault) {
+    const taken = tx
+      .select({ id: post.id })
+      .from(post)
+      .where(eq(post.slug, base))
+      .get();
+    if (!taken) return base;
+  }
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const suffix = crypto.randomBytes(3).toString("hex");
+    const candidate = `${base}-${suffix}`.slice(0, 160);
+    const taken = tx
+      .select({ id: post.id })
+      .from(post)
+      .where(eq(post.slug, candidate))
+      .get();
+    if (!taken) return candidate;
+  }
+
+  return `${kind}-${Date.now().toString(36)}-${crypto.randomBytes(2).toString("hex")}`;
 }
 
 export function createPostsService(db: AppDatabase) {
@@ -693,13 +757,21 @@ export function createPostsService(db: AppDatabase) {
             if (!cat) throw errors.validation("所选分类不存在");
           }
 
+          const resolvedSlug = resolveUniquePostSlug(
+            tx,
+            input.slug,
+            input.title,
+            input.kind,
+            now,
+          );
+
           const inserted = tx
             .insert(post)
             .values({
               kind: input.kind,
               maturity: input.maturity ?? null,
               title: input.title,
-              slug: input.slug,
+              slug: resolvedSlug,
               summary: input.summary,
               content: input.content,
               cover: input.cover,

@@ -7,4 +7,9 @@ export function getCommentsService() {
 }
 
 export * from "./contracts";
+export {
+  deliverCommentWebhook,
+  notifyCommentCreatedAsync,
+  signCommentWebhook,
+} from "./notify";
 export { createCommentsService } from "./service";

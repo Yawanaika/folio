@@ -53,7 +53,7 @@ export const createPostInput = z
     kind: postKindSchema.default("post"),
     maturity: postMaturitySchema.nullable().optional(),
     title: postTitleSchema,
-    slug: postSlugSchema,
+    slug: z.union([z.literal(""), postSlugSchema]).optional().default(""),
     summary: postSummarySchema.default(""),
     content: postContentSchema.default(""),
     cover: postCoverSchema.default(""),

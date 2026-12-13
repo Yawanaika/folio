@@ -20,15 +20,31 @@ export async function GET(request: Request) {
       const url = new URL(request.url);
       const rawStatus = url.searchParams.get("status");
       const rawType = url.searchParams.get("targetType");
+      const rawAfterId = url.searchParams.get("afterId");
+      const rawLimit = url.searchParams.get("limit");
+      const excludeAdmin = url.searchParams.get("excludeAdmin") === "1";
+      const excludeSpam = url.searchParams.get("excludeSpam") === "1";
       const parsedStatus = rawStatus
         ? commentStatusSchema.safeParse(rawStatus)
         : null;
       const parsedType = rawType
         ? commentTargetTypeSchema.safeParse(rawType)
         : null;
+      const parsedAfterId =
+        rawAfterId !== null && /^\d+$/.test(rawAfterId)
+          ? Number(rawAfterId)
+          : undefined;
+      const parsedLimit =
+        rawLimit !== null && /^\d+$/.test(rawLimit)
+          ? Number(rawLimit)
+          : undefined;
       return getCommentsService().listAdmin({
         status: parsedStatus?.success ? parsedStatus.data : undefined,
         targetType: parsedType?.success ? parsedType.data : undefined,
+        afterId: parsedAfterId,
+        excludeAdmin,
+        excludeSpam,
+        limit: parsedLimit,
       });
     },
     { request },

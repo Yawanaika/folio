@@ -42,6 +42,11 @@ const envSchema = z.object({
   IMAGEBED_UPLOAD_CHANNEL: optionalString,
   IMAGEBED_CHANNEL_NAME: optionalString,
   IMAGEBED_UPLOAD_FOLDER: optionalString,
+
+  // Optional Telegram Bot (doro-bot) integration
+  BOT_API_TOKEN: optionalString,
+  BOT_WEBHOOK_URL: optionalUrl,
+  BOT_WEBHOOK_SECRET: optionalString,
 });
 
 const parsed = envSchema.safeParse(process.env);

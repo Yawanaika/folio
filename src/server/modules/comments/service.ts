@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, ne } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import {
   album,
@@ -15,6 +15,7 @@ import {
   type OAuthProviderKey,
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import type { OAuthPublicUser } from "@/server/modules/oauth/contracts";
 import {
   commentModerationSettingsSchema,
@@ -22,6 +23,9 @@ import {
   type AdminCommentListResult,
   type CommentListResult,
   type CommentModerationSettings,
+  type CommentParentSummary,
+  type CommentTargetDetail,
+  type CommentWebhookPayload,
   type CreateCommentInput,
   type PublicCommentDto,
 } from "./contracts";
@@ -46,6 +50,12 @@ function normalizeProvider(raw: string): OAuthProviderKey | "" {
     return raw;
   }
   return "";
+}
+
+function truncateExcerpt(text: string, maxLen: number): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxLen) return normalized;
+  return `${normalized.slice(0, maxLen)}…`;
 }
 
 export function createCommentsService(db: AppDatabase) {
@@ -358,6 +368,9 @@ export function createCommentsService(db: AppDatabase) {
     listAdmin(params: {
       status?: CommentStatus;
       targetType?: CommentTargetType;
+      afterId?: number;
+      excludeAdmin?: boolean;
+      excludeSpam?: boolean;
       limit?: number;
     } = {}): AdminCommentListResult {
       const limit = Math.min(200, Math.max(1, params.limit ?? 100));
@@ -366,6 +379,20 @@ export function createCommentsService(db: AppDatabase) {
       if (params.targetType) {
         conditions.push(eq(comment.targetType, params.targetType));
       }
+      if (params.afterId !== undefined && params.afterId >= 0) {
+        conditions.push(gt(comment.id, params.afterId));
+      }
+      if (params.excludeAdmin) {
+        conditions.push(eq(comment.isAdmin, false));
+      }
+      if (params.excludeSpam) {
+        conditions.push(ne(comment.status, "spam"));
+      }
+
+      const ordered =
+        params.afterId !== undefined
+          ? [asc(comment.id)]
+          : [desc(comment.createdAt), desc(comment.id)];
 
       const rows = (
         conditions.length > 0
@@ -375,7 +402,7 @@ export function createCommentsService(db: AppDatabase) {
               .where(and(...conditions))
           : db.select().from(comment)
       )
-        .orderBy(desc(comment.createdAt), desc(comment.id))
+        .orderBy(...ordered)
         .limit(limit)
         .all();
 
@@ -385,7 +412,9 @@ export function createCommentsService(db: AppDatabase) {
         .where(eq(comment.status, "pending"))
         .get();
 
-      // Batch resolve target titles/links for admin clarity
+      const rewriteMedia = createPublicMediaRewriter(db);
+
+      // Batch resolve target titles/links and parent summaries for admin & bot clarity
       const postIds = [
         ...new Set(
           rows.filter((r) => r.targetType === "post").map((r) => r.targetId),
@@ -399,6 +428,13 @@ export function createCommentsService(db: AppDatabase) {
       const photoIds = [
         ...new Set(
           rows.filter((r) => r.targetType === "photo").map((r) => r.targetId),
+        ),
+      ];
+      const parentIds = [
+        ...new Set(
+          rows
+            .map((r) => r.parentId)
+            .filter((id): id is number => typeof id === "number" && id > 0),
         ),
       ];
 
@@ -435,6 +471,8 @@ export function createCommentsService(db: AppDatabase) {
               .select({
                 id: photo.id,
                 title: photo.title,
+                url: photo.url,
+                albumTitle: album.title,
                 albumSlug: album.slug,
               })
               .from(photo)
@@ -445,30 +483,112 @@ export function createCommentsService(db: AppDatabase) {
           : [],
       );
 
+      const parentMap = new Map<number, CommentParentSummary>(
+        parentIds.length > 0
+          ? db
+              .select({
+                id: comment.id,
+                authorName: comment.authorName,
+                content: comment.content,
+              })
+              .from(comment)
+              .where(inArray(comment.id, parentIds))
+              .all()
+              .map((p) => [
+                p.id,
+                {
+                  id: p.id,
+                  authorName: p.authorName,
+                  excerpt: truncateExcerpt(p.content, 80),
+                },
+              ])
+          : [],
+      );
+
       const items: AdminCommentDto[] = rows.map((row) => {
+        let targetDetail: CommentTargetDetail = {
+          type: "guestbook",
+          id: 0,
+          label: "留言板",
+          title: "留言板",
+          excerpt: "",
+          postKind: "",
+          albumTitle: "",
+          albumSlug: "",
+          href: `/guestbook#comment-${row.id}`,
+          thumbnailUrl: "",
+        };
         let targetLabel = "留言板";
         let targetHref = "/guestbook";
+
         if (row.targetType === "post") {
           const p = postMap.get(row.targetId);
+          const prefix = p?.kind === "note" ? "笔记" : "文章";
           targetLabel = p ? p.title : `文章 #${row.targetId}`;
           targetHref = p
             ? `${p.kind === "note" ? "/notes/" : "/posts/"}${encodeURIComponent(p.slug)}`
             : "/posts";
+          targetDetail = {
+            type: "post",
+            id: row.targetId,
+            label: p ? `${prefix}《${p.title}》` : `文章 #${row.targetId}`,
+            title: p ? p.title : `文章 #${row.targetId}`,
+            excerpt: "",
+            postKind: p?.kind ?? "",
+            albumTitle: "",
+            albumSlug: "",
+            href: p ? `${targetHref}#comment-${row.id}` : "/posts",
+            thumbnailUrl: "",
+          };
         } else if (row.targetType === "memo") {
           const m = memoMap.get(row.targetId);
+          const shortSnippet = m ? truncateExcerpt(m.content, 28) : "";
+          const webhookSnippet = m ? truncateExcerpt(m.content, 40) : "";
           targetLabel = m
-            ? `碎碎念：${m.content.slice(0, 28)}${m.content.length > 28 ? "…" : ""}`
+            ? `碎碎念：${shortSnippet}`
             : `碎碎念 #${row.targetId}`;
           targetHref = `/memos#memo-${row.targetId}`;
+          targetDetail = {
+            type: "memo",
+            id: row.targetId,
+            label: m
+              ? `动态 #${row.targetId}：「${webhookSnippet}」`
+              : `动态 #${row.targetId}`,
+            title: `动态 #${row.targetId}`,
+            excerpt: m ? truncateExcerpt(m.content, 80) : "",
+            postKind: "",
+            albumTitle: "",
+            albumSlug: "",
+            href: targetHref,
+            thumbnailUrl: "",
+          };
         } else if (row.targetType === "photo") {
           const ph = photoMap.get(row.targetId);
-          targetLabel = ph
-            ? `照片：${ph.title || `#${ph.id}`}`
-            : `照片 #${row.targetId}`;
+          const photoName = ph ? ph.title || `#${ph.id}` : `#${row.targetId}`;
+          targetLabel = ph ? `照片：${photoName}` : `照片 #${row.targetId}`;
           targetHref = ph
             ? `/photos?album=${encodeURIComponent(ph.albumSlug)}`
             : "/photos";
+          targetDetail = {
+            type: "photo",
+            id: row.targetId,
+            label: ph
+              ? `相册《${ph.albumTitle}》· 照片「${photoName}」`
+              : `照片 #${row.targetId}`,
+            title: photoName,
+            excerpt: "",
+            postKind: "",
+            albumTitle: ph?.albumTitle ?? "",
+            albumSlug: ph?.albumSlug ?? "",
+            href: targetHref,
+            thumbnailUrl: ph?.url ? rewriteMedia(ph.url) : "",
+          };
         }
+
+        const parent =
+          row.parentId && parentMap.has(row.parentId)
+            ? parentMap.get(row.parentId)!
+            : null;
 
         return {
           id: row.id,
@@ -476,6 +596,8 @@ export function createCommentsService(db: AppDatabase) {
           targetId: row.targetId,
           targetLabel,
           targetHref,
+          targetDetail,
+          parent,
           parentId: row.parentId ?? null,
           authorName: row.authorName,
           authorEmail: row.authorEmail,
@@ -494,6 +616,164 @@ export function createCommentsService(db: AppDatabase) {
         total: items.length,
         pendingCount: pendingRow?.total ?? 0,
         settings: this.getModerationSettings(),
+      };
+    },
+
+    buildNotificationPayload(
+      commentId: number,
+      siteUrl: string,
+    ): CommentWebhookPayload | null {
+      const row = db
+        .select()
+        .from(comment)
+        .where(eq(comment.id, commentId))
+        .get();
+      if (!row || row.status === "spam" || row.isAdmin) {
+        return null;
+      }
+
+      const rewriteMedia = createPublicMediaRewriter(db);
+      const baseSiteUrl = siteUrl.replace(/\/+$/, "");
+
+      let target: CommentTargetDetail = {
+        type: "guestbook",
+        id: 0,
+        label: "留言板",
+        title: "留言板",
+        excerpt: "",
+        postKind: "",
+        albumTitle: "",
+        albumSlug: "",
+        href: `/guestbook#comment-${row.id}`,
+        thumbnailUrl: "",
+      };
+
+      if (row.targetType === "post") {
+        const p = db
+          .select({
+            id: post.id,
+            title: post.title,
+            slug: post.slug,
+            kind: post.kind,
+          })
+          .from(post)
+          .where(eq(post.id, row.targetId))
+          .get();
+        const prefix = p?.kind === "note" ? "笔记" : "文章";
+        const pathPrefix = p?.kind === "note" ? "/notes/" : "/posts/";
+        target = {
+          type: "post",
+          id: row.targetId,
+          label: p ? `${prefix}《${p.title}》` : `文章 #${row.targetId}`,
+          title: p ? p.title : `文章 #${row.targetId}`,
+          excerpt: "",
+          postKind: p?.kind ?? "",
+          albumTitle: "",
+          albumSlug: "",
+          href: p
+            ? `${pathPrefix}${encodeURIComponent(p.slug)}#comment-${row.id}`
+            : "/posts",
+          thumbnailUrl: "",
+        };
+      } else if (row.targetType === "memo") {
+        const m = db
+          .select({ id: memo.id, content: memo.content })
+          .from(memo)
+          .where(eq(memo.id, row.targetId))
+          .get();
+        target = {
+          type: "memo",
+          id: row.targetId,
+          label: m
+            ? `动态 #${row.targetId}：「${truncateExcerpt(m.content, 40)}」`
+            : `动态 #${row.targetId}`,
+          title: `动态 #${row.targetId}`,
+          excerpt: m ? truncateExcerpt(m.content, 80) : "",
+          postKind: "",
+          albumTitle: "",
+          albumSlug: "",
+          href: `/memos#memo-${row.targetId}`,
+          thumbnailUrl: "",
+        };
+      } else if (row.targetType === "photo") {
+        const ph = db
+          .select({
+            id: photo.id,
+            title: photo.title,
+            url: photo.url,
+            albumTitle: album.title,
+            albumSlug: album.slug,
+          })
+          .from(photo)
+          .innerJoin(album, eq(photo.albumId, album.id))
+          .where(eq(photo.id, row.targetId))
+          .get();
+        const photoName = ph ? ph.title || `#${ph.id}` : `#${row.targetId}`;
+        target = {
+          type: "photo",
+          id: row.targetId,
+          label: ph
+            ? `相册《${ph.albumTitle}》· 照片「${photoName}」`
+            : `照片 #${row.targetId}`,
+          title: photoName,
+          excerpt: "",
+          postKind: "",
+          albumTitle: ph?.albumTitle ?? "",
+          albumSlug: ph?.albumSlug ?? "",
+          href: ph
+            ? `/photos?album=${encodeURIComponent(ph.albumSlug)}`
+            : "/photos",
+          thumbnailUrl: ph?.url ? rewriteMedia(ph.url) : "",
+        };
+      }
+
+      let parent: CommentParentSummary | null = null;
+      if (row.parentId) {
+        const parentRow = db
+          .select({
+            id: comment.id,
+            authorName: comment.authorName,
+            content: comment.content,
+          })
+          .from(comment)
+          .where(eq(comment.id, row.parentId))
+          .get();
+        if (parentRow) {
+          parent = {
+            id: parentRow.id,
+            authorName: parentRow.authorName,
+            excerpt: truncateExcerpt(parentRow.content, 80),
+          };
+        }
+      }
+
+      const fullUrl = target.href.startsWith("http")
+        ? target.href
+        : `${baseSiteUrl}${target.href}`;
+
+      return {
+        event: "comment.created",
+        deliveryId: crypto.randomUUID(),
+        occurredAt: row.createdAt.toISOString(),
+        comment: {
+          id: row.id,
+          status: row.status,
+          content: row.content,
+          createdAt: row.createdAt.toISOString(),
+          author: {
+            name: row.authorName,
+            email: row.authorEmail,
+            url: row.authorUrl,
+            provider: normalizeProvider(row.authorProvider),
+            profileUrl: row.authorProfileUrl,
+            isAdmin: row.isAdmin,
+          },
+          target: {
+            ...target,
+            url: fullUrl,
+          },
+          parent,
+        },
       };
     },
 
