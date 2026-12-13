@@ -5,6 +5,7 @@ import { openDatabase } from "@/server/db/open";
 import { createAlbumsService } from "@/server/modules/albums";
 import { createMemoInput, createMemosService } from "@/server/modules/memos";
 import { createPostInput, createPostsService } from "@/server/modules/posts";
+import { createSettingsService } from "@/server/modules/settings";
 import { createCommentInput } from "./contracts";
 import { deliverCommentWebhook, signCommentWebhook } from "./notify";
 import { createCommentsService } from "./service";
@@ -372,5 +373,60 @@ describe("comment webhook payloads, catch-up queries, and post auto-slug", () =>
     expect(calls).toBe(1);
     expect(result.delivered).toBe(false);
     expect(result.status).toBe(401);
+  });
+
+  it("uses site author name and hero avatar for admin comments and replies", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const settings = createSettingsService(db);
+      const comments = createCommentsService(db);
+
+      settings.upsertMany({
+        settings: {
+          "site.author": "Yawanaika",
+          "site.hero": { avatar: "/m/avatar.svg" },
+        },
+      });
+
+      const visitor = comments.createPublic(
+        createCommentInput.parse({
+          targetType: "guestbook",
+          targetId: 0,
+          authorName: "访客",
+          content: "你好！",
+        }),
+        { visitorKey: "v-1" },
+      );
+
+      const reply = comments.replyAsAdmin(
+        visitor.comment.id,
+        "欢迎常来！",
+        "Owner",
+      );
+      expect(reply.authorName).toBe("Yawanaika");
+      expect(reply.authorAvatar).toBe("/m/avatar.svg");
+      expect(reply.isAdmin).toBe(true);
+
+      const listed = comments.listPublic("guestbook", 0);
+      expect(listed.items[0]?.replies[0]?.authorName).toBe("Yawanaika");
+      expect(listed.items[0]?.replies[0]?.authorAvatar).toBe("/m/avatar.svg");
+
+      // Updating site author/avatar keeps existing pure-admin replies in sync
+      settings.upsertMany({
+        settings: {
+          "site.author": "NewName",
+          "site.hero": { avatar: "/m/new-avatar.webp" },
+        },
+      });
+      const updatedList = comments.listPublic("guestbook", 0);
+      expect(updatedList.items[0]?.replies[0]?.authorName).toBe("NewName");
+      expect(updatedList.items[0]?.replies[0]?.authorAvatar).toBe(
+        "/m/new-avatar.webp",
+      );
+    } finally {
+      sqlite.close();
+    }
   });
 });

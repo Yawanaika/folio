@@ -2,6 +2,7 @@ import { getAdminSession } from "@/server/auth/guard";
 import { handle } from "@/server/http/handler";
 import { getCommentsService } from "@/server/modules/comments";
 import { getOAuthService, type OAuthStatusResponse } from "@/server/modules/oauth";
+import { getSettingsService } from "@/server/modules/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,7 @@ export async function GET(request: Request) {
         getAdminSession(),
       ]);
       const moderation = comments.getModerationSettings();
+      const siteAuthor = admin ? getSettingsService().getPublic().author.trim() : "";
 
       const body: OAuthStatusResponse = {
         providers: oauth.listEnabledProviders(),
@@ -23,7 +25,7 @@ export async function GET(request: Request) {
         adminUser: admin
           ? {
               id: admin.id,
-              displayName: admin.displayName || admin.username,
+              displayName: siteAuthor || admin.displayName || admin.username,
               username: admin.username,
             }
           : null,

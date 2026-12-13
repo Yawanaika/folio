@@ -17,6 +17,7 @@ import {
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import type { OAuthPublicUser } from "@/server/modules/oauth/contracts";
+import { createSettingsService } from "@/server/modules/settings/service";
 import {
   commentModerationSettingsSchema,
   type AdminCommentDto,
@@ -59,6 +60,27 @@ function truncateExcerpt(text: string, maxLen: number): string {
 }
 
 export function createCommentsService(db: AppDatabase) {
+  function resolveOwnerProfile(): {
+    name: string;
+    avatar: string;
+    hasExplicitSiteAuthor: boolean;
+  } {
+    const publicSettings = createSettingsService(db).getPublic();
+    const explicitAuthorRow = db
+      .select({ valueJson: siteSetting.valueJson })
+      .from(siteSetting)
+      .where(eq(siteSetting.key, "site.author"))
+      .get();
+    const hasExplicitSiteAuthor =
+      typeof explicitAuthorRow?.valueJson === "string" &&
+      explicitAuthorRow.valueJson.trim().length > 0;
+    return {
+      name: publicSettings.author.trim(),
+      avatar: publicSettings.hero.avatar.trim(),
+      hasExplicitSiteAuthor,
+    };
+  }
+
   function syncMemoCommentCount(memoId: number): void {
     const totalRow = db
       .select({ total: count() })
@@ -169,17 +191,31 @@ export function createCommentsService(db: AppDatabase) {
 
       const byId = new Map<number, PublicCommentDto>();
       const roots: PublicCommentDto[] = [];
+      const owner = resolveOwnerProfile();
+      const rewriteMedia = createPublicMediaRewriter(db);
 
       for (const row of rows) {
+        const provider = normalizeProvider(row.authorProvider);
+        const isPureAdmin = row.isAdmin && !provider;
+        const resolvedName =
+          isPureAdmin && owner.hasExplicitSiteAuthor && owner.name
+            ? owner.name
+            : row.authorName;
+        const resolvedAvatar = isPureAdmin
+          ? owner.avatar || (row.authorAvatar ? rewriteMedia(row.authorAvatar) : "")
+          : row.authorAvatar
+            ? rewriteMedia(row.authorAvatar)
+            : "";
+
         byId.set(row.id, {
           id: row.id,
           targetType: row.targetType,
           targetId: row.targetId,
           parentId: row.parentId ?? null,
-          authorName: row.authorName,
+          authorName: resolvedName,
           authorUrl: row.authorUrl,
-          authorAvatar: row.authorAvatar,
-          authorProvider: normalizeProvider(row.authorProvider),
+          authorAvatar: resolvedAvatar,
+          authorProvider: provider,
           authorProfileUrl: row.authorProfileUrl,
           avatarHash: row.avatarHash,
           content: row.content,
@@ -265,11 +301,15 @@ export function createCommentsService(db: AppDatabase) {
           authorEmail = input.authorEmail;
         }
       } else if (context.isAdmin) {
+        const owner = resolveOwnerProfile();
         authorName = (
           input.authorName.trim() ||
+          (owner.hasExplicitSiteAuthor ? owner.name : "") ||
           context.adminName?.trim() ||
+          owner.name ||
           "博主"
         ).slice(0, 40);
+        authorAvatar = owner.avatar;
         authorEmail = input.authorEmail;
         authorUrl = input.authorUrl;
       } else {
@@ -505,6 +545,7 @@ export function createCommentsService(db: AppDatabase) {
           : [],
       );
 
+      const owner = resolveOwnerProfile();
       const items: AdminCommentDto[] = rows.map((row) => {
         let targetDetail: CommentTargetDetail = {
           type: "guestbook",
@@ -590,6 +631,12 @@ export function createCommentsService(db: AppDatabase) {
             ? parentMap.get(row.parentId)!
             : null;
 
+        const provider = normalizeProvider(row.authorProvider);
+        const resolvedAuthorName =
+          row.isAdmin && !provider && owner.hasExplicitSiteAuthor && owner.name
+            ? owner.name
+            : row.authorName;
+
         return {
           id: row.id,
           targetType: row.targetType,
@@ -599,10 +646,10 @@ export function createCommentsService(db: AppDatabase) {
           targetDetail,
           parent,
           parentId: row.parentId ?? null,
-          authorName: row.authorName,
+          authorName: resolvedAuthorName,
           authorEmail: row.authorEmail,
           authorUrl: row.authorUrl,
-          authorProvider: normalizeProvider(row.authorProvider),
+          authorProvider: provider,
           authorProfileUrl: row.authorProfileUrl,
           content: row.content,
           status: row.status,
@@ -798,7 +845,7 @@ export function createCommentsService(db: AppDatabase) {
     replyAsAdmin(
       parentId: number,
       content: string,
-      adminName: string,
+      adminName?: string,
     ): PublicCommentDto {
       const parentRow = db
         .select()
@@ -815,6 +862,15 @@ export function createCommentsService(db: AppDatabase) {
           .run();
       }
 
+      const owner = resolveOwnerProfile();
+      const resolvedAuthorName = (
+        (owner.hasExplicitSiteAuthor ? owner.name : "") ||
+        adminName?.trim() ||
+        owner.name ||
+        "博主"
+      ).slice(0, 40);
+      const resolvedAuthorAvatar = owner.avatar;
+
       const rootParentId = parentRow.parentId ?? parentRow.id;
       const now = new Date();
       const created = db
@@ -823,9 +879,10 @@ export function createCommentsService(db: AppDatabase) {
           targetType: parentRow.targetType,
           targetId: parentRow.targetId,
           parentId: rootParentId,
-          authorName: adminName.trim() || "博主",
+          authorName: resolvedAuthorName,
           authorEmail: "",
           authorUrl: "",
+          authorAvatar: resolvedAuthorAvatar,
           avatarHash: "",
           content: content.trim(),
           status: "approved",
