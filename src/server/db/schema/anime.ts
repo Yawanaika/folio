@@ -14,6 +14,8 @@ export const animeItem = sqliteTable(
     airYear: integer("air_year"),
     eps: integer("eps").notNull().default(0),
     epStatus: integer("ep_status").notNull().default(0),
+    volumes: integer("volumes").notNull().default(0),
+    volStatus: integer("vol_status").notNull().default(0),
     userRate: integer("user_rate").notNull().default(0),
     bgmScore: real("bgm_score").notNull().default(0),
     bgmRank: integer("bgm_rank").notNull().default(0),
@@ -42,6 +44,11 @@ export const animeItem = sqliteTable(
   },
   (t) => [
     index("idx_anime_item_status_updated").on(t.status, t.bgmUpdatedAt),
+    index("idx_anime_item_type_status_updated").on(
+      t.subjectType,
+      t.status,
+      t.bgmUpdatedAt,
+    ),
     index("idx_anime_item_pinned_rate").on(t.pinned, t.userRate, t.bgmUpdatedAt),
     index("idx_anime_item_hidden").on(t.hidden),
   ],

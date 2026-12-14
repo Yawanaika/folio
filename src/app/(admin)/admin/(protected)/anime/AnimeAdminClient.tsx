@@ -13,6 +13,7 @@ import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import type {
   AnimeAdminItemDto,
   AnimeAdminOverview,
+  AnimeMediaType,
   AnimeStatus,
   AnimeViewTab,
   UpdateAnimeItemAnnotationInput,
@@ -44,6 +45,12 @@ export function AnimeAdminClient({
   const [username, setUsername] = useState(initialOverview.config.username);
   const [userAgent, setUserAgent] = useState(initialOverview.config.userAgent);
   const [accessTokenInput, setAccessTokenInput] = useState("");
+  const [syncMediaTypes, setSyncMediaTypes] = useState<AnimeMediaType[]>(
+    initialOverview.config.syncMediaTypes,
+  );
+  const [defaultMediaType, setDefaultMediaType] = useState<AnimeMediaType>(
+    initialOverview.config.defaultMediaType,
+  );
   const [syncStatuses, setSyncStatuses] = useState<AnimeStatus[]>(
     initialOverview.config.syncStatuses,
   );
@@ -76,6 +83,9 @@ export function AnimeAdminClient({
   const [showOnNowPage, setShowOnNowPage] = useState(
     initialOverview.config.showOnNowPage,
   );
+  const [nowMediaTypes, setNowMediaTypes] = useState<AnimeMediaType[]>(
+    initialOverview.config.nowMediaTypes,
+  );
   const [nowWatchingLimit, setNowWatchingLimit] = useState(
     initialOverview.config.nowWatchingLimit,
   );
@@ -101,6 +111,9 @@ export function AnimeAdminClient({
           subtitle: subtitle.trim(),
           username: username.trim(),
           userAgent: userAgent.trim(),
+          syncMediaTypes:
+            syncMediaTypes.length > 0 ? syncMediaTypes : ["anime"],
+          defaultMediaType,
           syncStatuses: syncStatuses.length > 0 ? syncStatuses : ["watching"],
           includePrivate,
           maxPerStatus: Math.max(20, Math.min(500, Number(maxPerStatus) || 250)),
@@ -116,6 +129,7 @@ export function AnimeAdminClient({
           showBgmScore,
           showComments,
           showOnNowPage,
+          nowMediaTypes: nowMediaTypes.length > 0 ? nowMediaTypes : ["anime"],
           nowWatchingLimit: Math.max(
             1,
             Math.min(8, Number(nowWatchingLimit) || 4),
@@ -155,7 +169,7 @@ export function AnimeAdminClient({
       setOverview(updated);
       setNotice({
         type: "ok",
-        text: `已从 Bangumi 同步 ${updated.syncMeta.profile?.nickname ?? updated.resolvedUsername} 的动画收藏（共 ${updated.items.length} 部，在看 ${updated.syncMeta.stats.watching} 部）`,
+        text: `已从 Bangumi 同步 ${updated.syncMeta.profile?.nickname ?? updated.resolvedUsername} 的收藏（共 ${updated.items.length} 条：动画 ${updated.syncMeta.stats.mediaCounts.anime} / 书籍 ${updated.syncMeta.stats.mediaCounts.book} / 三次元 ${updated.syncMeta.stats.mediaCounts.real}）`,
       });
     } catch (err) {
       setNotice({
@@ -204,7 +218,7 @@ export function AnimeAdminClient({
         <div>
           <h1 className="admin-title">番剧藏馆</h1>
           <p className="admin-subtitle">
-            通过 Bangumi API v0 同步个人动画收藏到 SQLite，支持精选批注与 /now 页面追番联动
+            通过 Bangumi API v0 同步动画、漫画/轻小说（书籍）与三次元收藏到 SQLite，支持精选批注与 /now 页面联动
           </p>
         </div>
         <div className="admin-actions">
@@ -272,6 +286,7 @@ export function AnimeAdminClient({
           username={username}
           userAgent={userAgent}
           accessTokenInput={accessTokenInput}
+          syncMediaTypes={syncMediaTypes}
           syncStatuses={syncStatuses}
           includePrivate={includePrivate}
           maxPerStatus={maxPerStatus}
@@ -282,6 +297,7 @@ export function AnimeAdminClient({
           onUsernameChange={setUsername}
           onUserAgentChange={setUserAgent}
           onAccessTokenInputChange={setAccessTokenInput}
+          onSyncMediaTypesChange={setSyncMediaTypes}
           onSyncStatusesChange={setSyncStatuses}
           onIncludePrivateChange={setIncludePrivate}
           onMaxPerStatusChange={setMaxPerStatus}
@@ -308,6 +324,7 @@ export function AnimeAdminClient({
         <AnimePageSettingsTab
           title={title}
           subtitle={subtitle}
+          defaultMediaType={defaultMediaType}
           defaultTab={defaultTab}
           showDroppedTab={showDroppedTab}
           showStats={showStats}
@@ -315,10 +332,12 @@ export function AnimeAdminClient({
           showBgmScore={showBgmScore}
           showComments={showComments}
           showOnNowPage={showOnNowPage}
+          nowMediaTypes={nowMediaTypes}
           nowWatchingLimit={nowWatchingLimit}
           saving={saving}
           onTitleChange={setTitle}
           onSubtitleChange={setSubtitle}
+          onDefaultMediaTypeChange={setDefaultMediaType}
           onDefaultTabChange={setDefaultTab}
           onShowDroppedTabChange={setShowDroppedTab}
           onShowStatsChange={setShowStats}
@@ -326,6 +345,7 @@ export function AnimeAdminClient({
           onShowBgmScoreChange={setShowBgmScore}
           onShowCommentsChange={setShowComments}
           onShowOnNowPageChange={setShowOnNowPage}
+          onNowMediaTypesChange={setNowMediaTypes}
           onNowWatchingLimitChange={setNowWatchingLimit}
           onSave={() => persistConfig({ okMessage: "页面与 /now 联动设置已保存" })}
         />

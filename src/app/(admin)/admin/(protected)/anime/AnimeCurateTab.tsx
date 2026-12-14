@@ -3,9 +3,13 @@
 import { useMemo, useState } from "react";
 import { Eye, EyeOff, Pencil, Pin, Save, X } from "lucide-react";
 import {
+  ANIME_MEDIA_TYPES,
+  ANIME_MEDIA_TYPE_SHORT_LABELS,
   ANIME_STATUSES,
   ANIME_STATUS_LABELS,
+  getAnimeStatusLabel,
   type AnimeAdminItemDto,
+  type AnimeMediaType,
   type AnimeStatus,
   type UpdateAnimeItemAnnotationInput,
 } from "@/server/modules/anime/contracts";
@@ -21,6 +25,7 @@ export function AnimeCurateTab({
     okMessage?: string,
   ) => Promise<boolean>;
 }) {
+  const [mediaFilter, setMediaFilter] = useState<"all" | AnimeMediaType>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | AnimeStatus>("all");
   const [query, setQuery] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -35,6 +40,7 @@ export function AnimeCurateTab({
   const filtered = useMemo(() => {
     const kw = query.trim().toLowerCase();
     return items.filter((item) => {
+      if (mediaFilter !== "all" && item.mediaType !== mediaFilter) return false;
       if (statusFilter !== "all" && item.status !== statusFilter) return false;
       if (kw) {
         const hay = `${item.displayTitle} ${item.name} ${item.badge} ${item.customNote} ${item.userComment}`.toLowerCase();
@@ -42,7 +48,7 @@ export function AnimeCurateTab({
       }
       return true;
     });
-  }, [items, statusFilter, query]);
+  }, [items, mediaFilter, statusFilter, query]);
 
   function openEditor(item: AnimeAdminItemDto) {
     setEditing(item);
@@ -124,27 +130,59 @@ export function AnimeCurateTab({
             marginBottom: 14,
           }}
         >
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className={`admin-btn admin-btn-sm${statusFilter === "all" ? " admin-btn-primary" : ""}`}
-              onClick={() => setStatusFilter("all")}
-            >
-              全部 ({items.length})
-            </button>
-            {ANIME_STATUSES.map((st) => {
-              const count = items.filter((i) => i.status === st).length;
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  className={`admin-btn admin-btn-sm${statusFilter === st ? " admin-btn-primary" : ""}`}
-                  onClick={() => setStatusFilter(st)}
-                >
-                  {ANIME_STATUS_LABELS[st]} ({count})
-                </button>
-              );
-            })}
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={`admin-btn admin-btn-sm${mediaFilter === "all" ? " admin-btn-primary" : ""}`}
+                onClick={() => setMediaFilter("all")}
+              >
+                全部分类 ({items.length})
+              </button>
+              {ANIME_MEDIA_TYPES.map((mt) => {
+                const count = items.filter((i) => i.mediaType === mt).length;
+                return (
+                  <button
+                    key={mt}
+                    type="button"
+                    className={`admin-btn admin-btn-sm${mediaFilter === mt ? " admin-btn-primary" : ""}`}
+                    onClick={() => setMediaFilter(mt)}
+                  >
+                    {ANIME_MEDIA_TYPE_SHORT_LABELS[mt]} ({count})
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={`admin-btn admin-btn-sm${statusFilter === "all" ? " admin-btn-primary" : ""}`}
+                onClick={() => setStatusFilter("all")}
+              >
+                全部状态 (
+                {mediaFilter === "all"
+                  ? items.length
+                  : items.filter((i) => i.mediaType === mediaFilter).length}
+                )
+              </button>
+              {ANIME_STATUSES.map((st) => {
+                const count = items.filter(
+                  (i) =>
+                    (mediaFilter === "all" || i.mediaType === mediaFilter) &&
+                    i.status === st,
+                ).length;
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`admin-btn admin-btn-sm${statusFilter === st ? " admin-btn-primary" : ""}`}
+                    onClick={() => setStatusFilter(st)}
+                  >
+                    {ANIME_STATUS_LABELS[st]} ({count})
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <input
@@ -218,7 +256,10 @@ export function AnimeCurateTab({
                         {item.displayTitle}
                       </strong>
                       <span className="admin-badge">
-                        {ANIME_STATUS_LABELS[item.status]}
+                        {ANIME_MEDIA_TYPE_SHORT_LABELS[item.mediaType]}
+                      </span>
+                      <span className="admin-badge">
+                        {getAnimeStatusLabel(item.status, item.mediaType)}
                       </span>
                       {item.pinned ? (
                         <span className="admin-badge">精选置顶</span>
@@ -235,11 +276,16 @@ export function AnimeCurateTab({
                       style={{ marginTop: 3, fontSize: 12 }}
                     >
                       ID #{item.subjectId}
-                      {item.eps > 0
-                        ? ` · EP ${item.epStatus}/${item.eps}`
-                        : item.epStatus > 0
-                          ? ` · EP ${item.epStatus}`
-                          : ""}
+                      {item.mediaType === "book" &&
+                      (item.volumes > 0 || item.volStatus > 0)
+                        ? item.volumes > 0
+                          ? ` · VOL ${item.volStatus}/${item.volumes}`
+                          : ` · VOL ${item.volStatus}`
+                        : item.eps > 0
+                          ? ` · EP ${item.epStatus}/${item.eps}`
+                          : item.epStatus > 0
+                            ? ` · EP ${item.epStatus}`
+                            : ""}
                       {item.userRate > 0 ? ` · 个人 ★${item.userRate}` : ""}
                       {item.bgmScore > 0 ? ` · BGM ${item.bgmScore}` : ""}
                       {item.effectiveNote

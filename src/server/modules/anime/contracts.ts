@@ -1,5 +1,33 @@
 import { z } from "zod";
 
+export const ANIME_MEDIA_TYPES = ["anime", "book", "real"] as const;
+
+export type AnimeMediaType = (typeof ANIME_MEDIA_TYPES)[number];
+
+export const ANIME_MEDIA_TYPE_TO_BGM: Record<AnimeMediaType, number> = {
+  anime: 2,
+  book: 1,
+  real: 6,
+};
+
+export const BGM_TO_ANIME_MEDIA_TYPE: Record<number, AnimeMediaType> = {
+  2: "anime",
+  1: "book",
+  6: "real",
+};
+
+export const ANIME_MEDIA_TYPE_LABELS: Record<AnimeMediaType, string> = {
+  anime: "动画",
+  book: "漫画 / 轻小说",
+  real: "三次元",
+};
+
+export const ANIME_MEDIA_TYPE_SHORT_LABELS: Record<AnimeMediaType, string> = {
+  anime: "动画",
+  book: "书籍",
+  real: "三次元",
+};
+
 export const ANIME_STATUSES = [
   "watching",
   "watched",
@@ -53,6 +81,31 @@ export const ANIME_VIEW_TAB_LABELS: Record<AnimeViewTab, string> = {
   on_hold: "搁置",
   dropped: "抛弃",
 };
+
+const BOOK_STATUS_LABELS: Record<AnimeStatus, string> = {
+  watching: "在读",
+  watched: "读过",
+  wish: "想读",
+  on_hold: "搁置",
+  dropped: "抛弃",
+};
+
+export function getAnimeStatusLabel(
+  status: AnimeStatus,
+  mediaType: AnimeMediaType = "anime",
+): string {
+  return mediaType === "book"
+    ? BOOK_STATUS_LABELS[status]
+    : ANIME_STATUS_LABELS[status];
+}
+
+export function getAnimeViewTabLabel(
+  tab: AnimeViewTab,
+  mediaType: AnimeMediaType = "anime",
+): string {
+  if (tab === "all") return "全部";
+  return getAnimeStatusLabel(tab, mediaType);
+}
 
 export const ANIME_SORT_OPTIONS = [
   "updated",
@@ -127,6 +180,12 @@ export const animePageConfigSchema = z.object({
     .default("同步自 Bangumi 的追番进度、补番归档与个人短评。"),
   username: z.string().trim().max(160).default(""),
   userAgent: z.string().trim().max(160).default(""),
+  syncMediaTypes: z
+    .array(z.enum(ANIME_MEDIA_TYPES))
+    .min(1, "至少勾选一个条目分类")
+    .max(3)
+    .default(["anime"]),
+  defaultMediaType: z.enum(ANIME_MEDIA_TYPES).default("anime"),
   syncStatuses: z
     .array(z.enum(ANIME_STATUSES))
     .min(1, "至少勾选一个要同步的收藏状态")
@@ -143,6 +202,11 @@ export const animePageConfigSchema = z.object({
   showBgmScore: z.boolean().default(true),
   showComments: z.boolean().default(true),
   showOnNowPage: z.boolean().default(true),
+  nowMediaTypes: z
+    .array(z.enum(ANIME_MEDIA_TYPES))
+    .min(1, "至少勾选一个 /now 联动分类")
+    .max(3)
+    .default(["anime"]),
   nowWatchingLimit: z.number().int().min(1).max(8).default(4),
   updatedAt: z.string().optional(),
 });
@@ -193,8 +257,16 @@ export const animeStatsSchema = z.object({
   onHold: z.number().int().nonnegative(),
   dropped: z.number().int().nonnegative(),
   totalEpisodesWatched: z.number().int().nonnegative(),
+  totalVolumesRead: z.number().int().nonnegative().default(0),
   ratedCount: z.number().int().nonnegative(),
   averageUserRate: z.number().nonnegative(),
+  mediaCounts: z
+    .object({
+      anime: z.number().int().nonnegative(),
+      book: z.number().int().nonnegative(),
+      real: z.number().int().nonnegative(),
+    })
+    .default({ anime: 0, book: 0, real: 0 }),
 });
 
 export type AnimeStatsDto = z.infer<typeof animeStatsSchema>;
@@ -207,12 +279,16 @@ export const EMPTY_ANIME_STATS: AnimeStatsDto = {
   onHold: 0,
   dropped: 0,
   totalEpisodesWatched: 0,
+  totalVolumesRead: 0,
   ratedCount: 0,
   averageUserRate: 0,
+  mediaCounts: { anime: 0, book: 0, real: 0 },
 };
 
 export interface AnimeItemDto {
   subjectId: number;
+  subjectType: number;
+  mediaType: AnimeMediaType;
   status: AnimeStatus;
   name: string;
   nameCn: string;
@@ -222,6 +298,8 @@ export interface AnimeItemDto {
   airYear: number | null;
   eps: number;
   epStatus: number;
+  volumes: number;
+  volStatus: number;
   userRate: number;
   bgmScore: number;
   bgmRank: number;

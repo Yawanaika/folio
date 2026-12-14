@@ -2,11 +2,14 @@
 
 import { KeyRound, Save, Trash2 } from "lucide-react";
 import {
+  ANIME_MEDIA_TYPES,
+  ANIME_MEDIA_TYPE_LABELS,
   ANIME_STATUSES,
   ANIME_STATUS_LABELS,
   buildBangumiUserUrl,
   normalizeBangumiUsername,
   type AnimeAdminOverview,
+  type AnimeMediaType,
   type AnimeStatus,
 } from "@/server/modules/anime/contracts";
 
@@ -23,6 +26,7 @@ export function AnimeSyncTab({
   username,
   userAgent,
   accessTokenInput,
+  syncMediaTypes,
   syncStatuses,
   includePrivate,
   maxPerStatus,
@@ -33,6 +37,7 @@ export function AnimeSyncTab({
   onUsernameChange,
   onUserAgentChange,
   onAccessTokenInputChange,
+  onSyncMediaTypesChange,
   onSyncStatusesChange,
   onIncludePrivateChange,
   onMaxPerStatusChange,
@@ -46,6 +51,7 @@ export function AnimeSyncTab({
   username: string;
   userAgent: string;
   accessTokenInput: string;
+  syncMediaTypes: AnimeMediaType[];
   syncStatuses: AnimeStatus[];
   includePrivate: boolean;
   maxPerStatus: number;
@@ -56,6 +62,7 @@ export function AnimeSyncTab({
   onUsernameChange: (v: string) => void;
   onUserAgentChange: (v: string) => void;
   onAccessTokenInputChange: (v: string) => void;
+  onSyncMediaTypesChange: (v: AnimeMediaType[]) => void;
   onSyncStatusesChange: (v: AnimeStatus[]) => void;
   onIncludePrivateChange: (v: boolean) => void;
   onMaxPerStatusChange: (v: number) => void;
@@ -66,6 +73,15 @@ export function AnimeSyncTab({
 }) {
   const { syncMeta, tokenConfigured, tokenHint } = overview;
   const previewUsername = normalizeBangumiUsername(username);
+
+  function toggleMediaType(mediaType: AnimeMediaType) {
+    if (syncMediaTypes.includes(mediaType)) {
+      if (syncMediaTypes.length === 1) return;
+      onSyncMediaTypesChange(syncMediaTypes.filter((m) => m !== mediaType));
+    } else {
+      onSyncMediaTypesChange([...syncMediaTypes, mediaType]);
+    }
+  }
 
   function toggleStatus(status: AnimeStatus) {
     if (syncStatuses.includes(status)) {
@@ -117,11 +133,12 @@ export function AnimeSyncTab({
             <div style={{ fontSize: 13 }}>{formatDateTime(syncMeta.syncedAt)}</div>
           </div>
           <div className="admin-field" style={{ margin: 0 }}>
-            <span className="admin-label">本地入库动画</span>
+            <span className="admin-label">本地入库条目</span>
             <div>
-              共 <strong>{overview.items.length}</strong> 部（在看{" "}
-              {syncMeta.stats.watching} / 看过 {syncMeta.stats.watched} / 想看{" "}
-              {syncMeta.stats.wish}）
+              共 <strong>{overview.items.length}</strong> 条（动画{" "}
+              {syncMeta.stats.mediaCounts.anime} / 书籍{" "}
+              {syncMeta.stats.mediaCounts.book} / 三次元{" "}
+              {syncMeta.stats.mediaCounts.real}）
             </div>
           </div>
         </div>
@@ -221,7 +238,7 @@ export function AnimeSyncTab({
             </div>
             <p className="admin-help">
               <KeyRound size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-              Token 仅在服务端请求 Bangumi 时解密使用，浏览器永远无法获取明文。
+              最小权限仅需勾选 <code>read:collection</code>（动画、漫画/轻小说书籍、三次元共用此权限）；Token 仅在服务端解密使用，浏览器永远拿不到明文。
             </p>
           </div>
         </div>
@@ -232,7 +249,29 @@ export function AnimeSyncTab({
         <h2 className="admin-card-title">同步范围与缓存策略</h2>
         <div className="admin-form-grid-2">
           <div className="admin-field admin-form-span-2">
-            <label className="admin-label">要同步的动画收藏状态</label>
+            <label className="admin-label">要同步的 Bangumi 条目分类（同页面可切换）</label>
+            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 4 }}>
+              {ANIME_MEDIA_TYPES.map((mt) => (
+                <label
+                  key={mt}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={syncMediaTypes.includes(mt)}
+                    onChange={() => toggleMediaType(mt)}
+                  />
+                  <span>{ANIME_MEDIA_TYPE_LABELS[mt]}</span>
+                </label>
+              ))}
+            </div>
+            <p className="admin-help">
+              勾选多项后，前台 /anime 顶部自动出现分类切换条；漫画/轻小说自动适配「在读/读过/想读」与卷数进度。
+            </p>
+          </div>
+
+          <div className="admin-field admin-form-span-2">
+            <label className="admin-label">要同步的收藏状态</label>
             <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: 4 }}>
               {ANIME_STATUSES.map((st) => (
                 <label

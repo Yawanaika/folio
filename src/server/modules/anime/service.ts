@@ -1,12 +1,14 @@
 import "server-only";
-import { and, desc, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { animeItem, animeSyncState, siteSetting } from "@/server/db/schema";
 import { env, getPublicSiteUrl } from "@/server/env";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import {
+  ANIME_MEDIA_TYPE_TO_BGM,
   ANIME_STATUSES,
+  BGM_TO_ANIME_MEDIA_TYPE,
   DEFAULT_ANIME_PAGE_CONFIG,
   EMPTY_ANIME_STATS,
   animePageConfigSchema,
@@ -20,6 +22,7 @@ import {
   type AnimeAdminItemDto,
   type AnimeAdminOverview,
   type AnimeItemDto,
+  type AnimeMediaType,
   type AnimeNowWatchingSnippet,
   type AnimePageConfig,
   type AnimePublicView,
@@ -82,8 +85,10 @@ function normalizeStringArray(raw: unknown): string[] {
 
 function computeStats(
   items: ReadonlyArray<{
+    subjectType: number;
     status: AnimeStatus;
     epStatus: number;
+    volStatus?: number;
     userRate: number;
   }>,
 ): AnimeStatsDto {
@@ -93,8 +98,10 @@ function computeStats(
   let onHold = 0;
   let dropped = 0;
   let totalEpisodesWatched = 0;
+  let totalVolumesRead = 0;
   let ratedCount = 0;
   let rateSum = 0;
+  const mediaCounts = { anime: 0, book: 0, real: 0 };
 
   for (const item of items) {
     if (item.status === "watching") watching += 1;
@@ -103,7 +110,12 @@ function computeStats(
     else if (item.status === "on_hold") onHold += 1;
     else if (item.status === "dropped") dropped += 1;
 
+    const mediaType: AnimeMediaType =
+      BGM_TO_ANIME_MEDIA_TYPE[item.subjectType] ?? "anime";
+    mediaCounts[mediaType] += 1;
+
     totalEpisodesWatched += Math.max(0, item.epStatus);
+    totalVolumesRead += Math.max(0, item.volStatus ?? 0);
     if (item.userRate > 0) {
       ratedCount += 1;
       rateSum += item.userRate;
@@ -118,9 +130,11 @@ function computeStats(
     onHold,
     dropped,
     totalEpisodesWatched,
+    totalVolumesRead,
     ratedCount,
     averageUserRate:
       ratedCount > 0 ? Math.round((rateSum / ratedCount) * 10) / 10 : 0,
+    mediaCounts,
   };
 }
 
@@ -154,6 +168,8 @@ function mapRowToDto(
 
   return {
     subjectId: row.subjectId,
+    subjectType: row.subjectType,
+    mediaType: BGM_TO_ANIME_MEDIA_TYPE[row.subjectType] ?? "anime",
     status,
     name: row.name,
     nameCn: row.nameCn,
@@ -163,6 +179,8 @@ function mapRowToDto(
     airYear: row.airYear ?? null,
     eps: row.eps,
     epStatus: row.epStatus,
+    volumes: row.volumes,
+    volStatus: row.volStatus,
     userRate: row.userRate,
     bgmScore: row.bgmScore,
     bgmRank: row.bgmRank,
@@ -331,6 +349,8 @@ export function createAnimeService(
             airYear: item.airYear,
             eps: item.eps,
             epStatus: item.epStatus,
+            volumes: item.volumes,
+            volStatus: item.volStatus,
             userRate: item.userRate,
             bgmScore: item.bgmScore,
             bgmRank: item.bgmRank,
@@ -358,6 +378,8 @@ export function createAnimeService(
               airYear: item.airYear,
               eps: item.eps,
               epStatus: item.epStatus,
+              volumes: item.volumes,
+              volStatus: item.volStatus,
               userRate: item.userRate,
               bgmScore: item.bgmScore,
               bgmRank: item.bgmRank,
@@ -465,7 +487,7 @@ export function createAnimeService(
     }
 
     const accessToken = getRuntimeAccessToken();
-    const lockKey = `${targetUsername}:${config.includePrivate ? "priv" : "pub"}:${accessToken ? "tok" : "anon"}:${config.syncStatuses.join(",")}:${config.maxPerStatus}`;
+    const lockKey = `${targetUsername}:${config.includePrivate ? "priv" : "pub"}:${accessToken ? "tok" : "anon"}:${config.syncMediaTypes.join(",")}:${config.syncStatuses.join(",")}:${config.maxPerStatus}`;
     let runPromise = inFlightSyncs.get(lockKey);
 
     if (!runPromise) {
@@ -476,6 +498,7 @@ export function createAnimeService(
             username: targetUsername,
             accessToken,
             userAgent: buildEffectiveUserAgent(config),
+            mediaTypes: config.syncMediaTypes,
             statuses: config.syncStatuses,
             includePrivate: config.includePrivate,
             maxPerStatus: config.maxPerStatus,
@@ -664,7 +687,13 @@ export function createAnimeService(
       const belongsToCurrent = syncMeta.targetUsername === resolvedUsername;
       const rewriteMedia = createPublicMediaRewriter(db);
 
-      const conditions = [eq(animeItem.hidden, false)];
+      const allowedBgmTypes = config.syncMediaTypes.map(
+        (m) => ANIME_MEDIA_TYPE_TO_BGM[m],
+      );
+      const conditions = [
+        eq(animeItem.hidden, false),
+        inArray(animeItem.subjectType, allowedBgmTypes),
+      ];
       if (!config.includePrivate) {
         conditions.push(eq(animeItem.isPrivate, false));
       }
@@ -738,9 +767,13 @@ export function createAnimeService(
         };
       }
 
+      const nowBgmTypes = config.nowMediaTypes.map(
+        (m) => ANIME_MEDIA_TYPE_TO_BGM[m],
+      );
       const conditions = [
         eq(animeItem.status, "watching"),
         eq(animeItem.hidden, false),
+        inArray(animeItem.subjectType, nowBgmTypes),
       ];
       if (!config.includePrivate) {
         conditions.push(eq(animeItem.isPrivate, false));

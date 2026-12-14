@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type {
-  AnimeItemDto,
-  AnimeNowWatchingSnippet,
+import {
+  ANIME_MEDIA_TYPE_SHORT_LABELS,
+  type AnimeItemDto,
+  type AnimeNowWatchingSnippet,
 } from "@/server/modules/anime/contracts";
 
 function NowAnimeThumb({ item }: { item: AnimeItemDto }) {
@@ -19,7 +20,7 @@ function NowAnimeThumb({ item }: { item: AnimeItemDto }) {
   if (stage === 2 || !src) {
     return (
       <div className="now-anime-thumb is-fallback" aria-hidden="true">
-        {item.displayTitle.trim().slice(0, 1).toUpperCase() || "A"}
+        {item.displayTitle.trim().slice(0, 1).toUpperCase() || "B"}
       </div>
     );
   }
@@ -47,6 +48,53 @@ function NowAnimeThumb({ item }: { item: AnimeItemDto }) {
   );
 }
 
+function formatNowProgress(item: AnimeItemDto): {
+  label: string;
+  pct: number | null;
+} {
+  if (item.mediaType === "book") {
+    if (item.volumes > 0) {
+      return {
+        label: `VOL ${item.volStatus} / ${item.volumes}`,
+        pct: Math.max(
+          0,
+          Math.min(100, Math.round((item.volStatus / item.volumes) * 100)),
+        ),
+      };
+    }
+    if (item.volStatus > 0) {
+      return { label: `VOL ${item.volStatus}`, pct: null };
+    }
+    if (item.eps > 0) {
+      return {
+        label: `话 ${item.epStatus} / ${item.eps}`,
+        pct: Math.max(
+          0,
+          Math.min(100, Math.round((item.epStatus / item.eps) * 100)),
+        ),
+      };
+    }
+    return {
+      label: item.epStatus > 0 ? `话 ${item.epStatus}` : "在读",
+      pct: null,
+    };
+  }
+
+  if (item.eps > 0) {
+    return {
+      label: `EP ${item.epStatus} / ${item.eps}`,
+      pct: Math.max(
+        0,
+        Math.min(100, Math.round((item.epStatus / item.eps) * 100)),
+      ),
+    };
+  }
+  return {
+    label: item.epStatus > 0 ? `EP ${item.epStatus}` : "追番中",
+    pct: null,
+  };
+}
+
 export function NowAnimeWatchingSection({
   snippet,
 }: {
@@ -56,17 +104,26 @@ export function NowAnimeWatchingSection({
     return null;
   }
 
+  const hasNonAnime = snippet.items.some((item) => item.mediaType !== "anime");
+  const allBooks = snippet.items.every((item) => item.mediaType === "book");
+  const headingTitle = allBooks
+    ? "正在阅读"
+    : hasNonAnime
+      ? "正在追更"
+      : "正在追番";
+  const headingSub = allBooks
+    ? `BANGUMI · READING (${snippet.totalWatching})`
+    : `BANGUMI · WATCHING (${snippet.totalWatching})`;
+
   return (
     <section
       className="now-section-card now-anime-card"
-      aria-label="正在追番"
+      aria-label={headingTitle}
     >
       <header className="now-section-head">
         <div className="now-anime-head-left">
-          <h2 className="now-section-title">正在追番</h2>
-          <span className="now-section-sub">
-            BANGUMI · WATCHING ({snippet.totalWatching})
-          </span>
+          <h2 className="now-section-title">{headingTitle}</h2>
+          <span className="now-section-sub">{headingSub}</span>
         </div>
         <Link href="/anime" className="now-anime-more-link">
           番剧藏馆 →
@@ -75,16 +132,7 @@ export function NowAnimeWatchingSection({
 
       <div className="now-anime-grid">
         {snippet.items.map((item) => {
-          const pct =
-            item.eps > 0
-              ? Math.max(0, Math.min(100, Math.round((item.epStatus / item.eps) * 100)))
-              : null;
-          const progressLabel =
-            item.eps > 0
-              ? `EP ${item.epStatus} / ${item.eps}`
-              : item.epStatus > 0
-                ? `EP ${item.epStatus}`
-                : "追番中";
+          const { label: progressLabel, pct } = formatNowProgress(item);
 
           return (
             <a
@@ -103,6 +151,11 @@ export function NowAnimeWatchingSection({
                   ) : null}
                 </div>
                 <div className="now-anime-meta">
+                  {hasNonAnime ? (
+                    <span className="now-anime-type-pill">
+                      {ANIME_MEDIA_TYPE_SHORT_LABELS[item.mediaType]}
+                    </span>
+                  ) : null}
                   <span>{progressLabel}</span>
                   {item.airYear ? <span>· {item.airYear}</span> : null}
                 </div>

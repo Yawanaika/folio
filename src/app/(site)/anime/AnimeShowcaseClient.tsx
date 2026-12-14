@@ -2,11 +2,15 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  ANIME_MEDIA_TYPES,
+  ANIME_MEDIA_TYPE_LABELS,
+  ANIME_MEDIA_TYPE_SHORT_LABELS,
   ANIME_SORT_LABELS,
   ANIME_SORT_OPTIONS,
-  ANIME_STATUS_LABELS,
-  ANIME_VIEW_TAB_LABELS,
+  getAnimeStatusLabel,
+  getAnimeViewTabLabel,
   type AnimeItemDto,
+  type AnimeMediaType,
   type AnimePublicView,
   type AnimeSortOption,
   type AnimeViewTab,
@@ -34,18 +38,58 @@ function formatDateShort(iso: string): string {
   return `${y}-${m}-${day}`;
 }
 
-function computeProgressPercent(epStatus: number, eps: number): number | null {
-  if (eps <= 0) return null;
-  return Math.max(0, Math.min(100, Math.round((epStatus / eps) * 100)));
+function computeProgressPercent(item: AnimeItemDto): number | null {
+  if (item.mediaType === "book") {
+    if (item.volumes > 0) {
+      return Math.max(
+        0,
+        Math.min(100, Math.round((item.volStatus / item.volumes) * 100)),
+      );
+    }
+    if (item.eps > 0) {
+      return Math.max(
+        0,
+        Math.min(100, Math.round((item.epStatus / item.eps) * 100)),
+      );
+    }
+    return null;
+  }
+  if (item.eps <= 0) return null;
+  return Math.max(0, Math.min(100, Math.round((item.epStatus / item.eps) * 100)));
 }
 
-function formatEpisodeProgress(item: AnimeItemDto): string {
+function formatItemProgress(item: AnimeItemDto): string {
+  if (item.mediaType === "book") {
+    if (item.volumes > 0) {
+      return `VOL ${item.volStatus} / ${item.volumes}`;
+    }
+    if (item.volStatus > 0) {
+      return `VOL ${item.volStatus}`;
+    }
+    if (item.eps > 0) {
+      return `话 ${item.epStatus} / ${item.eps}`;
+    }
+    if (item.epStatus > 0) {
+      return `话 ${item.epStatus}`;
+    }
+    return "";
+  }
   if (item.eps > 0) {
     return `EP ${item.epStatus} / ${item.eps}`;
   }
   if (item.epStatus > 0) {
     return `EP ${item.epStatus}`;
   }
+  return "";
+}
+
+function formatTotalLengthMeta(item: AnimeItemDto): string {
+  if (item.mediaType === "book") {
+    if (item.volumes > 0) return `${item.volumes} 卷`;
+    if (item.eps > 0) return `${item.eps} 话`;
+    return "";
+  }
+  if (item.eps > 0) return `${item.eps} 话`;
   return "";
 }
 
@@ -67,7 +111,7 @@ function AnimeCoverImage({
     return (
       <div className="anime-cover-plate" aria-hidden="true">
         <span className="anime-cover-monogram">
-          {title.trim().slice(0, 1).toUpperCase() || "A"}
+          {title.trim().slice(0, 1).toUpperCase() || "B"}
         </span>
         <span className="anime-cover-plate-name">{title}</span>
       </div>
@@ -123,29 +167,74 @@ function BangumiAvatar({
   );
 }
 
-function resolveInitialTab(data: AnimePublicView): AnimeViewTab {
-  const preferred = data.config.defaultTab;
-  if (preferred === "dropped" && !data.config.showDroppedTab) {
-    return "watching";
+function resolveAvailableMediaTypes(data: AnimePublicView): AnimeMediaType[] {
+  const set = new Set<AnimeMediaType>(data.config.syncMediaTypes);
+  for (const item of data.items) {
+    set.add(item.mediaType);
   }
-  if (preferred !== "all") {
-    const hasPreferred = data.items.some((item) => item.status === preferred);
-    if (!hasPreferred && data.items.length > 0) {
-      if (data.items.some((i) => i.status === "watching")) return "watching";
-      if (data.items.some((i) => i.status === "watched")) return "watched";
+  const ordered = ANIME_MEDIA_TYPES.filter((m) => set.has(m));
+  return ordered.length > 0 ? ordered : ["anime"];
+}
+
+function resolveInitialMediaType(
+  data: AnimePublicView,
+  available: AnimeMediaType[],
+): AnimeMediaType {
+  const preferred = data.config.defaultMediaType;
+  if (
+    available.includes(preferred) &&
+    data.items.some((item) => item.mediaType === preferred)
+  ) {
+    return preferred;
+  }
+  const firstWithItems = available.find((m) =>
+    data.items.some((item) => item.mediaType === m),
+  );
+  if (firstWithItems) return firstWithItems;
+  return available.includes(preferred) ? preferred : (available[0] ?? "anime");
+}
+
+function resolvePreferredTabForItems(
+  scopedItems: AnimeItemDto[],
+  preferred: AnimeViewTab,
+  showDroppedTab: boolean,
+): AnimeViewTab {
+  const target =
+    preferred === "dropped" && !showDroppedTab ? "watching" : preferred;
+  if (target !== "all") {
+    const hasPreferred = scopedItems.some((item) => item.status === target);
+    if (!hasPreferred && scopedItems.length > 0) {
+      if (scopedItems.some((i) => i.status === "watching")) return "watching";
+      if (scopedItems.some((i) => i.status === "watched")) return "watched";
       return "all";
     }
   }
-  return preferred;
+  return target;
 }
 
 export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
-  const { config, profile, stats, items, configured, resolvedUsername, syncedAt } =
+  const { config, profile, items, configured, resolvedUsername, syncedAt } =
     data;
 
-  const [activeTab, setActiveTab] = useState<AnimeViewTab>(() =>
-    resolveInitialTab(data),
+  const availableMediaTypes = useMemo(
+    () => resolveAvailableMediaTypes(data),
+    [data],
   );
+
+  const [activeMediaType, setActiveMediaType] = useState<AnimeMediaType>(() =>
+    resolveInitialMediaType(data, availableMediaTypes),
+  );
+
+  const [activeTab, setActiveTab] = useState<AnimeViewTab>(() => {
+    const initialMedia = resolveInitialMediaType(data, availableMediaTypes);
+    const scoped = data.items.filter((i) => i.mediaType === initialMedia);
+    return resolvePreferredTabForItems(
+      scoped,
+      config.defaultTab,
+      config.showDroppedTab,
+    );
+  });
+
   const [sortBy, setSortBy] = useState<AnimeSortOption>("updated");
   const [query, setQuery] = useState("");
   const [highRatedOnly, setHighRatedOnly] = useState(false);
@@ -163,20 +252,70 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectedItem]);
 
+  const mediaCounts = useMemo(() => {
+    const counts: Record<AnimeMediaType, number> = {
+      anime: 0,
+      book: 0,
+      real: 0,
+    };
+    for (const item of items) {
+      counts[item.mediaType] += 1;
+    }
+    return counts;
+  }, [items]);
+
+  const mediaScopedItems = useMemo(
+    () => items.filter((item) => item.mediaType === activeMediaType),
+    [items, activeMediaType],
+  );
+
+  const activeStats = useMemo(() => {
+    let watching = 0;
+    let watched = 0;
+    let wish = 0;
+    let totalEpisodes = 0;
+    let totalVolumes = 0;
+    let ratedCount = 0;
+    let rateSum = 0;
+
+    for (const item of mediaScopedItems) {
+      if (item.status === "watching") watching += 1;
+      else if (item.status === "watched") watched += 1;
+      else if (item.status === "wish") wish += 1;
+      totalEpisodes += Math.max(0, item.epStatus);
+      totalVolumes += Math.max(0, item.volStatus);
+      if (item.userRate > 0) {
+        ratedCount += 1;
+        rateSum += item.userRate;
+      }
+    }
+
+    return {
+      total: mediaScopedItems.length,
+      watching,
+      watched,
+      wish,
+      totalEpisodes,
+      totalVolumes,
+      averageUserRate:
+        ratedCount > 0 ? Math.round((rateSum / ratedCount) * 10) / 10 : 0,
+    };
+  }, [mediaScopedItems]);
+
   const tabCounts = useMemo(() => {
     const counts: Record<AnimeViewTab, number> = {
-      all: items.length,
+      all: mediaScopedItems.length,
       watching: 0,
       watched: 0,
       wish: 0,
       on_hold: 0,
       dropped: 0,
     };
-    for (const item of items) {
+    for (const item of mediaScopedItems) {
       counts[item.status] += 1;
     }
     return counts;
-  }, [items]);
+  }, [mediaScopedItems]);
 
   const availableTabs = useMemo<AnimeViewTab[]>(() => {
     const tabs: AnimeViewTab[] = ["watching", "watched", "wish", "on_hold"];
@@ -188,13 +327,13 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
   }, [config.showDroppedTab]);
 
   const pinnedItems = useMemo(
-    () => items.filter((item) => item.pinned).slice(0, 6),
-    [items],
+    () => mediaScopedItems.filter((item) => item.pinned).slice(0, 6),
+    [mediaScopedItems],
   );
 
   const filteredItems = useMemo(() => {
     const kw = query.trim().toLowerCase();
-    const list = items.filter((item) => {
+    const list = mediaScopedItems.filter((item) => {
       if (activeTab !== "all" && item.status !== activeTab) return false;
       if (highRatedOnly && item.userRate < 8) return false;
       if (kw) {
@@ -228,10 +367,24 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
       }
       return Date.parse(b.bgmUpdatedAt) - Date.parse(a.bgmUpdatedAt);
     });
-  }, [items, activeTab, highRatedOnly, query, sortBy]);
+  }, [mediaScopedItems, activeTab, highRatedOnly, query, sortBy]);
+
+  function onSwitchMediaType(next: AnimeMediaType) {
+    if (next === activeMediaType) return;
+    setActiveMediaType(next);
+    setVisibleCount(PAGE_SIZE);
+    const nextScoped = items.filter((i) => i.mediaType === next);
+    setActiveTab((prevTab) =>
+      resolvePreferredTabForItems(nextScoped, prevTab, config.showDroppedTab),
+    );
+  }
 
   const visibleItems = filteredItems.slice(0, visibleCount);
   const remainingCount = Math.max(0, filteredItems.length - visibleItems.length);
+  const isBookView = activeMediaType === "book";
+  const showVolumesMetric =
+    isBookView &&
+    (activeStats.totalVolumes > 0 || activeStats.totalEpisodes === 0);
 
   if (!configured) {
     return (
@@ -290,33 +443,69 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
             </div>
           </div>
 
+          {availableMediaTypes.length > 1 ? (
+            <div
+              className="anime-media-switcher"
+              role="tablist"
+              aria-label="切换 Bangumi 条目分类"
+            >
+              {availableMediaTypes.map((mediaType) => {
+                const active = activeMediaType === mediaType;
+                return (
+                  <button
+                    key={mediaType}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`anime-media-pill${active ? " is-active" : ""}`}
+                    onClick={() => onSwitchMediaType(mediaType)}
+                  >
+                    <span>{ANIME_MEDIA_TYPE_LABELS[mediaType]}</span>
+                    <span className="anime-media-pill-count">
+                      {mediaCounts[mediaType]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
           {config.showStats ? (
             <dl className="anime-stats-grid">
               <div className="anime-stat-cell">
-                <dt>在看</dt>
-                <dd>{stats.watching}</dd>
+                <dt>{getAnimeStatusLabel("watching", activeMediaType)}</dt>
+                <dd>{activeStats.watching}</dd>
               </div>
               <div className="anime-stat-cell">
-                <dt>看过</dt>
-                <dd>{stats.watched}</dd>
+                <dt>{getAnimeStatusLabel("watched", activeMediaType)}</dt>
+                <dd>{activeStats.watched}</dd>
               </div>
               <div className="anime-stat-cell">
-                <dt>想看</dt>
-                <dd>{stats.wish}</dd>
+                <dt>{getAnimeStatusLabel("wish", activeMediaType)}</dt>
+                <dd>{activeStats.wish}</dd>
               </div>
               <div className="anime-stat-cell">
-                <dt>总收录</dt>
-                <dd>{stats.total}</dd>
+                <dt>
+                  {availableMediaTypes.length > 1
+                    ? `${ANIME_MEDIA_TYPE_SHORT_LABELS[activeMediaType]}收录`
+                    : "总收录"}
+                </dt>
+                <dd>{activeStats.total}</dd>
               </div>
               <div className="anime-stat-cell">
-                <dt>累计话数</dt>
-                <dd>{stats.totalEpisodesWatched.toLocaleString("zh-CN")}</dd>
+                <dt>{showVolumesMetric ? "累计卷数" : "累计话数"}</dt>
+                <dd>
+                  {(showVolumesMetric
+                    ? activeStats.totalVolumes
+                    : activeStats.totalEpisodes
+                  ).toLocaleString("zh-CN")}
+                </dd>
               </div>
               <div className="anime-stat-cell">
                 <dt>个人均分</dt>
                 <dd>
-                  {stats.averageUserRate > 0
-                    ? stats.averageUserRate.toFixed(1)
+                  {activeStats.averageUserRate > 0
+                    ? activeStats.averageUserRate.toFixed(1)
                     : "—"}
                 </dd>
               </div>
@@ -327,15 +516,17 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
 
       {/* Pinned Favorites Spotlight */}
       {pinnedItems.length > 0 && !query.trim() && !highRatedOnly ? (
-        <section className="anime-spotlight" aria-label="博主精选番剧">
+        <section className="anime-spotlight" aria-label="博主精选推荐">
           <div className="anime-section-head">
-            <h2 className="anime-section-title">精选推荐</h2>
+            <h2 className="anime-section-title">
+              精选推荐 · {ANIME_MEDIA_TYPE_LABELS[activeMediaType]}
+            </h2>
             <span className="anime-section-kicker">CURATED PICKS</span>
           </div>
           <div className="anime-spotlight-grid">
             {pinnedItems.map((item) => {
-              const progressText = formatEpisodeProgress(item);
-              const pct = computeProgressPercent(item.epStatus, item.eps);
+              const progressText = formatItemProgress(item);
+              const pct = computeProgressPercent(item);
               return (
                 <button
                   key={item.subjectId}
@@ -365,7 +556,9 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
                       {item.displayTitle}
                     </div>
                     <div className="anime-spotlight-meta">
-                      <span>{ANIME_STATUS_LABELS[item.status]}</span>
+                      <span>
+                        {getAnimeStatusLabel(item.status, item.mediaType)}
+                      </span>
                       {item.airYear ? <span>· {item.airYear}</span> : null}
                       {progressText ? <span>· {progressText}</span> : null}
                     </div>
@@ -396,7 +589,7 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
         <div
           className="anime-tabs"
           role="tablist"
-          aria-label="按观看状态筛选番剧"
+          aria-label="按收藏状态筛选"
         >
           {availableTabs.map((tab) => {
             const active = activeTab === tab;
@@ -412,7 +605,7 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
                   setVisibleCount(PAGE_SIZE);
                 }}
               >
-                <span>{ANIME_VIEW_TAB_LABELS[tab]}</span>
+                <span>{getAnimeViewTabLabel(tab, activeMediaType)}</span>
                 <span className="anime-tab-count">{tabCounts[tab]}</span>
               </button>
             );
@@ -427,9 +620,13 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
               setQuery(e.target.value);
               setVisibleCount(PAGE_SIZE);
             }}
-            placeholder="搜索番名、原名或标签…"
+            placeholder={
+              isBookView
+                ? "搜索书名、原名或标签…"
+                : "搜索名称、原名或标签…"
+            }
             className="anime-search-input"
-            aria-label="搜索番剧"
+            aria-label="搜索条目"
           />
 
           {config.showUserRate ? (
@@ -454,7 +651,9 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
           >
             {ANIME_SORT_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>
-                {ANIME_SORT_LABELS[opt]}
+                {opt === "air_year" && isBookView
+                  ? "发售年份"
+                  : ANIME_SORT_LABELS[opt]}
               </option>
             ))}
           </select>
@@ -465,14 +664,14 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
       {visibleItems.length === 0 ? (
         <section className="anime-empty-card">
           <p className="anime-empty-title">
-            {items.length === 0
-              ? "尚未同步到公开动画记录"
-              : "当前筛选条件下没有匹配的番剧"}
+            {mediaScopedItems.length === 0
+              ? `尚未同步到公开的${ANIME_MEDIA_TYPE_LABELS[activeMediaType]}记录`
+              : "当前筛选条件下没有匹配的条目"}
           </p>
           <p className="anime-empty-desc">
-            {items.length === 0
-              ? "请确认 Bangumi 用户名正确，或在管理后台手动执行一次同步。"
-              : "尝试切换观看状态分组或清空搜索条件。"}
+            {mediaScopedItems.length === 0
+              ? "请确认 Bangumi 账号中存在公开收藏，或在管理后台勾选对应分类后重新同步。"
+              : "尝试切换状态分组或清空搜索条件。"}
           </p>
         </section>
       ) : (
@@ -481,8 +680,9 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
             {visibleItems.map((item) => {
               const showProgress =
                 item.status === "watching" || item.status === "on_hold";
-              const progressText = formatEpisodeProgress(item);
-              const pct = computeProgressPercent(item.epStatus, item.eps);
+              const progressText = formatItemProgress(item);
+              const pct = computeProgressPercent(item);
+              const totalLenMeta = formatTotalLengthMeta(item);
               const displayTags = (
                 item.userTags.length > 0 ? item.userTags : item.subjectTags
               ).slice(0, 3);
@@ -506,7 +706,8 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
                         <span
                           className={`anime-status-chip is-${item.status}`}
                         >
-                          {item.badge || ANIME_STATUS_LABELS[item.status]}
+                          {item.badge ||
+                            getAnimeStatusLabel(item.status, item.mediaType)}
                         </span>
                         {config.showUserRate && item.userRate > 0 ? (
                           <span
@@ -549,8 +750,8 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
                         {config.showBgmScore && item.bgmRank > 0 ? (
                           <span>#{item.bgmRank}</span>
                         ) : null}
-                        {!showProgress && item.eps > 0 ? (
-                          <span>{item.eps} 话</span>
+                        {!showProgress && totalLenMeta ? (
+                          <span>{totalLenMeta}</span>
                         ) : null}
                       </div>
 
@@ -583,7 +784,7 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
                 className="anime-load-more-btn"
                 onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
               >
-                加载更多番剧（剩余 {remainingCount} 部）
+                加载更多（剩余 {remainingCount} 部）
               </button>
             </div>
           ) : null}
@@ -627,7 +828,13 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
                   <span
                     className={`anime-status-chip is-${selectedItem.status}`}
                   >
-                    {ANIME_STATUS_LABELS[selectedItem.status]}
+                    {getAnimeStatusLabel(
+                      selectedItem.status,
+                      selectedItem.mediaType,
+                    )}
+                  </span>
+                  <span className="anime-tag-pill">
+                    {ANIME_MEDIA_TYPE_LABELS[selectedItem.mediaType]}
                   </span>
                   {selectedItem.badge ? (
                     <span className="anime-badge-seal">
@@ -650,17 +857,32 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
                 <dl className="anime-modal-meta">
                   {selectedItem.airDate ? (
                     <div>
-                      <dt>首播</dt>
+                      <dt>
+                        {selectedItem.mediaType === "book" ? "发售" : "首播"}
+                      </dt>
                       <dd>{selectedItem.airDate}</dd>
                     </div>
                   ) : null}
                   <div>
                     <dt>进度</dt>
                     <dd>
-                      {formatEpisodeProgress(selectedItem) ||
-                        (selectedItem.eps > 0 ? `共 ${selectedItem.eps} 话` : "—")}
+                      {formatItemProgress(selectedItem) ||
+                        formatTotalLengthMeta(selectedItem) ||
+                        "—"}
                     </dd>
                   </div>
+                  {selectedItem.mediaType === "book" &&
+                  (selectedItem.volumes > 0 || selectedItem.volStatus > 0) &&
+                  (selectedItem.eps > 0 || selectedItem.epStatus > 0) ? (
+                    <div>
+                      <dt>话数</dt>
+                      <dd>
+                        {selectedItem.eps > 0
+                          ? `${selectedItem.epStatus} / ${selectedItem.eps} 话`
+                          : `${selectedItem.epStatus} 话`}
+                      </dd>
+                    </div>
+                  ) : null}
                   {config.showUserRate ? (
                     <div>
                       <dt>个人评分</dt>

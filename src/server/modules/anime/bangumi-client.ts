@@ -1,9 +1,11 @@
 import "server-only";
 import { errors } from "@/server/http/errors";
 import {
+  ANIME_MEDIA_TYPE_TO_BGM,
   ANIME_STATUS_TO_BGM_TYPE,
   BGM_TYPE_TO_ANIME_STATUS,
   buildBangumiUserUrl,
+  type AnimeMediaType,
   type AnimeStatus,
   type BangumiProfileDto,
 } from "./contracts";
@@ -24,6 +26,8 @@ export interface FetchedBangumiAnimeItem {
   airYear: number | null;
   eps: number;
   epStatus: number;
+  volumes: number;
+  volStatus: number;
   userRate: number;
   bgmScore: number;
   bgmRank: number;
@@ -48,6 +52,7 @@ export interface FetchBangumiOptions {
   username: string;
   accessToken?: string | null;
   userAgent: string;
+  mediaTypes: AnimeMediaType[];
   statuses: AnimeStatus[];
   includePrivate: boolean;
   maxPerStatus: number;
@@ -192,6 +197,7 @@ function parseProfile(
 
 function parseCollectionEntry(
   raw: unknown,
+  expectedSubjectType: number,
   fallbackStatus: AnimeStatus,
   nowMs: number,
 ): FetchedBangumiAnimeItem | null {
@@ -202,8 +208,11 @@ function parseCollectionEntry(
   const subjectId = asNonNegInt(obj.subject_id) || asNonNegInt(subject?.id);
   if (subjectId <= 0) return null;
 
-  const subjectType = asNonNegInt(obj.subject_type) || asNonNegInt(subject?.type) || 2;
-  if (subjectType !== 2) return null;
+  const subjectType =
+    asNonNegInt(obj.subject_type) ||
+    asNonNegInt(subject?.type) ||
+    expectedSubjectType;
+  if (subjectType !== expectedSubjectType) return null;
 
   const rawType = asNonNegInt(obj.type);
   const status = BGM_TYPE_TO_ANIME_STATUS[rawType] ?? fallbackStatus;
@@ -219,6 +228,8 @@ function parseCollectionEntry(
   const airYear = parseAirYear(airDate);
   const eps = asNonNegInt(subject?.eps);
   const epStatus = asNonNegInt(obj.ep_status);
+  const volumes = asNonNegInt(subject?.volumes);
+  const volStatus = asNonNegInt(obj.vol_status);
   const userRate = Math.min(10, asNonNegInt(obj.rate));
   const bgmScore = asScore(subject?.score);
   const bgmRank = asNonNegInt(subject?.rank);
@@ -261,6 +272,8 @@ function parseCollectionEntry(
     airYear,
     eps,
     epStatus,
+    volumes,
+    volStatus,
     userRate,
     bgmScore,
     bgmRank,
@@ -298,44 +311,57 @@ export async function fetchBangumiAnimeSnapshot(
   const collectionUser = encodeURIComponent(profile.username || opts.username);
 
   const deduped = new Map<number, FetchedBangumiAnimeItem>();
+  const uniqueMediaTypes = Array.from(
+    new Set(opts.mediaTypes.length > 0 ? opts.mediaTypes : (["anime"] as const)),
+  );
   const uniqueStatuses = Array.from(new Set(opts.statuses));
 
-  for (const status of uniqueStatuses) {
-    const bgmType = ANIME_STATUS_TO_BGM_TYPE[status];
-    let offset = 0;
-    let collectedForStatus = 0;
+  for (const mediaType of uniqueMediaTypes) {
+    const bgmSubjectType = ANIME_MEDIA_TYPE_TO_BGM[mediaType];
+    for (const status of uniqueStatuses) {
+      const bgmType = ANIME_STATUS_TO_BGM_TYPE[status];
+      let offset = 0;
+      let collectedForStatus = 0;
 
-    while (collectedForStatus < opts.maxPerStatus) {
-      const remaining = opts.maxPerStatus - collectedForStatus;
-      const limit = Math.min(PAGE_LIMIT, remaining);
-      const url = `${BANGUMI_API_BASE}/v0/users/${collectionUser}/collections?subject_type=2&type=${bgmType}&limit=${limit}&offset=${offset}`;
-      const payload = asRecord(await fetchBangumiJson(fetchImpl, url, headers));
-      const rows = Array.isArray(payload?.data) ? payload.data : [];
-      const total = asNonNegInt(payload?.total);
+      while (collectedForStatus < opts.maxPerStatus) {
+        const remaining = opts.maxPerStatus - collectedForStatus;
+        const limit = Math.min(PAGE_LIMIT, remaining);
+        const url = `${BANGUMI_API_BASE}/v0/users/${collectionUser}/collections?subject_type=${bgmSubjectType}&type=${bgmType}&limit=${limit}&offset=${offset}`;
+        const payload = asRecord(
+          await fetchBangumiJson(fetchImpl, url, headers),
+        );
+        const rows = Array.isArray(payload?.data) ? payload.data : [];
+        const total = asNonNegInt(payload?.total);
 
-      if (rows.length === 0) {
-        break;
-      }
-
-      for (const row of rows) {
-        const parsed = parseCollectionEntry(row, status, nowMs);
-        if (!parsed) continue;
-        if (parsed.isPrivate && !opts.includePrivate) continue;
-
-        const existing = deduped.get(parsed.subjectId);
-        if (!existing || parsed.bgmUpdatedAtMs >= existing.bgmUpdatedAtMs) {
-          deduped.set(parsed.subjectId, parsed);
+        if (rows.length === 0) {
+          break;
         }
-      }
 
-      collectedForStatus += rows.length;
-      offset += rows.length;
+        for (const row of rows) {
+          const parsed = parseCollectionEntry(
+            row,
+            bgmSubjectType,
+            status,
+            nowMs,
+          );
+          if (!parsed) continue;
+          if (parsed.isPrivate && !opts.includePrivate) continue;
 
-      if (rows.length < limit) {
-        break;
-      }
-      if (total > 0 && offset >= total) {
-        break;
+          const existing = deduped.get(parsed.subjectId);
+          if (!existing || parsed.bgmUpdatedAtMs >= existing.bgmUpdatedAtMs) {
+            deduped.set(parsed.subjectId, parsed);
+          }
+        }
+
+        collectedForStatus += rows.length;
+        offset += rows.length;
+
+        if (rows.length < limit) {
+          break;
+        }
+        if (total > 0 && offset >= total) {
+          break;
+        }
       }
     }
   }

@@ -2,14 +2,18 @@
 
 import { Save } from "lucide-react";
 import {
+  ANIME_MEDIA_TYPES,
+  ANIME_MEDIA_TYPE_LABELS,
   ANIME_VIEW_TABS,
   ANIME_VIEW_TAB_LABELS,
+  type AnimeMediaType,
   type AnimeViewTab,
 } from "@/server/modules/anime/contracts";
 
 export function AnimePageSettingsTab({
   title,
   subtitle,
+  defaultMediaType,
   defaultTab,
   showDroppedTab,
   showStats,
@@ -17,10 +21,12 @@ export function AnimePageSettingsTab({
   showBgmScore,
   showComments,
   showOnNowPage,
+  nowMediaTypes,
   nowWatchingLimit,
   saving,
   onTitleChange,
   onSubtitleChange,
+  onDefaultMediaTypeChange,
   onDefaultTabChange,
   onShowDroppedTabChange,
   onShowStatsChange,
@@ -28,11 +34,13 @@ export function AnimePageSettingsTab({
   onShowBgmScoreChange,
   onShowCommentsChange,
   onShowOnNowPageChange,
+  onNowMediaTypesChange,
   onNowWatchingLimitChange,
   onSave,
 }: {
   title: string;
   subtitle: string;
+  defaultMediaType: AnimeMediaType;
   defaultTab: AnimeViewTab;
   showDroppedTab: boolean;
   showStats: boolean;
@@ -40,10 +48,12 @@ export function AnimePageSettingsTab({
   showBgmScore: boolean;
   showComments: boolean;
   showOnNowPage: boolean;
+  nowMediaTypes: AnimeMediaType[];
   nowWatchingLimit: number;
   saving: boolean;
   onTitleChange: (v: string) => void;
   onSubtitleChange: (v: string) => void;
+  onDefaultMediaTypeChange: (v: AnimeMediaType) => void;
   onDefaultTabChange: (v: AnimeViewTab) => void;
   onShowDroppedTabChange: (v: boolean) => void;
   onShowStatsChange: (v: boolean) => void;
@@ -51,9 +61,18 @@ export function AnimePageSettingsTab({
   onShowBgmScoreChange: (v: boolean) => void;
   onShowCommentsChange: (v: boolean) => void;
   onShowOnNowPageChange: (v: boolean) => void;
+  onNowMediaTypesChange: (v: AnimeMediaType[]) => void;
   onNowWatchingLimitChange: (v: number) => void;
   onSave: () => Promise<boolean>;
 }) {
+  function toggleNowMediaType(mediaType: AnimeMediaType) {
+    if (nowMediaTypes.includes(mediaType)) {
+      if (nowMediaTypes.length === 1) return;
+      onNowMediaTypesChange(nowMediaTypes.filter((m) => m !== mediaType));
+    } else {
+      onNowMediaTypesChange([...nowMediaTypes, mediaType]);
+    }
+  }
   return (
     <form
       onSubmit={(e) => {
@@ -76,7 +95,24 @@ export function AnimePageSettingsTab({
           </div>
 
           <div className="admin-field">
-            <label className="admin-label">默认打开的分组 Tab</label>
+            <label className="admin-label">默认打开的分类视图</label>
+            <select
+              className="admin-input"
+              value={defaultMediaType}
+              onChange={(e) =>
+                onDefaultMediaTypeChange(e.target.value as AnimeMediaType)
+              }
+            >
+              {ANIME_MEDIA_TYPES.map((mt) => (
+                <option key={mt} value={mt}>
+                  {ANIME_MEDIA_TYPE_LABELS[mt]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="admin-field">
+            <label className="admin-label">默认打开的状态分组 Tab</label>
             <select
               className="admin-input"
               value={defaultTab}
@@ -156,12 +192,31 @@ export function AnimePageSettingsTab({
                 checked={showOnNowPage}
                 onChange={(e) => onShowOnNowPageChange(e.target.checked)}
               />
-              <span>自动在 /now 页面展示当前「在看」的番剧进度卡片</span>
+              <span>自动在 /now 页面展示当前「在看 / 在读」进度卡片</span>
             </label>
           </div>
 
           <div className="admin-field">
-            <label className="admin-label">/now 最多展示在看番剧数量（1–8）</label>
+            <label className="admin-label">/now 联动展示的分类</label>
+            <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: 6 }}>
+              {ANIME_MEDIA_TYPES.map((mt) => (
+                <label
+                  key={mt}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={nowMediaTypes.includes(mt)}
+                    onChange={() => toggleNowMediaType(mt)}
+                  />
+                  <span>{ANIME_MEDIA_TYPE_LABELS[mt]}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="admin-field">
+            <label className="admin-label">/now 最多展示数量（1–8）</label>
             <input
               type="number"
               min={1}

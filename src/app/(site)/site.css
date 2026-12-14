@@ -9214,3 +9214,61 @@ html[data-reading-focus="true"] .site-footer:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Multi-media-type switcher (Anime / Manga & Light Novel / Real) */
+.anime-media-switcher {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.anime-media-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink-secondary);
+  font-family: var(--font-serif);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+.anime-media-pill:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.anime-media-pill.is-active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+.anime-media-pill-count {
+  font-family: var(--font-code);
+  font-size: 0.74rem;
+  font-weight: 500;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+
+.now-anime-type-pill {
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--rule-strong);
+  background: var(--paper-card);
+  color: var(--ink-secondary);
+  font-size: 0.68rem;
+  line-height: 1.5;
+}

@@ -16,12 +16,15 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function makeBgmCollectionEntry(opts: {
   subjectId: number;
+  subjectType?: number;
   type: number;
   name: string;
   nameCn?: string;
   rate?: number;
   epStatus?: number;
   eps?: number;
+  volStatus?: number;
+  volumes?: number;
   score?: number;
   rank?: number;
   date?: string;
@@ -30,24 +33,27 @@ function makeBgmCollectionEntry(opts: {
   isPrivate?: boolean;
   updatedAt?: string;
 }) {
+  const subjectType = opts.subjectType ?? 2;
   return {
     subject_id: opts.subjectId,
-    subject_type: 2,
+    subject_type: subjectType,
     type: opts.type,
     rate: opts.rate ?? 0,
     ep_status: opts.epStatus ?? 0,
+    vol_status: opts.volStatus ?? 0,
     comment: opts.comment ?? "",
     tags: opts.tags ?? [],
     private: opts.isPrivate ?? false,
     updated_at: opts.updatedAt ?? "2026-10-01T12:00:00Z",
     subject: {
       id: opts.subjectId,
-      type: 2,
+      type: subjectType,
       name: opts.name,
       name_cn: opts.nameCn ?? "",
       short_summary: `${opts.name} 简介内容`,
       date: opts.date ?? "2024-04-01",
       eps: opts.eps ?? 12,
+      volumes: opts.volumes ?? 0,
       score: opts.score ?? 8.2,
       rank: opts.rank ?? 120,
       images: {
@@ -415,6 +421,143 @@ describe("anime module (Bangumi v0 SQLite sync & /now integration)", () => {
       });
       const switched = await service.syncNow();
       expect(switched.items.map((i) => i.subjectId)).toEqual([90001]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("syncs anime (2), books/manga/light novels (1 with volumes), and real-life (6) together and filters /now by nowMediaTypes", async () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/v0/users/multi")) {
+          return jsonResponse({
+            id: 777,
+            username: "multi",
+            nickname: "全能藏馆",
+            sign: "动画漫画日剧全收",
+          });
+        }
+
+        const parsed = new URL(url);
+        const subjectType = Number(parsed.searchParams.get("subject_type"));
+        const type = Number(parsed.searchParams.get("type"));
+
+        if (subjectType === 2 && type === 3) {
+          return jsonResponse({
+            total: 1,
+            limit: 50,
+            offset: 0,
+            data: [
+              makeBgmCollectionEntry({
+                subjectId: 30001,
+                subjectType: 2,
+                type: 3,
+                name: "Anime One",
+                nameCn: "在看动画",
+                epStatus: 6,
+                eps: 12,
+                updatedAt: "2026-11-01T10:00:00Z",
+              }),
+            ],
+          });
+        }
+
+        if (subjectType === 1 && type === 3) {
+          return jsonResponse({
+            total: 1,
+            limit: 50,
+            offset: 0,
+            data: [
+              makeBgmCollectionEntry({
+                subjectId: 30002,
+                subjectType: 1,
+                type: 3,
+                name: "Book One",
+                nameCn: "在读轻小说",
+                epStatus: 14,
+                eps: 0,
+                volStatus: 5,
+                volumes: 12,
+                rate: 9,
+                updatedAt: "2026-11-03T10:00:00Z",
+              }),
+            ],
+          });
+        }
+
+        if (subjectType === 6 && type === 2) {
+          return jsonResponse({
+            total: 1,
+            limit: 50,
+            offset: 0,
+            data: [
+              makeBgmCollectionEntry({
+                subjectId: 30003,
+                subjectType: 6,
+                type: 2,
+                name: "Real Drama",
+                nameCn: "看过日剧",
+                epStatus: 10,
+                eps: 10,
+                rate: 8,
+                updatedAt: "2026-11-02T10:00:00Z",
+              }),
+            ],
+          });
+        }
+
+        return jsonResponse({ total: 0, limit: 50, offset: 0, data: [] });
+      };
+
+      const service = createAnimeService(db, {
+        fetchImpl,
+        now: () => Date.parse("2026-11-10T00:00:00Z"),
+      });
+
+      service.saveConfig({
+        username: "multi",
+        syncMediaTypes: ["anime", "book", "real"],
+        defaultMediaType: "anime",
+        syncStatuses: ["watching", "watched"],
+        showOnNowPage: true,
+        nowMediaTypes: ["anime", "book"],
+      });
+
+      const overview = await service.syncNow();
+      expect(overview.items).toHaveLength(3);
+
+      const bookItem = overview.items.find((i) => i.subjectId === 30002)!;
+      expect(bookItem.mediaType).toBe("book");
+      expect(bookItem.subjectType).toBe(1);
+      expect(bookItem.volStatus).toBe(5);
+      expect(bookItem.volumes).toBe(12);
+
+      const realItem = overview.items.find((i) => i.subjectId === 30003)!;
+      expect(realItem.mediaType).toBe("real");
+      expect(realItem.subjectType).toBe(6);
+
+      const pub = await service.getPublicView({ allowSync: false });
+      expect(pub.stats.mediaCounts).toEqual({ anime: 1, book: 1, real: 1 });
+      expect(pub.stats.totalVolumesRead).toBe(5);
+
+      // /now configured with ["anime", "book"] includes both watching anime and reading book
+      const nowSnippet = service.getNowWatchingSnippet({ allowSync: false });
+      expect(nowSnippet.enabled).toBe(true);
+      expect(nowSnippet.totalWatching).toBe(2);
+      expect(nowSnippet.items.map((i) => i.subjectId)).toEqual([30002, 30001]);
+
+      // Restricting /now back to ["anime"] excludes book
+      service.saveConfig({
+        ...overview.config,
+        nowMediaTypes: ["anime"],
+      });
+      const animeOnlyNow = service.getNowWatchingSnippet({ allowSync: false });
+      expect(animeOnlyNow.items.map((i) => i.subjectId)).toEqual([30001]);
     } finally {
       sqlite.close();
     }
