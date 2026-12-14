@@ -53,6 +53,12 @@ export function revalidateGames(): void {
   safeRevalidatePath("/sitemap.xml");
 }
 
+export function revalidateAnime(): void {
+  safeRevalidatePath("/anime");
+  safeRevalidatePath("/now");
+  safeRevalidatePath("/sitemap.xml");
+}
+
 export function revalidateProjects(): void {
   safeRevalidatePath("/projects");
   safeRevalidatePath("/sitemap.xml");

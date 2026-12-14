@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { renderMarkdown } from "@/server/markdown";
+import { getAnimeService } from "@/server/modules/anime";
 import { getNowService } from "@/server/modules/now";
 import {
   buildPageMetadata,
   loadSafePublicSettings,
 } from "@/server/modules/settings";
 import { formatEditorialDate } from "../_components/format";
+import { NowAnimeWatchingSection } from "./NowAnimeWatchingSection";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +23,9 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function NowPage() {
   const nowData = getNowService().get();
+  const watchingAnime = getAnimeService().getNowWatchingSnippet({
+    allowSync: true,
+  });
   const settings = loadSafePublicSettings();
   const html = nowData.markdown.trim()
     ? await renderMarkdown(nowData.markdown)
@@ -111,6 +116,8 @@ export default async function NowPage() {
           ))}
         </div>
       ) : null}
+
+      <NowAnimeWatchingSection snippet={watchingAnime} />
 
       {html ? (
         <section className="now-markdown-section">

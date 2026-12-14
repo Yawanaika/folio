@@ -330,13 +330,13 @@ describe("albums, friends, music, and nav-tab settings modules", () => {
       });
 
       // Default navigation uses semantic groups:
-      // 文章 / 动态 / 项目 / 藏馆(书签·照片墙·音乐·游戏) / 此刻 + 页脚(留言板·友链·关于)
+      // 文章 / 动态 / 项目 / 藏馆(书签·照片墙·音乐·游戏·番剧) / 此刻 + 页脚(留言板·友链·关于)
       const defaultSplit = splitSiteNavTabs(DEFAULT_NAV_TABS);
       expect(
         defaultSplit.headerItems.map((item) =>
           item.kind === "collection" ? `${item.label}(${item.tabs.map((t) => t.label).join(",")})` : item.tab.label,
         ),
-      ).toEqual(["文章", "动态", "项目", "藏馆(书签,照片墙,音乐,游戏)", "此刻"]);
+      ).toEqual(["文章", "动态", "项目", "藏馆(书签,照片墙,音乐,游戏,番剧)", "此刻"]);
       expect(defaultSplit.footerTabs.map((t) => t.href)).toEqual([
         "/guestbook",
         "/friends",
@@ -377,10 +377,18 @@ describe("albums, friends, music, and nav-tab settings modules", () => {
         ]),
       ).toBe(true);
       expect(isLegacyDefaultNavTabs(DEFAULT_NAV_TABS)).toBe(false);
-      // Previous 11-item default snapshot (before /games) also upgrades transparently
+      // Previous 11-item default snapshot (before /games and /anime) upgrades transparently
       expect(
         isLegacyDefaultNavTabs(
-          DEFAULT_NAV_TABS.filter((item) => item.id !== "games"),
+          DEFAULT_NAV_TABS.filter(
+            (item) => item.id !== "games" && item.id !== "anime",
+          ),
+        ),
+      ).toBe(true);
+      // Previous 12-item default snapshot (before /anime) also upgrades transparently
+      expect(
+        isLegacyDefaultNavTabs(
+          DEFAULT_NAV_TABS.filter((item) => item.id !== "anime"),
         ),
       ).toBe(true);
 

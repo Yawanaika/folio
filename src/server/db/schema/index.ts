@@ -14,3 +14,4 @@ export * from "./memo";
 export * from "./github-user";
 export * from "./oauth-account";
 export * from "./comment";
+export * from "./anime";

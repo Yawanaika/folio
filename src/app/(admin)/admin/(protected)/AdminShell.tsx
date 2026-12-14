@@ -24,6 +24,7 @@ import {
   ScrollText,
   Settings,
   Sparkles,
+  Tv,
 } from "lucide-react";
 import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { adminApi } from "@/lib/admin-api";
@@ -66,6 +67,7 @@ const NAV_GROUPS = [
       { href: "/admin/albums", label: "照片墙", icon: Camera, exact: false },
       { href: "/admin/music", label: "音乐歌单", icon: Music, exact: false },
       { href: "/admin/games", label: "游戏藏馆", icon: Gamepad2, exact: false },
+      { href: "/admin/anime", label: "番剧藏馆", icon: Tv, exact: false },
       { href: "/admin/projects", label: "项目展示", icon: FolderKanban, exact: false },
       { href: "/admin/friends", label: "友链管理", icon: Link2, exact: false },
       { href: "/admin/links", label: "外链管理", icon: ExternalLink, exact: false },
