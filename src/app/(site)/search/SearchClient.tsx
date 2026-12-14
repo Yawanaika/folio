@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 import type { SearchResult } from "@/server/modules/search/contracts";
 import { formatEditorialDate, hostnameOf, postHref } from "../_components/format";
 
@@ -44,7 +44,10 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
           signal: controller.signal,
         });
         if (!res.ok) {
-          throw new Error("搜索服务暂时不可用");
+          if (!controller.signal.aborted) {
+            setError("搜索服务暂时不可用");
+          }
+          return;
         }
         const data = (await res.json()) as SearchResult;
         if (!controller.signal.aborted) {
@@ -95,7 +98,7 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
     };
   }, [initialQuery]);
 
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
+  function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     void runSearch(query, kind);
   }

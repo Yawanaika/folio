@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { Film, ImagePlus, Pin, Plus, Trash2, X } from "lucide-react";
 import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import {
@@ -78,7 +78,7 @@ export function MemosAdminClient({
     setImageUrlDraft("");
   }
 
-  async function onCreate(e: FormEvent) {
+  async function onCreate(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setBusy(true);

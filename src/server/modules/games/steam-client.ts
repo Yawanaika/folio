@@ -796,7 +796,7 @@ export async function fetchSteamSnapshotViaWebApi(params: {
 
 function decodeXmlEntities(text: string): string {
   return text
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/<!\[CDATA\[([\s\S]*?)]]>/g, "$1")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")

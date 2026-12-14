@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Copy, KeyRound, PlugZap, Save } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import type {
@@ -47,7 +47,7 @@ export function BotSettingsCard({
     }
   }
 
-  async function onSave(e: FormEvent) {
+  async function onSave(e: SubmitEvent) {
     e.preventDefault();
     onNotice(null);
     setSaving(true);

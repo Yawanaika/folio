@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import {
   NAV_TAB_ICON_LABELS,
@@ -84,7 +84,7 @@ export function ExternalLinksAdminClient({
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function onSaveConfig(e: FormEvent) {
+  async function onSaveConfig(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setSavingConfig(true);
@@ -105,7 +105,7 @@ export function ExternalLinksAdminClient({
     }
   }
 
-  async function onSubmitLink(e: FormEvent) {
+  async function onSubmitLink(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setBusy(true);

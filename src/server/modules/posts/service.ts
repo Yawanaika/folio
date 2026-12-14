@@ -368,6 +368,56 @@ export function createPostsService(db: AppDatabase) {
     return catRow?.id ?? null;
   }
 
+  function emptyPaginatedPosts(page: number, size: number): PaginatedPostsDto {
+    return {
+      items: [],
+      total: 0,
+      page,
+      size,
+      totalPages: 0,
+    };
+  }
+
+  function appendTaxonomyConditions(
+    conditions: SQL[],
+    categoryFilter?: string,
+    tagFilter?: string,
+  ): boolean {
+    if (categoryFilter) {
+      const catId = queryCategoryId(categoryFilter);
+      if (catId === null) return false;
+      conditions.push(eq(post.categoryId, catId));
+    }
+    if (tagFilter) {
+      const taggedPostIds = queryPostIdsByTag(tagFilter);
+      if (taggedPostIds.length === 0) return false;
+      conditions.push(inArray(post.id, taggedPostIds));
+    }
+    return true;
+  }
+
+  function queryRelatedPublishedPosts(
+    direction: "outbound" | "backlink",
+    postId: number,
+  ): PostLinkRef[] {
+    const joinCol =
+      direction === "outbound" ? postLink.targetPostId : postLink.sourcePostId;
+    const filterCol =
+      direction === "outbound" ? postLink.sourcePostId : postLink.targetPostId;
+    return db
+      .select({
+        id: post.id,
+        kind: post.kind,
+        title: post.title,
+        slug: post.slug,
+        summary: post.summary,
+      })
+      .from(postLink)
+      .innerJoin(post, eq(joinCol, post.id))
+      .where(and(eq(filterCol, postId), eq(post.status, "published")))
+      .all();
+  }
+
   return {
     /**
      * Promotes any scheduled posts whose `scheduledAt <= now` into `published`.
@@ -425,32 +475,10 @@ export function createPostsService(db: AppDatabase) {
         conditions.push(eq(post.maturity, query.maturity));
       }
 
-      if (query.category) {
-        const catId = queryCategoryId(query.category);
-        if (catId === null) {
-          return {
-            items: [],
-            total: 0,
-            page: query.page,
-            size: query.size,
-            totalPages: 0,
-          };
-        }
-        conditions.push(eq(post.categoryId, catId));
-      }
-
-      if (query.tag) {
-        const taggedPostIds = queryPostIdsByTag(query.tag);
-        if (taggedPostIds.length === 0) {
-          return {
-            items: [],
-            total: 0,
-            page: query.page,
-            size: query.size,
-            totalPages: 0,
-          };
-        }
-        conditions.push(inArray(post.id, taggedPostIds));
+      if (
+        !appendTaxonomyConditions(conditions, query.category, query.tag)
+      ) {
+        return emptyPaginatedPosts(query.page, query.size);
       }
 
       const whereClause = and(...conditions);
@@ -493,31 +521,8 @@ export function createPostsService(db: AppDatabase) {
       const [summary] = hydrateSummaries([row]);
       if (!summary) return null;
 
-      const outboundRows = db
-        .select({
-          id: post.id,
-          kind: post.kind,
-          title: post.title,
-          slug: post.slug,
-          summary: post.summary,
-        })
-        .from(postLink)
-        .innerJoin(post, eq(postLink.targetPostId, post.id))
-        .where(and(eq(postLink.sourcePostId, row.id), eq(post.status, "published")))
-        .all();
-
-      const backlinkRows = db
-        .select({
-          id: post.id,
-          kind: post.kind,
-          title: post.title,
-          slug: post.slug,
-          summary: post.summary,
-        })
-        .from(postLink)
-        .innerJoin(post, eq(postLink.sourcePostId, post.id))
-        .where(and(eq(postLink.targetPostId, row.id), eq(post.status, "published")))
-        .all();
+      const outboundRows = queryRelatedPublishedPosts("outbound", row.id);
+      const backlinkRows = queryRelatedPublishedPosts("backlink", row.id);
 
       let prev: PostLinkRef | null = null;
       let next: PostLinkRef | null = null;
@@ -628,31 +633,10 @@ export function createPostsService(db: AppDatabase) {
       const conditions: SQL[] = [];
       if (query.kind) conditions.push(eq(post.kind, query.kind));
       if (query.status) conditions.push(eq(post.status, query.status));
-      if (query.category) {
-        const catId = queryCategoryId(query.category);
-        if (catId === null) {
-          return {
-            items: [],
-            total: 0,
-            page: query.page,
-            size: query.size,
-            totalPages: 0,
-          };
-        }
-        conditions.push(eq(post.categoryId, catId));
-      }
-      if (query.tag) {
-        const taggedPostIds = queryPostIdsByTag(query.tag);
-        if (taggedPostIds.length === 0) {
-          return {
-            items: [],
-            total: 0,
-            page: query.page,
-            size: query.size,
-            totalPages: 0,
-          };
-        }
-        conditions.push(inArray(post.id, taggedPostIds));
+      if (
+        !appendTaxonomyConditions(conditions, query.category, query.tag)
+      ) {
+        return emptyPaginatedPosts(query.page, query.size);
       }
       if (query.q) {
         const pat = `%${escapeLikePattern(query.q)}%`;

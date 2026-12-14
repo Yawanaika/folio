@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import {
   ArrowLeft,
   Film,
@@ -86,7 +86,7 @@ export function AlbumDetailClient({
     }
   }
 
-  async function onAddByUrl(e: FormEvent) {
+  async function onAddByUrl(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setAdding(true);

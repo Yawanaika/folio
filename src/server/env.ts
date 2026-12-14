@@ -15,7 +15,7 @@ const optionalString = z.preprocess(
 const optionalUrl = z.preprocess(
   (value) =>
     typeof value === "string" && value.trim() === "" ? undefined : value,
-  z.string().url().optional(),
+  z.url().optional(),
 );
 
 const envSchema = z.object({
@@ -24,7 +24,7 @@ const envSchema = z.object({
     .default("development"),
   DATABASE_PATH: z.string().min(1).default("./data/folio.db"),
   BACKUP_DIR: z.string().min(1).default("./backups"),
-  FRONTEND_ORIGIN: z.string().url().default("http://localhost:3000"),
+  FRONTEND_ORIGIN: z.url().default("http://localhost:3000"),
   SITE_URL: optionalUrl,
   AUTH_SECRET: optionalString,
   VISITOR_SALT: optionalString,
@@ -52,7 +52,7 @@ const envSchema = z.object({
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
-  console.error("Invalid environment variables", parsed.error.flatten());
+  console.error("Invalid environment variables", z.flattenError(parsed.error));
   throw new Error("Invalid environment variables");
 }
 

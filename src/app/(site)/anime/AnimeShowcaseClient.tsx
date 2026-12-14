@@ -2,6 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  formatIsoDateShort as formatDateShort,
+  formatSyncTime,
+} from "@/app/(site)/_components/format";
+import {
   ANIME_MEDIA_TYPES,
   ANIME_MEDIA_TYPE_LABELS,
   ANIME_MEDIA_TYPE_SHORT_LABELS,
@@ -17,26 +21,6 @@ import {
 } from "@/server/modules/anime/contracts";
 
 const PAGE_SIZE = 24;
-
-function formatSyncTime(iso: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${m}-${day} ${hh}:${mm}`;
-}
-
-function formatDateShort(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
 
 function computeProgressPercent(item: AnimeItemDto): number | null {
   if (item.mediaType === "book") {
@@ -667,11 +651,6 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
             {mediaScopedItems.length === 0
               ? `尚未同步到公开的${ANIME_MEDIA_TYPE_LABELS[activeMediaType]}记录`
               : "当前筛选条件下没有匹配的条目"}
-          </p>
-          <p className="anime-empty-desc">
-            {mediaScopedItems.length === 0
-              ? "请确认 Bangumi 账号中存在公开收藏，或在管理后台勾选对应分类后重新同步。"
-              : "尝试切换状态分组或清空搜索条件。"}
           </p>
         </section>
       ) : (

@@ -43,6 +43,32 @@ function buildRedirectUrl(pathOrRelative: string, query?: Record<string, string>
   return target.toString();
 }
 
+function buildOAuthOutcomeResponse(
+  outcome:
+    | { intent: "visitor"; returnTo: string; token: string }
+    | { intent: "admin"; returnTo: string; adminToken: string }
+    | { intent: "bind_admin"; returnTo: string },
+  boundProvider: string,
+): Response {
+  const headers = new Headers({
+    Location: buildRedirectUrl(
+      outcome.returnTo,
+      outcome.intent === "bind_admin"
+        ? { oauth_bound: boundProvider }
+        : undefined,
+    ),
+    "Cache-Control": "no-store",
+  });
+  headers.append("Set-Cookie", clearOAuthStateCookieHeader());
+
+  if (outcome.intent === "visitor") {
+    headers.append("Set-Cookie", buildOAuthCookieHeader(outcome.token));
+  } else if (outcome.intent === "admin") {
+    headers.append("Set-Cookie", buildAdminCookieHeader(outcome.adminToken));
+  }
+  return new Response(null, { status: 302, headers });
+}
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ provider: string }> },
@@ -127,21 +153,7 @@ export async function GET(
         currentAdminId: admin?.id ?? null,
       });
 
-      const headers = new Headers({
-        Location: buildRedirectUrl(
-          outcome.returnTo,
-          outcome.intent === "bind_admin" ? { oauth_bound: "steam" } : undefined,
-        ),
-        "Cache-Control": "no-store",
-      });
-      headers.append("Set-Cookie", clearOAuthStateCookieHeader());
-
-      if (outcome.intent === "visitor") {
-        headers.append("Set-Cookie", buildOAuthCookieHeader(outcome.token));
-      } else if (outcome.intent === "admin") {
-        headers.append("Set-Cookie", buildAdminCookieHeader(outcome.adminToken));
-      }
-      return new Response(null, { status: 302, headers });
+      return buildOAuthOutcomeResponse(outcome, "steam");
     }
 
     const oauthError = url.searchParams.get("error");
@@ -164,21 +176,7 @@ export async function GET(
       currentAdminId: admin?.id ?? null,
     });
 
-    const headers = new Headers({
-      Location: buildRedirectUrl(
-        outcome.returnTo,
-        outcome.intent === "bind_admin" ? { oauth_bound: provider } : undefined,
-      ),
-      "Cache-Control": "no-store",
-    });
-    headers.append("Set-Cookie", clearOAuthStateCookieHeader());
-
-    if (outcome.intent === "visitor") {
-      headers.append("Set-Cookie", buildOAuthCookieHeader(outcome.token));
-    } else if (outcome.intent === "admin") {
-      headers.append("Set-Cookie", buildAdminCookieHeader(outcome.adminToken));
-    }
-    return new Response(null, { status: 302, headers });
+    return buildOAuthOutcomeResponse(outcome, provider);
   } catch (err) {
     const message =
       err instanceof AppError

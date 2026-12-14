@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Save, Trash2 } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import type {
@@ -25,7 +25,7 @@ export function NeteaseSettingsCard({
   const [cookieInput, setCookieInput] = useState("");
   const [saving, setSaving] = useState(false);
 
-  async function onSaveNeteaseSettings(e: FormEvent) {
+  async function onSaveNeteaseSettings(e: SubmitEvent) {
     e.preventDefault();
     onNotice(null);
     setSaving(true);

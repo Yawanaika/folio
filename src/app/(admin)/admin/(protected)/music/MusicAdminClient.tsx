@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type SubmitEvent } from "react";
 import { Plus, Save, Trash2 } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import type { MediaDto } from "@/server/modules/media/contracts";
@@ -110,7 +110,7 @@ export function MusicAdminClient({
     }
   }
 
-  async function onCreatePlaylist(e: FormEvent) {
+  async function onCreatePlaylist(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setCreatingPl(true);
@@ -143,7 +143,7 @@ export function MusicAdminClient({
     }
   }
 
-  async function onSavePlaylist(e: FormEvent) {
+  async function onSavePlaylist(e: SubmitEvent) {
     e.preventDefault();
     if (!activePlaylist) return;
     setNotice(null);

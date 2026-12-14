@@ -41,10 +41,10 @@ function escapeRegExp(value: string): string {
 function stripMarkdownToPlainText(raw: string): string {
   return raw
     .replace(/```[\s\S]*?```/g, " ")
-    .replace(/\[\[[^\]|]+\|([^\]]+)\]\]/g, "$1")
-    .replace(/\[\[([^\]]+)\]\]/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[\[[^\]|]+\|([^\]]+)]]/g, "$1")
+    .replace(/\[\[([^\]]+)]]/g, "$1")
+    .replace(/!\[[^\]]*]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
     .replace(/^\s*[-*+]\s+/gm, "")
     .replace(/^\s*\d+\.\s+/gm, "")
@@ -159,20 +159,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
         LIMIT ?
       `;
       const args = kind ? [ftsQuery, kind, limit] : [ftsQuery, limit];
-      const rows = sqlite.prepare(sql).all(...args) as RawSearchRow[];
-      return rows.map((row) => ({
-        id: row.id,
-        kind: row.kind,
-        maturity: row.maturity,
-        title: row.title,
-        slug: row.slug,
-        summary: row.summary,
-        snippet: buildHighlightedSnippet(row.summary, row.content, q),
-        publishedAt:
-          row.published_at === null
-            ? null
-            : new Date(row.published_at).toISOString(),
-      }));
+      return queryPostRows(sql, args, q);
     }
 
     const pattern = `%${escapeLikePattern(q)}%`;
@@ -202,6 +189,14 @@ export function createSearchService(sqlite: DatabaseConnection) {
     const args = kind
       ? [kind, pattern, pattern, pattern, pattern, limit]
       : [pattern, pattern, pattern, pattern, limit];
+    return queryPostRows(sql, args, q);
+  }
+
+  function queryPostRows(
+    sql: string,
+    args: unknown[],
+    q: string,
+  ): SearchHit[] {
     const rows = sqlite.prepare(sql).all(...args) as RawSearchRow[];
     return rows.map((row) => ({
       id: row.id,
@@ -215,6 +210,28 @@ export function createSearchService(sqlite: DatabaseConnection) {
         row.published_at === null
           ? null
           : new Date(row.published_at).toISOString(),
+    }));
+  }
+
+  function mapBookmarkRows(
+    rows: RawBookmarkSearchRow[],
+    q: string,
+  ): SearchHit[] {
+    return rows.map((row) => ({
+      id: row.id,
+      kind: "bookmark",
+      maturity: null,
+      title: row.title,
+      slug: `bookmark-${row.id}`,
+      summary: row.description,
+      snippet: buildHighlightedSnippet(
+        row.description,
+        [row.description, row.tags, row.url].filter(Boolean).join(" · "),
+        q,
+      ),
+      publishedAt: new Date(row.created_at).toISOString(),
+      url: row.url,
+      category: row.category,
     }));
   }
 
@@ -243,22 +260,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
       const rows = sqlite
         .prepare(sql)
         .all(ftsQuery, limit) as RawBookmarkSearchRow[];
-      return rows.map((row) => ({
-        id: row.id,
-        kind: "bookmark",
-        maturity: null,
-        title: row.title,
-        slug: `bookmark-${row.id}`,
-        summary: row.description,
-        snippet: buildHighlightedSnippet(
-          row.description,
-          [row.description, row.tags, row.url].filter(Boolean).join(" · "),
-          q,
-        ),
-        publishedAt: new Date(row.created_at).toISOString(),
-        url: row.url,
-        category: row.category,
-      }));
+      return mapBookmarkRows(rows, q);
     }
 
     const pattern = `%${escapeLikePattern(q)}%`;
@@ -289,22 +291,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
     const rows = sqlite
       .prepare(sql)
       .all(pattern, pattern, pattern, pattern, pattern, pattern, limit) as RawBookmarkSearchRow[];
-    return rows.map((row) => ({
-      id: row.id,
-      kind: "bookmark",
-      maturity: null,
-      title: row.title,
-      slug: `bookmark-${row.id}`,
-      summary: row.description,
-      snippet: buildHighlightedSnippet(
-        row.description,
-        [row.description, row.tags, row.url].filter(Boolean).join(" · "),
-        q,
-      ),
-      publishedAt: new Date(row.created_at).toISOString(),
-      url: row.url,
-      category: row.category,
-    }));
+    return mapBookmarkRows(rows, q);
   }
 
   return {

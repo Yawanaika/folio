@@ -60,7 +60,7 @@ export async function POST(request: Request) {
         return { ...stats, counted: false };
       }
 
-      let ownHost = "";
+      let ownHost: string;
       try {
         ownHost = new URL(getPublicSiteUrl()).hostname;
       } catch {

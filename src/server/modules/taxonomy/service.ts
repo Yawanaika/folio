@@ -56,8 +56,9 @@ export function createTaxonomyService(db: AppDatabase) {
     },
 
     createCategory(input: CreateCategoryInput): CategoryDto {
+      let created: typeof category.$inferSelect | undefined;
       try {
-        const created = db
+        created = db
           .insert(category)
           .values({
             name: input.name,
@@ -67,14 +68,14 @@ export function createTaxonomyService(db: AppDatabase) {
           })
           .returning()
           .get();
-        if (!created) throw errors.internal("创建分类失败");
-        return toCategoryDto(created);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
           throw errors.conflict("分类名称或 Slug 已存在");
         }
         throw error;
       }
+      if (!created) throw errors.internal("创建分类失败");
+      return toCategoryDto(created);
     },
 
     updateCategory(id: number, input: UpdateCategoryInput): CategoryDto {
@@ -85,8 +86,9 @@ export function createTaxonomyService(db: AppDatabase) {
         .get();
       if (!existing) throw errors.notFound("分类不存在");
 
+      let updated: typeof category.$inferSelect | undefined;
       try {
-        const updated = db
+        updated = db
           .update(category)
           .set({
             ...(input.name !== undefined ? { name: input.name } : {}),
@@ -101,14 +103,14 @@ export function createTaxonomyService(db: AppDatabase) {
           .where(eq(category.id, id))
           .returning()
           .get();
-        if (!updated) throw errors.notFound("分类不存在");
-        return toCategoryDto(updated);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
           throw errors.conflict("分类名称或 Slug 已存在");
         }
         throw error;
       }
+      if (!updated) throw errors.notFound("分类不存在");
+      return toCategoryDto(updated);
     },
 
     deleteCategory(id: number): void {
@@ -131,8 +133,9 @@ export function createTaxonomyService(db: AppDatabase) {
     },
 
     createTag(input: CreateTagInput): TagDto {
+      let created: typeof tag.$inferSelect | undefined;
       try {
-        const created = db
+        created = db
           .insert(tag)
           .values({
             name: input.name,
@@ -140,22 +143,23 @@ export function createTaxonomyService(db: AppDatabase) {
           })
           .returning()
           .get();
-        if (!created) throw errors.internal("创建标签失败");
-        return toTagDto(created);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
           throw errors.conflict("标签名称或 Slug 已存在");
         }
         throw error;
       }
+      if (!created) throw errors.internal("创建标签失败");
+      return toTagDto(created);
     },
 
     updateTag(id: number, input: UpdateTagInput): TagDto {
       const existing = db.select().from(tag).where(eq(tag.id, id)).get();
       if (!existing) throw errors.notFound("标签不存在");
 
+      let updated: typeof tag.$inferSelect | undefined;
       try {
-        const updated = db
+        updated = db
           .update(tag)
           .set({
             ...(input.name !== undefined ? { name: input.name } : {}),
@@ -164,14 +168,14 @@ export function createTaxonomyService(db: AppDatabase) {
           .where(eq(tag.id, id))
           .returning()
           .get();
-        if (!updated) throw errors.notFound("标签不存在");
-        return toTagDto(updated);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
           throw errors.conflict("标签名称或 Slug 已存在");
         }
         throw error;
       }
+      if (!updated) throw errors.notFound("标签不存在");
+      return toTagDto(updated);
     },
 
     deleteTag(id: number): void {

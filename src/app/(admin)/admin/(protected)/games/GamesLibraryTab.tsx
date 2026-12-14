@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { ArrowDown, ArrowUp, ImagePlus, Pencil, Plus, Trash2, X } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
@@ -123,7 +123,7 @@ export function GamesLibraryTab({
     }
   }
 
-  async function onSubmitGame(e: FormEvent) {
+  async function onSubmitGame(e: SubmitEvent) {
     e.preventDefault();
     if (!gTitle.trim()) {
       onNotice({ type: "error", text: "请填写游戏名称" });

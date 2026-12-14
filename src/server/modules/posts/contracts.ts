@@ -27,7 +27,7 @@ const postCategoryIdSchema = z.coerce.number().int().min(1).nullable();
 const postTagSlugsSchema = z
   .array(z.string().trim().min(1).max(80))
   .max(30);
-const isoDateNullable = z.string().datetime().nullable();
+const isoDateNullable = z.iso.datetime().nullable();
 
 export const publicPostListQuery = z.object({
   kind: z.enum(["post", "note"]).optional(),

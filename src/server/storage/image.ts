@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import sharp from "sharp";
+import sharp, { type Metadata } from "sharp";
 import { errors } from "@/server/http/errors";
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB
@@ -160,7 +160,7 @@ export async function inspectAndSanitizeImage(
     throw errors.validation("出于安全考虑，不允许上传 SVG 图片");
   }
 
-  let metadata: sharp.Metadata;
+  let metadata: Metadata;
   try {
     metadata = await sharp(rawBuffer, { animated: true }).metadata();
   } catch {

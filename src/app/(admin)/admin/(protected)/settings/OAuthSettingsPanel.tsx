@@ -6,7 +6,7 @@ import {
   useEffect,
   useRef,
   useState,
-  type FormEvent,
+  type SubmitEvent,
 } from "react";
 import { Link2, Save, Trash2 } from "lucide-react";
 import { OAuthProviderIcon } from "@/components/OAuthProviderIcons";
@@ -197,7 +197,7 @@ export function OAuthSettingsPanel({
     }
   }, [applyProviderToForm, onNotice]);
 
-  async function onSaveProvider(e: FormEvent) {
+  async function onSaveProvider(e: SubmitEvent) {
     e.preventDefault();
     setSaving(true);
     try {

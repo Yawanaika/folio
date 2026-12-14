@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 import { OAuthProviderIcon } from "@/components/OAuthProviderIcons";
 import { TelegramLoginButton } from "@/components/TelegramLoginButton";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
@@ -34,7 +34,7 @@ export function LoginForm({
     }
   }, []);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  async function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setSubmitting(true);

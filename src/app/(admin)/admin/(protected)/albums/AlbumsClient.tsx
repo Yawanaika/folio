@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import {
   adminApi,
@@ -30,7 +30,7 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
     setAlbums(res.items);
   }
 
-  async function onCreate(e: FormEvent) {
+  async function onCreate(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setBusy(true);

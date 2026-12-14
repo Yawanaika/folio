@@ -93,7 +93,7 @@ function preprocessWikiLinks(
     .map((segment, index) => {
       if (index % 2 === 1) return segment;
       return segment.replace(
-        /\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]/g,
+        /\[\[([^\]|]+?)(?:\|([^\]]+?))?]]/g,
         (match, rawSlug: string, rawLabel?: string) => {
           const slug = rawSlug.trim().toLowerCase();
           if (!slugPattern.test(slug)) return match;
@@ -329,8 +329,8 @@ export function computeTextMetrics(markdown: string): TextMetrics {
   const stripped = markdown
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`[^`\n]+`/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/!\[[^\]]*]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
     .replace(/[#>*_~-]+/g, " ")
     .trim();
 
@@ -366,7 +366,7 @@ export function extractInternalLinks(markdown: string): string[] {
   for (let i = 0; i < segments.length; i += 2) {
     const text = segments[i] ?? "";
 
-    const wikiRegex = /\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]/g;
+    const wikiRegex = /\[\[([^\]|]+?)(?:\|[^\]]+?)?]]/g;
     let match: RegExpExecArray | null;
     while ((match = wikiRegex.exec(text)) !== null) {
       const candidate = match[1]?.trim().toLowerCase() ?? "";
@@ -374,7 +374,7 @@ export function extractInternalLinks(markdown: string): string[] {
     }
 
     const mdLinkRegex =
-      /\]\(\s*(?:https?:\/\/[^/\s)]+)?\/(?:posts|notes)\/([a-z0-9][a-z0-9-]*)(?:[/?#][^)]*)?\s*\)/gi;
+      /]\(\s*(?:https?:\/\/[^/\s)]+)?\/(?:posts|notes)\/([a-z0-9][a-z0-9-]*)(?:[/?#][^)]*)?\s*\)/gi;
     while ((match = mdLinkRegex.exec(text)) !== null) {
       const candidate = match[1]?.trim().toLowerCase() ?? "";
       if (slugPattern.test(candidate)) slugs.add(candidate);

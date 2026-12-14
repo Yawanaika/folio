@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { ImagePlus, Pencil, Plus, Save, Star, Trash2, X } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
@@ -106,7 +106,7 @@ export function ProjectsAdminClient({
     }
   }
 
-  async function onSubmit(e: FormEvent) {
+  async function onSubmit(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setBusy(true);

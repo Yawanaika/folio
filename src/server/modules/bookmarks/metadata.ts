@@ -86,7 +86,7 @@ export interface FetchBookmarkMetadataOptions {
 export function fallbackTitleFromUrl(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl.trim());
-    const host = parsed.hostname.replace(/^\[|\]$/g, "").replace(/^www\./i, "");
+    const host = parsed.hostname.replace(/^\[|]$/g, "").replace(/^www\./i, "");
     return (host || parsed.host || rawUrl.trim()).slice(0, MAX_TITLE_LENGTH);
   } catch {
     return rawUrl.trim().slice(0, MAX_TITLE_LENGTH);
@@ -138,8 +138,7 @@ function parseTagAttributes(tagText: string): Record<string, string> {
   while ((match = attrRegex.exec(attrSlice)) !== null) {
     const name = match[1]?.toLowerCase();
     if (!name) continue;
-    const value = match[2] ?? match[3] ?? match[4] ?? "";
-    attrs[name] = value;
+    attrs[name] = match[2] ?? match[3] ?? match[4] ?? "";
   }
   return attrs;
 }
@@ -380,7 +379,7 @@ export function decodeHtmlBuffer(
 async function defaultResolvePublicHost(
   hostname: string,
 ): Promise<PinnedAddress[]> {
-  const records = await lookup(hostname, { all: true, verbatim: true });
+  const records = await lookup(hostname, { all: true, order: "verbatim" });
   return records.map((r) => ({
     address: r.address,
     family: r.family as 4 | 6,
@@ -394,7 +393,7 @@ async function resolveSafePublicTarget(
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
   if (url.username || url.password) return null;
 
-  const hostname = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const hostname = url.hostname.replace(/^\[|]$/g, "").toLowerCase();
   if (!hostname) return null;
 
   const ipVersion = isIP(hostname);
@@ -427,7 +426,7 @@ async function resolveSafePublicTarget(
 function sendPinnedMetadataRequest(
   request: MetadataHttpRequest,
 ): Promise<MetadataHttpResponse> {
-  const hostname = request.url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const hostname = request.url.hostname.replace(/^\[|]$/g, "").toLowerCase();
   const isHttps = request.url.protocol === "https:";
   const requester = isHttps ? httpsRequest : httpRequest;
 
@@ -654,14 +653,11 @@ function isLikelyIconResponse(response: MetadataHttpResponse): boolean {
     .split(";")[0]
     ?.trim();
   if (!contentType) return true;
-  if (
+  return (
     contentType.startsWith("image/") ||
     contentType === "application/octet-stream" ||
     contentType === "binary/octet-stream"
-  ) {
-    return true;
-  }
-  return false;
+  );
 }
 
 async function probeDefaultFavicon(

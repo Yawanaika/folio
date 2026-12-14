@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { ImagePlus, KeyRound, Save } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
@@ -68,7 +68,7 @@ export function SiteIdentityAndPasswordCards({
     }
   }
 
-  async function onSaveSite(e: FormEvent) {
+  async function onSaveSite(e: SubmitEvent) {
     e.preventDefault();
     onNotice(null);
     setSiteBusy(true);
@@ -95,7 +95,7 @@ export function SiteIdentityAndPasswordCards({
     }
   }
 
-  async function onChangePassword(e: FormEvent) {
+  async function onChangePassword(e: SubmitEvent) {
     e.preventDefault();
     onNotice(null);
     if (newPassword !== confirmPassword) {

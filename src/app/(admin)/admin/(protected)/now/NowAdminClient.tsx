@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { ArrowUpRight, Plus, Save, Trash2 } from "lucide-react";
 import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import type {
@@ -102,7 +102,7 @@ export function NowAdminClient({
     );
   }
 
-  async function onSave(e: FormEvent) {
+  async function onSave(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setSaving(true);

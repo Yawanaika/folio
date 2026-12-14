@@ -1,5 +1,6 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
+import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -107,20 +108,17 @@ export function isPublicIp(address: string): boolean {
     }
     const secondGroup = Number.parseInt(normalized.split(":")[1] || "0", 16);
     if (normalized.startsWith("2001:") && secondGroup <= 0x01ff) return false;
-    if (
+    return !(
       normalized.startsWith("3fff:") ||
       normalized.startsWith("2001:db8:") ||
       normalized.startsWith("2002:")
-    ) {
-      return false;
-    }
-    return true;
+    );
   }
   return false;
 }
 
 function hostnameOf(baseUrl: string): string {
-  return new URL(baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return new URL(baseUrl).hostname.replace(/^\[|]$/g, "").toLowerCase();
 }
 
 /**
@@ -158,29 +156,22 @@ export async function assertPublicImagebedTarget(
     throw errors.validation("图床地址不能指向本机或内网域名");
   }
 
+  let records: LookupAddress[];
   try {
-    const records = await lookup(hostname, { all: true, verbatim: true });
-    if (records.length === 0 || records.some((r) => !isPublicIp(r.address))) {
-      throw errors.validation("图床地址解析到内网或保留 IP，已拒绝请求");
-    }
-    return {
-      baseUrl: normalized,
-      addresses: records.map((r) => ({
-        address: r.address,
-        family: r.family as 4 | 6,
-      })),
-    };
-  } catch (error) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      (error as { code?: unknown }).code === "VALIDATION_ERROR"
-    ) {
-      throw error;
-    }
+    records = await lookup(hostname, { all: true, order: "verbatim" });
+  } catch {
     throw errors.validation("无法安全解析图床域名");
   }
+  if (records.length === 0 || records.some((r) => !isPublicIp(r.address))) {
+    throw errors.validation("图床地址解析到内网或保留 IP，已拒绝请求");
+  }
+  return {
+    baseUrl: normalized,
+    addresses: records.map((r) => ({
+      address: r.address,
+      family: r.family as 4 | 6,
+    })),
+  };
 }
 
 function sendPinnedRequest(

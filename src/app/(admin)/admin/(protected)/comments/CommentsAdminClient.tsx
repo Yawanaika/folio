@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { Check, MessageSquareReply, ShieldAlert, Trash2 } from "lucide-react";
 import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import type { CommentStatus, CommentTargetType } from "@/server/db/schema";
@@ -127,7 +127,7 @@ export function CommentsAdminClient({
     }
   }
 
-  async function onSubmitReply(e: FormEvent, parentId: number) {
+  async function onSubmitReply(e: SubmitEvent, parentId: number) {
     e.preventDefault();
     if (!replyContent.trim()) return;
     setReplyBusy(true);

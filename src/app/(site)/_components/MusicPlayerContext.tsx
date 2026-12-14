@@ -112,7 +112,12 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
           ? `/api/music?playlist=${encodeURIComponent(playlistSlug)}`
           : "/api/music";
         const res = await fetch(url, { credentials: "same-origin" });
-        if (!res.ok) throw new Error(errorNotice);
+        if (!res.ok) {
+          if (seq === fetchSeqRef.current) {
+            setNotice(errorNotice);
+          }
+          return null;
+        }
         const data = (await res.json()) as PlaylistResponse;
         if (seq !== fetchSeqRef.current) return null;
         setPlaylists(data.playlists ?? []);

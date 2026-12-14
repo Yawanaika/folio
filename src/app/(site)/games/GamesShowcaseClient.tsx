@@ -1,6 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import {
+  formatIsoDateShort as formatDateShort,
+  formatSyncTime,
+} from "@/app/(site)/_components/format";
 import { OAuthProviderIcon } from "@/components/OAuthProviderIcons";
 import {
   buildSteamBadgeUrl,
@@ -33,27 +37,6 @@ function formatHours(minutes: number): string {
 
 function formatCompactHours(minutes: number): string {
   return formatPlaytime(minutes, "h");
-}
-
-function formatDateShort(iso: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function formatSyncTime(iso: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${m}-${day} ${hh}:${mm}`;
 }
 
 function platformStatusClass(status: PlatformGameStatus): string {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { adminApi, getApiErrorMessage, toSlugCandidate } from "@/lib/admin-api";
 import type { CategoryDto, TagDto } from "@/server/modules/taxonomy";
@@ -43,7 +43,7 @@ export function TaxonomyClient({
     setTags(tagRes.items);
   }
 
-  async function onCreateCategory(e: FormEvent) {
+  async function onCreateCategory(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setCatBusy(true);
@@ -91,7 +91,7 @@ export function TaxonomyClient({
     }
   }
 
-  async function onCreateTag(e: FormEvent) {
+  async function onCreateTag(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setTagBusy(true);

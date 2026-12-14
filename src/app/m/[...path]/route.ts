@@ -91,7 +91,7 @@ async function proxyMediaRequest(
   endpoint.search = reqUrl.search;
 
   const hostname = new URL(target.baseUrl).hostname
-    .replace(/^\[|\]$/g, "")
+    .replace(/^\[|]$/g, "")
     .toLowerCase();
   const isHttps = endpoint.protocol === "https:";
   const requester = isHttps ? httpsRequest : httpRequest;

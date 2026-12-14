@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { PlugZap, Save } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import type { ImagebedAuthMode } from "@/server/db/schema";
@@ -39,7 +39,7 @@ export function ImagebedSettingsCard({
   const [ibBusy, setIbBusy] = useState(false);
   const [testingIb, setTestingIb] = useState(false);
 
-  async function onSaveImagebed(e: FormEvent) {
+  async function onSaveImagebed(e: SubmitEvent) {
     e.preventDefault();
     onNotice(null);
     setIbBusy(true);

@@ -199,12 +199,12 @@ export function FloatingMiniPlayer({
       setDragging(false);
     };
 
-    const cleanup = () => {
+    function cleanup() {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleEnd);
       window.removeEventListener("pointercancel", handleEnd);
       dragCleanupRef.current = null;
-    };
+    }
 
     dragCleanupRef.current = cleanup;
     window.addEventListener("pointermove", handleMove);

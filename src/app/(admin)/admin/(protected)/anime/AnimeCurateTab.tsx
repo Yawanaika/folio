@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type SubmitEvent } from "react";
 import { Eye, EyeOff, Pencil, Pin, Save, X } from "lucide-react";
 import {
   ANIME_MEDIA_TYPES,
@@ -82,7 +82,7 @@ export function AnimeCurateTab({
     }
   }
 
-  async function saveEditor(e: React.FormEvent) {
+  async function saveEditor(e: SubmitEvent) {
     e.preventDefault();
     if (!editing) return;
     setBusyId(editing.subjectId);

@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type FormEvent,
+  type SubmitEvent,
 } from "react";
 import {
   getProviderDisplayName,
@@ -223,7 +223,7 @@ export function CommentSection({
   const mustLoginToComment =
     authLoaded && hasEnabledOAuth && !allowGuestComments && !isSignedIn;
 
-  async function onSubmit(e: FormEvent) {
+  async function onSubmit(e: SubmitEvent) {
     e.preventDefault();
     setFeedback(null);
     if (!content.trim()) {

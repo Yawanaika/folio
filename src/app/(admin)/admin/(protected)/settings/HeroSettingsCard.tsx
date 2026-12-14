@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -184,7 +184,7 @@ export function HeroSettingsCard({
     onHeroSocialsChange((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function onSaveHero(e: FormEvent) {
+  async function onSaveHero(e: SubmitEvent) {
     e.preventDefault();
     onNotice(null);
     setHeroBusy(true);

@@ -105,7 +105,7 @@ export const heroSocialItemSchema = z
       const raw = item.url.replace(/^mailto:/i, "").trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           message: "邮箱格式不正确，请填写如 hello@example.com",
           path: ["url"],
         });
@@ -120,14 +120,14 @@ export const heroSocialItemSchema = z
       const parsed = new URL(item.url);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           message: "社交链接必须以 / 或 http(s):// 开头",
           path: ["url"],
         });
       }
     } catch {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "社交链接必须以 / 或 http(s):// 开头",
         path: ["url"],
       });

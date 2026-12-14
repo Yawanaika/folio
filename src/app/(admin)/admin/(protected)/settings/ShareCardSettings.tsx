@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { ImagePlus, Save } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
@@ -71,7 +71,7 @@ export function ShareCardSettings({
     }
   }
 
-  async function onSaveShare(e: FormEvent) {
+  async function onSaveShare(e: SubmitEvent) {
     e.preventDefault();
     onNotice(null);
     setShareBusy(true);

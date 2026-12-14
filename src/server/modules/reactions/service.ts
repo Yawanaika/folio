@@ -386,8 +386,8 @@ export function createReactionsService(db: AppDatabase) {
           .onConflictDoNothing()
           .run();
 
-        let totalViews = 0;
-        let totalVisitors = 0;
+        let totalViews: number;
+        let totalVisitors: number;
 
         if (inserted.changes > 0) {
           const updatedViews = tx

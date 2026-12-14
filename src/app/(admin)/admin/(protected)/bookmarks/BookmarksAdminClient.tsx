@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
-  type FormEvent,
+  type SubmitEvent,
 } from "react";
 import {
   ImagePlus,
@@ -332,7 +332,7 @@ export function BookmarksAdminClient({
     }
   }
 
-  async function onSubmit(e: FormEvent) {
+  async function onSubmit(e: SubmitEvent) {
     e.preventDefault();
     setNotice(null);
     setBusy(true);

@@ -138,8 +138,9 @@ export function createAlbumsService(db: AppDatabase) {
 
     createAlbum(input: CreateAlbumInput): AlbumDto {
       const now = new Date();
+      let created: typeof album.$inferSelect | undefined;
       try {
-        const created = db
+        created = db
           .insert(album)
           .values({
             title: input.title,
@@ -153,22 +154,23 @@ export function createAlbumsService(db: AppDatabase) {
           })
           .returning()
           .get();
-        if (!created) throw errors.internal("创建相册失败");
-        return toAlbumDto(created);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
           throw errors.conflict(`相册 Slug "${input.slug}" 已存在`);
         }
         throw error;
       }
+      if (!created) throw errors.internal("创建相册失败");
+      return toAlbumDto(created);
     },
 
     updateAlbum(id: number, input: UpdateAlbumInput): AlbumDto {
       const existing = db.select().from(album).where(eq(album.id, id)).get();
       if (!existing) throw errors.notFound("相册不存在");
 
+      let updated: typeof album.$inferSelect | undefined;
       try {
-        const updated = db
+        updated = db
           .update(album)
           .set({
             ...(input.title !== undefined ? { title: input.title } : {}),
@@ -188,14 +190,14 @@ export function createAlbumsService(db: AppDatabase) {
           .where(eq(album.id, id))
           .returning()
           .get();
-        if (!updated) throw errors.notFound("相册不存在");
-        return toAlbumDto(updated);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
           throw errors.conflict(`相册 Slug "${input.slug}" 已存在`);
         }
         throw error;
       }
+      if (!updated) throw errors.notFound("相册不存在");
+      return toAlbumDto(updated);
     },
 
     deleteAlbum(id: number): void {

@@ -511,18 +511,19 @@ export async function verifySteamOpenIdAndFetchProfile(params: {
 
   const returnTo = queryParams.get("openid.return_to")?.trim() ?? "";
   if (returnTo) {
+    let actualReturn: URL;
+    let expectedReturn: URL;
     try {
-      const actualReturn = new URL(returnTo);
-      const expectedReturn = new URL(config.callbackUrl);
-      if (
-        actualReturn.origin !== expectedReturn.origin ||
-        actualReturn.pathname !== expectedReturn.pathname
-      ) {
-        throw errors.unauthorized("Steam OpenID 回调地址校验失败");
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === "AppError") throw err;
+      actualReturn = new URL(returnTo);
+      expectedReturn = new URL(config.callbackUrl);
+    } catch {
       throw errors.unauthorized("Steam OpenID 回调地址格式无效");
+    }
+    if (
+      actualReturn.origin !== expectedReturn.origin ||
+      actualReturn.pathname !== expectedReturn.pathname
+    ) {
+      throw errors.unauthorized("Steam OpenID 回调地址校验失败");
     }
   }
 
