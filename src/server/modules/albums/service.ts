@@ -5,6 +5,7 @@ import { isSqliteUniqueError } from "@/server/db/errors";
 import { album, photo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import type {
   AlbumDto,
   CreateAlbumInput,
@@ -77,7 +78,7 @@ export function createAlbumsService(db: AppDatabase) {
 
   return {
     listPublicAlbums(): AlbumDto[] {
-      const rw = createPublicMediaRewriter(db);
+      const rw = createSiteMediaRewriter(db).rewrite;
       return db
         .select()
         .from(album)
@@ -104,7 +105,7 @@ export function createAlbumsService(db: AppDatabase) {
         .orderBy(asc(photo.sortOrder), desc(photo.createdAt), desc(photo.id))
         .all();
 
-      const rw = createPublicMediaRewriter(db);
+      const rw = createSiteMediaRewriter(db).rewrite;
       return rows.map((r) =>
         toPhotoDto(r.photo, { title: r.albumTitle, slug: r.albumSlug }, rw),
       );

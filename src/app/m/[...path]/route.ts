@@ -2,9 +2,12 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
+import { getAdminSession } from "@/server/auth/guard";
 import { getDb } from "@/server/db/client";
 import { assertPublicImagebedTarget } from "@/server/modules/imagebed/client";
 import { readPublicMediaRewriteConfig } from "@/server/modules/imagebed/public-url";
+import { isRemotePathBlurred } from "@/server/modules/media/blur";
+import { getOAuthService } from "@/server/modules/oauth";
 
 export const dynamic = "force-dynamic";
 
@@ -69,7 +72,35 @@ async function proxyMediaRequest(
     return new Response("Forbidden", { status: 403 });
   }
 
-  const cfg = readPublicMediaRewriteConfig(getDb());
+  const db = getDb();
+  const decodedRemotePath = segments
+    .map((seg) => {
+      try {
+        return decodeURIComponent(seg);
+      } catch {
+        return seg;
+      }
+    })
+    .join("/")
+    .replace(/^\/+/, "");
+  const isBlurredProtected = isRemotePathBlurred(db, decodedRemotePath);
+  if (isBlurredProtected) {
+    const [oauthUser, admin] = await Promise.all([
+      getOAuthService().userFromRequest(request),
+      getAdminSession(),
+    ]);
+    if (!oauthUser && !admin) {
+      return new Response("Unauthorized", {
+        status: 401,
+        headers: {
+          "Cache-Control": "no-store",
+          Vary: "Cookie",
+        },
+      });
+    }
+  }
+
+  const cfg = readPublicMediaRewriteConfig(db);
   if (!cfg.baseUrl) {
     return new Response("Media upstream not configured", { status: 404 });
   }
@@ -157,7 +188,10 @@ async function proxyMediaRequest(
             headers.set("Content-Disposition", "attachment");
             headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
           }
-          if (!headers.has("cache-control")) {
+          if (isBlurredProtected) {
+            headers.set("Cache-Control", "private, no-store");
+            headers.set("Vary", "Cookie");
+          } else if (!headers.has("cache-control")) {
             headers.set("Cache-Control", "public, max-age=2592000, immutable");
           }
         }

@@ -38,6 +38,7 @@ function loadEnvFallbackConfig(): ImagebedRuntimeConfig | null {
     uploadChannel: parseChannel(env.IMAGEBED_UPLOAD_CHANNEL),
     channelName: env.IMAGEBED_CHANNEL_NAME ?? "",
     uploadFolder: env.IMAGEBED_UPLOAD_FOLDER ?? "",
+    defaultBlur: false,
   };
 }
 
@@ -61,6 +62,7 @@ export function createImagebedService(db: AppDatabase) {
           uploadChannel: "default",
           channelName: "",
           uploadFolder: "",
+          defaultBlur: false,
         })
         .returning()
         .get();
@@ -84,6 +86,7 @@ export function createImagebedService(db: AppDatabase) {
         uploadChannel: parseChannel(row.uploadChannel),
         channelName: row.channelName,
         uploadFolder: row.uploadFolder,
+        defaultBlur: row.defaultBlur,
         secretConfigured: true,
         source: "database",
       };
@@ -98,6 +101,7 @@ export function createImagebedService(db: AppDatabase) {
         uploadChannel: envFallback.uploadChannel,
         channelName: envFallback.channelName,
         uploadFolder: envFallback.uploadFolder,
+        defaultBlur: row.defaultBlur,
         secretConfigured: true,
         source: "env",
       };
@@ -111,6 +115,7 @@ export function createImagebedService(db: AppDatabase) {
       uploadChannel: parseChannel(row.uploadChannel),
       channelName: row.channelName,
       uploadFolder: row.uploadFolder,
+      defaultBlur: row.defaultBlur,
       secretConfigured: row.apiSecretEnc.length > 0,
       source: row.baseUrl || row.apiSecretEnc ? "database" : "unconfigured",
     };
@@ -160,6 +165,7 @@ export function createImagebedService(db: AppDatabase) {
           uploadChannel: input.uploadChannel,
           channelName: input.channelName,
           uploadFolder: input.uploadFolder,
+          defaultBlur: input.defaultBlur,
           updatedAt: new Date(),
         })
         .where(eq(imagebedSetting.id, 1))
@@ -188,12 +194,16 @@ export function createImagebedService(db: AppDatabase) {
           uploadChannel: parseChannel(row.uploadChannel),
           channelName: row.channelName,
           uploadFolder: row.uploadFolder,
+          defaultBlur: row.defaultBlur,
         };
       }
 
       const envFallback = loadEnvFallbackConfig();
       if (envFallback) {
-        return envFallback;
+        return {
+          ...envFallback,
+          defaultBlur: row.defaultBlur,
+        };
       }
 
       throw errors.conflict(

@@ -36,6 +36,9 @@ export function ImagebedSettingsCard({
     initialImagebed.channelName,
   );
   const [ibFolder, setIbFolder] = useState(initialImagebed.uploadFolder);
+  const [ibDefaultBlur, setIbDefaultBlur] = useState(
+    initialImagebed.defaultBlur,
+  );
   const [ibBusy, setIbBusy] = useState(false);
   const [testingIb, setTestingIb] = useState(false);
 
@@ -56,12 +59,14 @@ export function ImagebedSettingsCard({
           uploadChannel: ibChannel,
           channelName: ibChannelName,
           uploadFolder: ibFolder,
+          defaultBlur: ibDefaultBlur,
         },
       );
       setIb(updated);
       setIbEnabled(updated.enabled);
       setIbBaseUrl(updated.baseUrl);
       setIbPublicBaseUrl(updated.publicBaseUrl);
+      setIbDefaultBlur(updated.defaultBlur);
       setIbSecret("");
       setIbClearSecret(false);
       onNotice({ type: "ok", text: "自建图床配置已加密保存" });
@@ -164,7 +169,7 @@ export function ImagebedSettingsCard({
             value={ibAuthMode}
             onChange={(e) => setIbAuthMode(e.target.value as ImagebedAuthMode)}
           >
-            <option value="token">API Token（推荐，支持上传与远端删除）</option>
+            <option value="token">API Token（推荐，支持上传、资源同步与远端删除）</option>
             <option value="authCode">authCode（仅上传）</option>
           </select>
         </div>
@@ -245,6 +250,19 @@ export function ImagebedSettingsCard({
             value={ibFolder}
             onChange={(e) => setIbFolder(e.target.value)}
           />
+        </div>
+
+        <div className="admin-form-span-2">
+          <label className="admin-checkbox">
+            <input
+              type="checkbox"
+              checked={ibDefaultBlur}
+              onChange={(e) => setIbDefaultBlur(e.target.checked)}
+            />
+            <span>
+              新上传与同步的图片默认开启隐私模糊保护（未登录不可看原图，已登录需手动点击去除模糊）
+            </span>
+          </label>
         </div>
 
         <div

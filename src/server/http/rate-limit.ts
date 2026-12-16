@@ -75,6 +75,8 @@ export const rateLimits = {
   comment: { name: "comment", limit: 10, windowMs: 5 * 60_000 },
   steamSync: { name: "steam-sync", limit: 12, windowMs: 60_000 },
   bangumiSync: { name: "bangumi-sync", limit: 6, windowMs: 60_000 },
+  mediaSync: { name: "media-sync", limit: 10, windowMs: 60_000 },
+  mediaFile: { name: "media-file", limit: 120, windowMs: 60_000 },
   bookmarkMetadata: { name: "bookmark-metadata", limit: 30, windowMs: 60_000 },
 } as const satisfies Record<string, RateLimitRule>;
 

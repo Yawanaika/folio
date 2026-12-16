@@ -1,9 +1,11 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
+import { parseBlurredMediaUrl } from "@/lib/media-blur";
 import { createDb } from "@/server/db/client";
 import { runMigrations } from "@/server/db/migrate";
 import { openDatabase } from "@/server/db/open";
 import { createImagebedService } from "@/server/modules/imagebed";
+import { createSiteMediaRewriter, generateBlurredPreview } from "./blur";
 import { createMediaService } from "./service";
 
 describe("media service + sharp image validation", () => {
@@ -152,6 +154,155 @@ describe("media service + sharp image validation", () => {
       });
       const rewrittenList = mediaService.list({ page: 1, size: 10 });
       expect(rewrittenList.items.every((item) => item.url.startsWith("/m/folio/"))).toBe(true);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("syncs remote imagebed files, preserves blur flags, supports batch updates, and protects blurred URLs", async () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const imagebed = createImagebedService(db);
+      imagebed.saveSettings({
+        enabled: true,
+        baseUrl: "https://img.example.com",
+        publicBaseUrl: "/m",
+        authMode: "token",
+        apiSecret: "token-sync",
+        clearApiSecret: false,
+        uploadChannel: "cfr2",
+        channelName: "",
+        uploadFolder: "folio",
+        defaultBlur: false,
+      });
+
+      let remoteBatch = [
+        {
+          remotePath: "folio/secret.png",
+          url: "https://img.example.com/file/folio/secret.png",
+          mime: "image/png",
+          width: 1200,
+          height: 800,
+          sizeBytes: 42000,
+          uploadChannel: "cfr2",
+          uploadFolder: "folio",
+          createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        },
+        {
+          remotePath: "folio/clip.mp4",
+          url: "https://img.example.com/file/folio/clip.mp4",
+          mime: "video/mp4",
+          width: 0,
+          height: 0,
+          sizeBytes: 500000,
+          uploadChannel: "cfr2",
+          uploadFolder: "folio",
+          createdAt: new Date("2026-01-02T00:00:00.000Z"),
+        },
+        {
+          remotePath: "folio/ignore.svg",
+          url: "https://img.example.com/file/folio/ignore.svg",
+          mime: "image/svg+xml",
+          width: 0,
+          height: 0,
+          sizeBytes: 120,
+          uploadChannel: "cfr2",
+          uploadFolder: "folio",
+          createdAt: new Date("2026-01-03T00:00:00.000Z"),
+        },
+      ];
+
+      const mediaService = createMediaService(db, {
+        listRemote: async () => remoteBatch,
+      });
+
+      // 1. Initial sync inserts image + video and skips SVG
+      const firstSync = await mediaService.syncFromImagebed({
+        folder: "folio",
+        defaultBlur: true,
+      });
+      expect(firstSync).toEqual({
+        scanned: 3,
+        inserted: 2,
+        updated: 0,
+        pruned: 0,
+        skipped: 1,
+      });
+
+      const listAll = mediaService.list({ page: 1, size: 10 });
+      const secretImg = listAll.items.find((i) => i.remotePath === "folio/secret.png")!;
+      const clipVid = listAll.items.find((i) => i.remotePath === "folio/clip.mp4")!;
+      expect(secretImg.isBlurred).toBe(true);
+      expect(secretImg.url).toBe("/m/folio/secret.png");
+      expect(clipVid.isBlurred).toBe(false); // Videos are never blurred
+
+      // 2. Site rewriter replaces blurred URLs with /api/media/file/<id>?variant=blur
+      const siteRewriter = createSiteMediaRewriter(db);
+      const rewrittenFromProxy = siteRewriter.rewrite("/m/folio/secret.png");
+      const rewrittenFromUpstream = siteRewriter.rewrite(
+        "https://img.example.com/file/folio/secret.png",
+      );
+      expect(rewrittenFromProxy).toBe(`/api/media/file/${secretImg.id}?variant=blur`);
+      expect(rewrittenFromUpstream).toBe(`/api/media/file/${secretImg.id}?variant=blur`);
+      expect(parseBlurredMediaUrl(rewrittenFromProxy)).toEqual({
+        mediaId: secretImg.id,
+        blurUrl: `/api/media/file/${secretImg.id}?variant=blur`,
+        fullUrl: `/api/media/file/${secretImg.id}`,
+      });
+      expect(siteRewriter.rewrite("/m/folio/clip.mp4")).toBe("/m/folio/clip.mp4");
+
+      // 3. Re-sync preserves existing blur flag and prunes deleted remote items when requested
+      remoteBatch = [remoteBatch[0]!];
+      const secondSync = await mediaService.syncFromImagebed({
+        folder: "folio",
+        pruneMissing: true,
+        defaultBlur: false,
+      });
+      expect(secondSync).toEqual({
+        scanned: 1,
+        inserted: 0,
+        updated: 0,
+        pruned: 1,
+        skipped: 0,
+      });
+      expect(mediaService.getById(secretImg.id)?.isBlurred).toBe(true);
+      expect(mediaService.getById(clipVid.id)).toBeNull();
+
+      // 4. Filter by blurred and search query
+      expect(
+        mediaService.list({ page: 1, size: 10, blurred: "blurred", q: "secret" }).total,
+      ).toBe(1);
+
+      // 5. Toggle blur off & verify sharp blurred preview generation
+      const unblurred = mediaService.update(secretImg.id, { isBlurred: false });
+      expect(unblurred.isBlurred).toBe(false);
+      expect(createSiteMediaRewriter(db).rewrite("/m/folio/secret.png")).toBe(
+        "/m/folio/secret.png",
+      );
+
+      const batchBlur = await mediaService.batch({
+        ids: [secretImg.id],
+        action: "blur",
+      });
+      expect(batchBlur.affected).toBe(1);
+      expect(mediaService.getById(secretImg.id)?.isBlurred).toBe(true);
+
+      const samplePng = await sharp({
+        create: {
+          width: 400,
+          height: 300,
+          channels: 4,
+          background: { r: 180, g: 60, b: 40, alpha: 1 },
+        },
+      })
+        .png()
+        .toBuffer();
+      const blurredWebp = await generateBlurredPreview(samplePng);
+      const blurredMeta = await sharp(blurredWebp).metadata();
+      expect(blurredMeta.format).toBe("webp");
+      expect(blurredMeta.width).toBeLessThanOrEqual(320);
     } finally {
       sqlite.close();
     }

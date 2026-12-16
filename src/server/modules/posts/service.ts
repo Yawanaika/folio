@@ -28,6 +28,7 @@ import {
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import { computeTextMetrics, extractInternalLinks } from "@/server/markdown";
 import {
   postSnapshotSchema,
@@ -139,6 +140,7 @@ function resolveUniquePostSlug(
 export function createPostsService(db: AppDatabase) {
   function hydrateSummaries(
     rows: Array<typeof post.$inferSelect>,
+    options: { protectBlurred?: boolean } = {},
   ): PostSummaryDto[] {
     if (rows.length === 0) return [];
 
@@ -180,7 +182,9 @@ export function createPostsService(db: AppDatabase) {
       tagsByPost.set(row.postId, list);
     }
 
-    const rewriteMedia = createPublicMediaRewriter(db);
+    const rewriteMedia = options.protectBlurred
+      ? createSiteMediaRewriter(db).rewrite
+      : createPublicMediaRewriter(db);
 
     return rows.map((row) => ({
       id: row.id,
@@ -500,7 +504,7 @@ export function createPostsService(db: AppDatabase) {
         .all();
 
       return {
-        items: hydrateSummaries(rows),
+        items: hydrateSummaries(rows, { protectBlurred: true }),
         total,
         page: query.page,
         size: query.size,
@@ -518,7 +522,7 @@ export function createPostsService(db: AppDatabase) {
         .get();
       if (!row) return null;
 
-      const [summary] = hydrateSummaries([row]);
+      const [summary] = hydrateSummaries([row], { protectBlurred: true });
       if (!summary) return null;
 
       const outboundRows = queryRelatedPublishedPosts("outbound", row.id);
@@ -602,7 +606,7 @@ export function createPostsService(db: AppDatabase) {
         .limit(limit)
         .all();
 
-      const summaries = hydrateSummaries(rows);
+      const summaries = hydrateSummaries(rows, { protectBlurred: true });
       return summaries.map((summary, i) => ({
         ...summary,
         content: rows[i]?.content ?? "",
@@ -624,7 +628,7 @@ export function createPostsService(db: AppDatabase) {
         .limit(limit)
         .all();
 
-      return hydrateSummaries(rows);
+      return hydrateSummaries(rows, { protectBlurred: true });
     },
 
     listAdmin(query: AdminPostListQuery): PaginatedPostsDto {

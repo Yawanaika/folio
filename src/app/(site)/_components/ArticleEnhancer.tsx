@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import type { TocEntry } from "@/server/markdown";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { useProseBlurEnhancer } from "./ProseBlurEnhancer";
 
 const emptySubscribe = () => () => {};
 function useIsClient(): boolean {
@@ -42,6 +43,8 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
   const [showBackTop, setShowBackTop] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
+
+  useProseBlurEnhancer(containerId);
 
   // Sync reading focus mode attribute on <html> and always clear on unmount
   useEffect(() => {
@@ -205,6 +208,9 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
       img.classList.add("prose-zoomable");
 
       const onImgClick = () => {
+        if (img.dataset.folioBlur === "1" && img.dataset.folioRevealed !== "1") {
+          return;
+        }
         setLightbox({
           src: img.currentSrc || img.src,
           alt: img.alt.trim(),
@@ -214,7 +220,9 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
 
       let captionEl: HTMLSpanElement | null = null;
       const cleanAlt = img.alt.trim();
-      const parent = img.parentElement;
+      const blurFrame = img.closest<HTMLElement>(".folio-blur-frame");
+      const anchorEl = blurFrame ?? img;
+      const parent = anchorEl.parentElement;
       if (cleanAlt && parent && parent.tagName !== "FIGURE") {
         figIndex += 1;
         captionEl = document.createElement("span");
@@ -234,7 +242,7 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
         captionEl.appendChild(numSpan);
         captionEl.appendChild(sepSpan);
         captionEl.appendChild(textSpan);
-        img.insertAdjacentElement("afterend", captionEl);
+        anchorEl.insertAdjacentElement("afterend", captionEl);
       }
 
       cleanups.push(() => {

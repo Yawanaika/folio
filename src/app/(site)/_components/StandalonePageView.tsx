@@ -1,5 +1,6 @@
 import { renderMarkdown } from "@/server/markdown";
 import type { PostDetailDto } from "@/server/modules/posts";
+import { ProseBlurEnhancer } from "./ProseBlurEnhancer";
 import { postHref } from "./format";
 
 export async function StandalonePageView({ page }: { page: PostDetailDto }) {
@@ -7,9 +8,10 @@ export async function StandalonePageView({ page }: { page: PostDetailDto }) {
   const html = await renderMarkdown(page.content, (targetSlug) =>
     postHref(linkKinds.get(targetSlug) ?? "post", targetSlug),
   );
+  const pageContainerId = `folio-page-${page.id}`;
 
   return (
-    <article className="sheet-enter standalone-page">
+    <article id={pageContainerId} className="sheet-enter standalone-page">
       <header className="page-head">
         <div className="page-kicker" aria-hidden="true">
           <span className="page-kicker-num">COLOPHON</span>
@@ -20,6 +22,7 @@ export async function StandalonePageView({ page }: { page: PostDetailDto }) {
         {page.summary ? <p className="page-desc">{page.summary}</p> : null}
       </header>
       <div className="prose" dangerouslySetInnerHTML={{ __html: html }} />
+      <ProseBlurEnhancer containerId={pageContainerId} />
     </article>
   );
 }

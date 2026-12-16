@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties } from "react";
+import { isBlurredMediaUrl } from "@/lib/media-blur";
 import { isVideoMedia, stripVideoHintHash } from "@/lib/media-type";
 import type { AlbumDto, PhotoDto } from "@/server/modules/albums/contracts";
 import { CommentSection } from "../_components/CommentSection";
+import { ProtectedImage } from "../_components/ProtectedImage";
 
 interface PhotoGalleryClientProps {
   albums: AlbumDto[];
@@ -93,15 +95,16 @@ export function PhotoGalleryClient({
         <div className="photo-masonry">
           {visiblePhotos.map((item, idx) => {
             const isVideo = isVideoMedia(item);
+            const isProtected = !isVideo && isBlurredMediaUrl(item.url);
             const metaLine = [item.location, item.camera, item.takenAt || item.albumTitle]
               .filter(Boolean)
               .join(" · ");
             return (
               <figure
                 key={item.id}
-                className="photo-frame stagger-item"
+                className={`photo-frame stagger-item${isProtected ? " is-protected" : ""}`}
                 style={{ "--stagger-i": Math.min(idx, 10) } as CSSProperties}
-                onClick={() => setLightboxIndex(idx)}
+                onClick={isProtected ? undefined : () => setLightboxIndex(idx)}
               >
                 <div className="photo-img-box">
                   {isVideo ? (
@@ -116,6 +119,16 @@ export function PhotoGalleryClient({
                         ▶ 视频
                       </span>
                     </>
+                  ) : isProtected ? (
+                    <ProtectedImage
+                      src={item.url}
+                      alt={item.title || item.caption || "摄影作品"}
+                      width={item.width || undefined}
+                      height={item.height || undefined}
+                      compact
+                      frameClassName="photo-blur-frame"
+                      onClickRevealed={() => setLightboxIndex(idx)}
+                    />
                   ) : (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -171,11 +184,13 @@ export function PhotoGalleryClient({
                   className="lightbox-video"
                 />
               ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                <ProtectedImage
+                  key={activePhoto.id}
                   src={activePhoto.url}
                   alt={activePhoto.title || activePhoto.caption || "摄影作品"}
                   className="lightbox-img"
+                  frameClassName="lightbox-blur-frame"
+                  loading="eager"
                 />
               )}
             </div>

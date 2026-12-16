@@ -1,11 +1,33 @@
 import { positiveIntParam } from "@/server/http/params";
 import { requireAdmin } from "@/server/auth/guard";
+import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
+import { revalidateMediaProtection } from "@/server/http/revalidate";
 import { assertWritable } from "@/server/http/write-guard";
-import { getMediaService } from "@/server/modules/media";
+import { getMediaService, updateMediaInput } from "@/server/modules/media";
 
 export const dynamic = "force-dynamic";
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  return handle(
+    async () => {
+      assertSameOrigin(request);
+      assertWritable();
+      await requireAdmin();
+
+      const id = positiveIntParam.parse((await context.params).id);
+      const input = await parseJsonBody(request, updateMediaInput);
+      const updated = getMediaService().update(id, input);
+      revalidateMediaProtection();
+      return updated;
+    },
+    { request },
+  );
+}
 
 export async function DELETE(
   request: Request,
@@ -23,7 +45,9 @@ export async function DELETE(
         url.searchParams.get("deleteRemote") === "1" ||
         url.searchParams.get("deleteRemote") === "true";
 
-      return getMediaService().delete(id, { deleteRemote });
+      const result = await getMediaService().delete(id, { deleteRemote });
+      revalidateMediaProtection();
+      return result;
     },
     { request },
   );

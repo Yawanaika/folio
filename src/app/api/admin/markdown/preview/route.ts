@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { getDb } from "@/server/db/client";
 import { requireAdmin } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
 import { computeTextMetrics, renderMarkdownWithToc } from "@/server/markdown";
+import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +20,11 @@ export async function POST(request: Request) {
       await requireAdmin();
 
       const { markdown } = await parseJsonBody(request, previewInput);
-      const rendered = await renderMarkdownWithToc(markdown);
+      const rendered = await renderMarkdownWithToc(
+        markdown,
+        undefined,
+        createPublicMediaRewriter(getDb()),
+      );
       const metrics = computeTextMetrics(markdown);
       return { ...rendered, ...metrics };
     },

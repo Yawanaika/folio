@@ -9278,3 +9278,330 @@ html[data-reading-focus="true"] .site-footer:hover {
   font-size: 0.68rem;
   line-height: 1.5;
 }
+
+
+/* ==========================================================================
+ * Protected Blurred Images & Visitor Login Prompt
+ * ========================================================================== */
+
+.folio-blur-frame {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--paper-inset);
+}
+
+.prose-blur-frame {
+  margin: 1.5em 0;
+  border: 1px solid var(--rule);
+}
+
+.prose-blur-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 !important;
+}
+
+.article-cover-blur-frame {
+  margin: 28px 0 36px;
+}
+
+.article-cover-blur-frame .article-cover {
+  margin: 0;
+}
+
+.memo-blur-frame {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.memo-blur-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.memo-image-btn.is-protected {
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.photo-blur-frame {
+  border-radius: 0;
+}
+
+.lightbox-blur-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  background: transparent;
+}
+
+.folio-blur-img {
+  filter: blur(10px) saturate(0.85);
+  transform: scale(1.06);
+  transition:
+    filter 280ms ease,
+    transform 280ms ease;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.folio-blur-frame.is-revealed img {
+  filter: none;
+  transform: none;
+  transition:
+    filter 280ms ease,
+    transform 280ms ease;
+}
+
+.folio-blur-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  border: 0;
+  background: color-mix(in srgb, var(--paper) 28%, rgba(18, 17, 15, 0.34));
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  color: #f8f5ef;
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 180ms ease;
+}
+
+.folio-blur-overlay:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--paper) 18%, rgba(18, 17, 15, 0.44));
+}
+
+.folio-blur-overlay:disabled {
+  cursor: wait;
+}
+
+.folio-blur-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(20, 19, 17, 0.78);
+  color: #faf7f2;
+  font-size: 0.84rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  transition:
+    transform 160ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.folio-blur-overlay:hover:not(:disabled) .folio-blur-pill {
+  transform: translateY(-1px);
+  background: rgba(20, 19, 17, 0.9);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.folio-blur-frame.is-compact .folio-blur-pill {
+  padding: 6px 12px;
+  font-size: 0.76rem;
+}
+
+.folio-blur-pill-icon {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+.folio-blur-subhint {
+  font-size: 0.72rem;
+  color: rgba(250, 247, 242, 0.88);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  letter-spacing: 0.02em;
+}
+
+.folio-blur-rehide {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: rgba(20, 19, 17, 0.72);
+  color: #faf7f2;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0.82;
+  transition:
+    opacity 150ms ease,
+    background-color 150ms ease;
+}
+
+.folio-blur-rehide:hover {
+  opacity: 1;
+  background: rgba(20, 19, 17, 0.9);
+}
+
+/* Visitor Login Prompt Modal */
+.folio-login-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 14, 12, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.folio-login-modal {
+  width: 100%;
+  max-width: 440px;
+  padding: 24px 26px 22px;
+  border: 1px solid var(--rule-strong);
+  border-top: 2px solid var(--ink);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-modal);
+  animation: cmdPaletteReveal 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.folio-login-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.folio-login-modal-kicker {
+  font-family: var(--font-code), monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  color: var(--vermilion);
+  margin-bottom: 4px;
+}
+
+.folio-login-modal-title {
+  margin: 0;
+  font-family: var(--font-serif), serif;
+  font-size: 1.22rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.folio-login-modal-close {
+  appearance: none;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-secondary);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.folio-login-modal-close:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.folio-login-modal-desc {
+  margin: 0 0 16px;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.folio-login-modal-notice {
+  margin-bottom: 14px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  font-size: 0.8125rem;
+  border: 1px solid var(--rule);
+  background: var(--paper-inset);
+}
+
+.folio-login-modal-notice.is-error {
+  border-color: var(--vermilion);
+  color: var(--vermilion);
+}
+
+.folio-login-modal-loading,
+.folio-login-modal-empty {
+  padding: 14px;
+  border-radius: 4px;
+  border: 1px dashed var(--rule-strong);
+  background: var(--paper-inset);
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+  text-align: center;
+}
+
+.folio-login-modal-providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.folio-login-modal-foot {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.folio-login-modal-admin-link {
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  text-decoration: none;
+  transition: color 150ms ease;
+}
+
+.folio-login-modal-admin-link:hover {
+  color: var(--vermilion);
+}
+
+.folio-login-modal-cancel {
+  appearance: none;
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-secondary);
+  padding: 5px 12px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.folio-login-modal-cancel:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}

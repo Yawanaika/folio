@@ -4,6 +4,7 @@ import type { AppDatabase } from "@/server/db/client";
 import { memo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import type {
   CreateMemoInput,
   MemoDto,
@@ -101,7 +102,7 @@ export function createMemosService(db: AppDatabase) {
       const cleanTag = params.tag?.replace(/^#+/, "").trim();
       const tags = collectPublicTags();
 
-      const rw = createPublicMediaRewriter(db);
+      const rw = createSiteMediaRewriter(db).rewrite;
 
       if (cleanTag) {
         const matchedRows = db

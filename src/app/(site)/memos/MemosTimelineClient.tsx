@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { isBlurredMediaUrl } from "@/lib/media-blur";
 import { isVideoUrl, stripVideoHintHash } from "@/lib/media-type";
 import type { MemoDto, MemoListResult } from "@/server/modules/memos/contracts";
 import { CommentSection } from "../_components/CommentSection";
+import { ProtectedImage } from "../_components/ProtectedImage";
 import { buildPagedHref, formatEditorialDateTime } from "../_components/format";
 
 export function MemosTimelineClient({
@@ -188,6 +190,21 @@ export function MemosTimelineClient({
                             playsInline
                             preload="metadata"
                             className="memo-video"
+                          />
+                        </div>
+                      ) : isBlurredMediaUrl(src) ? (
+                        <div
+                          key={`${item.id}-img-${idx}`}
+                          className="memo-image-btn is-protected"
+                        >
+                          <ProtectedImage
+                            src={src}
+                            alt=""
+                            compact
+                            frameClassName="memo-blur-frame"
+                            onClickRevealed={(resolved) =>
+                              setPreviewImg(resolved)
+                            }
                           />
                         </div>
                       ) : (

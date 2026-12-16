@@ -40,8 +40,16 @@ export async function POST(request: Request) {
         throw errors.payloadTooLarge("媒体文件大小不能超过 50MB");
       }
 
+      const rawBlur = form.get("isBlurred");
+      const isBlurred =
+        typeof rawBlur === "string" && rawBlur.trim() !== ""
+          ? rawBlur === "1" || rawBlur === "true"
+          : undefined;
+
       const buffer = Buffer.from(await file.arrayBuffer());
-      const created = await getMediaService().uploadMedia(buffer);
+      const created = await getMediaService().uploadMedia(buffer, {
+        isBlurred,
+      });
       return Response.json(created, { status: 201 });
     },
     { request },

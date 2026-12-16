@@ -1,5 +1,5 @@
 import "server-only";
-import { desc, eq, like, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, like, sql, type SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { media } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -8,8 +8,11 @@ import {
   createImagebedService,
   createPublicMediaRewriter,
   deleteFromImagebed,
+  listFromImagebed,
   uploadToImagebed,
   type ImagebedDeleteResult,
+  type ImagebedListOptions,
+  type ImagebedRemoteFile,
   type ImagebedRuntimeConfig,
   type ImagebedUploadResult,
 } from "@/server/modules/imagebed";
@@ -18,7 +21,19 @@ import {
   inspectAndSanitizeMedia,
   type InspectedImage,
 } from "@/server/storage/image";
-import type { MediaDto, PaginatedMediaDto } from "./contracts";
+import { invalidateBlurredPreviewCache } from "./blur";
+import {
+  batchMediaInput,
+  syncMediaInput,
+  updateMediaInput,
+  type BatchMediaInput,
+  type MediaBatchResult,
+  type MediaDto,
+  type MediaSyncResult,
+  type PaginatedMediaDto,
+  type SyncMediaInput,
+  type UpdateMediaInput,
+} from "./contracts";
 
 export interface MediaServiceDeps {
   upload?: (
@@ -29,6 +44,24 @@ export interface MediaServiceDeps {
     config: ImagebedRuntimeConfig,
     remotePath: string,
   ) => Promise<ImagebedDeleteResult>;
+  listRemote?: (
+    config: ImagebedRuntimeConfig,
+    options?: ImagebedListOptions,
+  ) => Promise<ImagebedRemoteFile[]>;
+}
+
+function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+function isImageMime(mime: string): boolean {
+  return mime.trim().toLowerCase().startsWith("image/");
+}
+
+function isSupportedSyncedMedia(file: ImagebedRemoteFile): boolean {
+  const mime = file.mime.trim().toLowerCase();
+  if (mime === "image/svg+xml") return false;
+  return mime.startsWith("image/") || mime.startsWith("video/");
 }
 
 function toDto(
@@ -46,6 +79,7 @@ function toDto(
     width: row.width,
     height: row.height,
     sizeBytes: row.sizeBytes,
+    isBlurred: row.isBlurred,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -57,8 +91,12 @@ export function createMediaService(
   const imagebed = createImagebedService(db);
   const uploadFn = deps.upload ?? uploadToImagebed;
   const deleteRemoteFn = deps.deleteRemote ?? deleteFromImagebed;
+  const listRemoteFn = deps.listRemote ?? listFromImagebed;
 
-  async function persistUploaded(inspected: InspectedImage): Promise<MediaDto> {
+  async function persistUploaded(
+    inspected: InspectedImage,
+    options: { isBlurred?: boolean } = {},
+  ): Promise<MediaDto> {
     const config = imagebed.getRuntimeConfig();
 
     const uploaded = await uploadFn(config, {
@@ -71,6 +109,9 @@ export function createMediaService(
       uploaded.url,
       config.publicBaseUrl ?? "",
     );
+    const shouldBlur = isImageMime(inspected.mime)
+      ? Boolean(options.isBlurred ?? config.defaultBlur ?? false)
+      : false;
 
     const created = db
       .insert(media)
@@ -84,6 +125,7 @@ export function createMediaService(
         width: inspected.width,
         height: inspected.height,
         sizeBytes: inspected.sizeBytes,
+        isBlurred: shouldBlur,
       })
       .onConflictDoUpdate({
         target: media.remotePath,
@@ -93,24 +135,51 @@ export function createMediaService(
           width: inspected.width,
           height: inspected.height,
           sizeBytes: inspected.sizeBytes,
+          isBlurred: shouldBlur,
         },
       })
       .returning()
       .get();
 
     if (!created) throw errors.internal("保存媒体记录失败");
+    invalidateBlurredPreviewCache(created.id);
     return toDto(created, createPublicMediaRewriter(db));
   }
 
   return {
-    list(query: { page: number; size: number; type?: "all" | "image" | "video" }): PaginatedMediaDto {
+    list(query: {
+      page: number;
+      size: number;
+      type?: "all" | "image" | "video";
+      blurred?: "all" | "blurred" | "normal";
+      q?: string;
+    }): PaginatedMediaDto {
       const filterType = query.type ?? "all";
+      const filterBlurred = query.blurred ?? "all";
+      const search = (query.q ?? "").trim();
+
+      const conditions: SQL[] = [];
+      if (filterType === "video") {
+        conditions.push(like(media.mime, "video/%"));
+      } else if (filterType === "image") {
+        conditions.push(like(media.mime, "image/%"));
+      }
+
+      if (filterBlurred === "blurred") {
+        conditions.push(eq(media.isBlurred, true));
+      } else if (filterBlurred === "normal") {
+        conditions.push(eq(media.isBlurred, false));
+      }
+
+      if (search) {
+        const pat = `%${escapeLikePattern(search)}%`;
+        conditions.push(
+          sql`(${media.remotePath} LIKE ${pat} ESCAPE '\\' OR ${media.uploadFolder} LIKE ${pat} ESCAPE '\\')`,
+        );
+      }
+
       const whereClause =
-        filterType === "video"
-          ? like(media.mime, "video/%")
-          : filterType === "image"
-            ? like(media.mime, "image/%")
-            : undefined;
+        conditions.length > 0 ? and(...conditions) : undefined;
 
       const countRow = whereClause
         ? db
@@ -139,14 +208,244 @@ export function createMediaService(
       };
     },
 
-    async uploadImage(rawBuffer: Buffer): Promise<MediaDto> {
-      const inspected = await inspectAndSanitizeImage(rawBuffer);
-      return persistUploaded(inspected);
+    getById(id: number): MediaDto | null {
+      const row = db.select().from(media).where(eq(media.id, id)).get();
+      if (!row) return null;
+      return toDto(row, createPublicMediaRewriter(db));
     },
 
-    async uploadMedia(rawBuffer: Buffer): Promise<MediaDto> {
+    async uploadImage(
+      rawBuffer: Buffer,
+      options: { isBlurred?: boolean } = {},
+    ): Promise<MediaDto> {
+      const inspected = await inspectAndSanitizeImage(rawBuffer);
+      return persistUploaded(inspected, options);
+    },
+
+    async uploadMedia(
+      rawBuffer: Buffer,
+      options: { isBlurred?: boolean } = {},
+    ): Promise<MediaDto> {
       const inspected = await inspectAndSanitizeMedia(rawBuffer);
-      return persistUploaded(inspected);
+      return persistUploaded(inspected, options);
+    },
+
+    update(id: number, rawInput: UpdateMediaInput): MediaDto {
+      const input = updateMediaInput.parse(rawInput);
+      const existing = db.select().from(media).where(eq(media.id, id)).get();
+      if (!existing) throw errors.notFound("媒体记录不存在");
+
+      if (input.isBlurred && !isImageMime(existing.mime)) {
+        throw errors.validation("目前仅支持为图片资源开启模糊保护");
+      }
+
+      const updated = db
+        .update(media)
+        .set({ isBlurred: input.isBlurred })
+        .where(eq(media.id, id))
+        .returning()
+        .get();
+      if (!updated) throw errors.notFound("媒体记录不存在");
+
+      invalidateBlurredPreviewCache(id);
+      return toDto(updated, createPublicMediaRewriter(db));
+    },
+
+    async batch(rawInput: BatchMediaInput): Promise<MediaBatchResult> {
+      const input = batchMediaInput.parse(rawInput);
+      const uniqueIds = [...new Set(input.ids)];
+      const rows = db
+        .select()
+        .from(media)
+        .where(inArray(media.id, uniqueIds))
+        .all();
+
+      if (input.action === "blur" || input.action === "unblur") {
+        const targetBlur = input.action === "blur";
+        const eligibleIds = rows
+          .filter((r) => !targetBlur || isImageMime(r.mime))
+          .map((r) => r.id);
+        const skipped = uniqueIds.length - eligibleIds.length;
+
+        if (eligibleIds.length > 0) {
+          db.update(media)
+            .set({ isBlurred: targetBlur })
+            .where(inArray(media.id, eligibleIds))
+            .run();
+          for (const id of eligibleIds) {
+            invalidateBlurredPreviewCache(id);
+          }
+        }
+
+        return {
+          action: input.action,
+          affected: eligibleIds.length,
+          skipped,
+          remoteDeleted: 0,
+        };
+      }
+
+      // action === "delete"
+      const config = input.deleteRemote ? imagebed.getRuntimeConfig() : null;
+      let affected = 0;
+      let remoteDeleted = 0;
+      for (const row of rows) {
+        if (input.deleteRemote && config && row.storage === "imagebed") {
+          const res = await deleteRemoteFn(config, row.remotePath);
+          if (res.deleted) remoteDeleted += 1;
+        }
+        db.delete(media).where(eq(media.id, row.id)).run();
+        invalidateBlurredPreviewCache(row.id);
+        affected += 1;
+      }
+
+      return {
+        action: "delete",
+        affected,
+        skipped: uniqueIds.length - affected,
+        remoteDeleted,
+      };
+    },
+
+    async syncFromImagebed(
+      rawInput: SyncMediaInput = {},
+    ): Promise<MediaSyncResult> {
+      const input = syncMediaInput.parse(rawInput);
+      const config = imagebed.getRuntimeConfig();
+      const folderPrefix = input.folder
+        .replace(/^\/+/, "")
+        .replace(/\/+$/, "");
+
+      const remoteFiles = await listRemoteFn(config, {
+        dir: folderPrefix,
+      });
+
+      const defaultBlurNew = Boolean(
+        input.defaultBlur ?? config.defaultBlur ?? false,
+      );
+      const publicBase = config.publicBaseUrl ?? "";
+
+      const summary = db.transaction((tx) => {
+        const existingRows = tx
+          .select()
+          .from(media)
+          .where(eq(media.storage, "imagebed"))
+          .all();
+        const existingByPath = new Map<string, typeof media.$inferSelect>();
+        for (const row of existingRows) {
+          existingByPath.set(row.remotePath, row);
+        }
+
+        const seenPaths = new Set<string>();
+        let inserted = 0;
+        let updated = 0;
+        let skipped = 0;
+
+        for (const remote of remoteFiles) {
+          if (!isSupportedSyncedMedia(remote)) {
+            skipped += 1;
+            continue;
+          }
+
+          seenPaths.add(remote.remotePath);
+          const publicUrl = buildPublicMediaUrl(
+            remote.remotePath,
+            remote.url,
+            publicBase,
+          );
+          const existing = existingByPath.get(remote.remotePath);
+
+          if (existing) {
+            const nextMime =
+              existing.mime && existing.mime !== "application/octet-stream"
+                ? existing.mime
+                : remote.mime;
+            const nextWidth = existing.width > 0 ? existing.width : remote.width;
+            const nextHeight =
+              existing.height > 0 ? existing.height : remote.height;
+            const nextSize =
+              existing.sizeBytes > 0 ? existing.sizeBytes : remote.sizeBytes;
+            const nextChannel =
+              remote.uploadChannel !== "default"
+                ? remote.uploadChannel
+                : existing.uploadChannel;
+            const nextFolder = remote.uploadFolder || existing.uploadFolder;
+
+            const changed =
+              existing.url !== publicUrl ||
+              existing.mime !== nextMime ||
+              existing.width !== nextWidth ||
+              existing.height !== nextHeight ||
+              existing.sizeBytes !== nextSize ||
+              existing.uploadChannel !== nextChannel ||
+              existing.uploadFolder !== nextFolder;
+
+            if (changed) {
+              tx.update(media)
+                .set({
+                  url: publicUrl,
+                  mime: nextMime,
+                  width: nextWidth,
+                  height: nextHeight,
+                  sizeBytes: nextSize,
+                  uploadChannel: nextChannel,
+                  uploadFolder: nextFolder,
+                })
+                .where(eq(media.id, existing.id))
+                .run();
+              updated += 1;
+            }
+          } else {
+            tx.insert(media)
+              .values({
+                storage: "imagebed",
+                remotePath: remote.remotePath,
+                url: publicUrl,
+                uploadChannel: remote.uploadChannel,
+                uploadFolder: remote.uploadFolder,
+                mime: remote.mime,
+                width: remote.width,
+                height: remote.height,
+                sizeBytes: remote.sizeBytes,
+                isBlurred: isImageMime(remote.mime) ? defaultBlurNew : false,
+                createdAt: remote.createdAt,
+              })
+              .run();
+            inserted += 1;
+          }
+        }
+
+        let pruned = 0;
+        if (input.pruneMissing) {
+          const scopePrefix = folderPrefix ? `${folderPrefix}/` : "";
+          const toDeleteIds: number[] = [];
+          for (const row of existingRows) {
+            if (scopePrefix && !row.remotePath.startsWith(scopePrefix)) {
+              continue;
+            }
+            if (!seenPaths.has(row.remotePath)) {
+              toDeleteIds.push(row.id);
+            }
+          }
+          if (toDeleteIds.length > 0) {
+            tx.delete(media).where(inArray(media.id, toDeleteIds)).run();
+            for (const id of toDeleteIds) {
+              invalidateBlurredPreviewCache(id);
+            }
+            pruned = toDeleteIds.length;
+          }
+        }
+
+        return {
+          scanned: remoteFiles.length,
+          inserted,
+          updated,
+          pruned,
+          skipped,
+        };
+      });
+
+      return summary;
     },
 
     async delete(
@@ -164,6 +463,7 @@ export function createMediaService(
       }
 
       db.delete(media).where(eq(media.id, id)).run();
+      invalidateBlurredPreviewCache(id);
       return { id, remoteDeleted };
     },
   };

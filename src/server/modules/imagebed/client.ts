@@ -15,6 +15,11 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const LARGE_UPLOAD_TIMEOUT_MS = 60_000;
 const LARGE_UPLOAD_THRESHOLD_BYTES = 2 * 1024 * 1024;
 const RESPONSE_MAX_BYTES = 64 * 1024;
+const LIST_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
+const DEFAULT_FETCH_BINARY_MAX_BYTES = 12 * 1024 * 1024;
+const LIST_PAGE_SIZE = 100;
+const LIST_MAX_PAGES = 100;
+const LIST_DEFAULT_MAX_FILES = 5000;
 
 const IPV4_BLOCKED = [
   ["0.0.0.0", 8],
@@ -45,11 +50,36 @@ export interface ImagebedHttpRequest {
   target: ImagebedTarget;
   headers: Record<string, string | number>;
   body?: Buffer;
+  maxResponseBytes?: number;
+  timeoutMs?: number;
 }
 
 export interface ImagebedHttpResponse {
   status: number;
   body: string;
+}
+
+export interface ImagebedBinaryResponse {
+  status: number;
+  contentType: string;
+  buffer: Buffer;
+}
+
+export interface ImagebedRemoteFile {
+  remotePath: string;
+  url: string;
+  mime: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  uploadChannel: string;
+  uploadFolder: string;
+  createdAt: Date;
+}
+
+export interface ImagebedListOptions {
+  dir?: string;
+  maxFiles?: number;
 }
 
 export interface ImagebedUploadResult {
@@ -202,12 +232,13 @@ function sendPinnedRequest(
         },
       },
       (response) => {
+        const maxBytes = request.maxResponseBytes ?? RESPONSE_MAX_BYTES;
         const chunks: Buffer[] = [];
         let size = 0;
         response.on("data", (chunk: Buffer | string) => {
           const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           size += bytes.length;
-          if (size > RESPONSE_MAX_BYTES) {
+          if (size > maxBytes) {
             req.destroy(new Error("ImgBed response exceeded maximum size"));
             return;
           }
@@ -224,9 +255,10 @@ function sendPinnedRequest(
     );
 
     const timeoutMs =
-      request.body && request.body.length >= LARGE_UPLOAD_THRESHOLD_BYTES
+      request.timeoutMs ??
+      (request.body && request.body.length >= LARGE_UPLOAD_THRESHOLD_BYTES
         ? LARGE_UPLOAD_TIMEOUT_MS
-        : REQUEST_TIMEOUT_MS;
+        : REQUEST_TIMEOUT_MS);
     const deadline = setTimeout(
       () => req.destroy(new Error("ImgBed request timed out")),
       timeoutMs,
@@ -522,4 +554,412 @@ export async function testImagebedConnection(
     status: response.status,
     message: `图床返回异常状态码 HTTP ${response.status}`,
   };
+}
+
+const EXT_TO_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  ico: "image/x-icon",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  ogv: "video/ogg",
+  ogg: "video/ogg",
+};
+
+function inferMimeFromPath(remotePath: string): string {
+  const clean = remotePath.split(/[?#]/)[0] ?? "";
+  const dot = clean.lastIndexOf(".");
+  if (dot < 0) return "";
+  const ext = clean.slice(dot + 1).toLowerCase();
+  return EXT_TO_MIME[ext] ?? "";
+}
+
+function normalizeRemoteChannel(raw: unknown): string {
+  if (typeof raw !== "string" || !raw.trim()) return "default";
+  const lower = raw.trim().toLowerCase();
+  if (lower.includes("r2")) return "cfr2";
+  if (lower.includes("telegram")) return "telegram";
+  if (lower === "s3" || lower.includes("aws") || lower.includes("oss")) return "s3";
+  if (lower.includes("discord")) return "discord";
+  if (lower.includes("hugging")) return "huggingface";
+  if (lower.includes("webdav")) return "webdav";
+  if (lower.includes("external")) return "external";
+  return lower.slice(0, 32);
+}
+
+function parseRemoteSizeBytes(metadata: Record<string, unknown> | null): number {
+  if (!metadata) return 0;
+
+  const exactCandidates = [
+    metadata.FileSizeBytes,
+    metadata.fileSizeBytes,
+    metadata.sizeBytes,
+    metadata.size,
+  ];
+  for (const cand of exactCandidates) {
+    if (typeof cand === "number" && Number.isFinite(cand) && cand > 0) {
+      return Math.round(cand);
+    }
+    if (typeof cand === "string" && /^\d+$/.test(cand.trim())) {
+      const parsed = Number(cand.trim());
+      if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed);
+    }
+  }
+
+  const rawFileSize = metadata.FileSize ?? metadata.fileSize;
+  if (typeof rawFileSize === "number" && Number.isFinite(rawFileSize) && rawFileSize > 0) {
+    // CloudFlare-ImgBed stores FileSize in MB (e.g. 0.35 or 1.24)
+    return Math.round(rawFileSize * 1024 * 1024);
+  }
+  if (typeof rawFileSize === "string") {
+    const trimmed = rawFileSize.trim();
+    const unitMatch = /^([0-9]+(?:\.[0-9]+)?)\s*(b|kb|mb|gb)?$/i.exec(trimmed);
+    if (unitMatch) {
+      const num = Number(unitMatch[1]);
+      if (Number.isFinite(num) && num > 0) {
+        const unit = (unitMatch[2] ?? "mb").toLowerCase();
+        if (unit === "b") return Math.round(num);
+        if (unit === "kb") return Math.round(num * 1024);
+        if (unit === "gb") return Math.round(num * 1024 * 1024 * 1024);
+        return Math.round(num * 1024 * 1024);
+      }
+    }
+  }
+
+  return 0;
+}
+
+function parseRemoteTimestamp(raw: unknown): Date {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    const ms = raw < 1e12 ? raw * 1000 : raw;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const num = Number(trimmed);
+      const ms = num < 1e12 ? num * 1000 : num;
+      const d = new Date(ms);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return new Date();
+}
+
+function parsePositiveInt(raw: unknown): number {
+  const num = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : 0;
+}
+
+function encodeRemotePathSegments(remotePath: string): string {
+  return remotePath
+    .split("/")
+    .map((segment) => {
+      try {
+        return encodeURIComponent(decodeURIComponent(segment));
+      } catch {
+        return encodeURIComponent(segment);
+      }
+    })
+    .join("/");
+}
+
+function sanitizeListDir(rawDir?: string): string {
+  const trimmed = (rawDir ?? "").trim().replace(/\\/g, "/");
+  if (!trimmed) return "";
+  if (trimmed.includes("..")) {
+    throw errors.validation("目录前缀不能包含 ..");
+  }
+  return trimmed.replace(/^\/+/, "").replace(/\/+$/, "");
+}
+
+function parseRemoteFileEntry(
+  rawEntry: unknown,
+  baseUrl: string,
+): ImagebedRemoteFile | null {
+  const entry = asRecord(rawEntry);
+  if (!entry) return null;
+
+  const rawName =
+    typeof entry.name === "string"
+      ? entry.name
+      : typeof entry.id === "string"
+        ? entry.id
+        : typeof entry.key === "string"
+          ? entry.key
+          : "";
+  const remotePath = rawName.trim().replace(/^\/+/, "");
+  if (
+    !remotePath ||
+    remotePath.startsWith("manage@") ||
+    remotePath.startsWith("chunk_")
+  ) {
+    return null;
+  }
+
+  const metadata = asRecord(entry.metadata);
+  const rawMime =
+    typeof metadata?.FileType === "string"
+      ? metadata.FileType.trim().toLowerCase()
+      : typeof metadata?.fileType === "string"
+        ? metadata.fileType.trim().toLowerCase()
+        : typeof entry.type === "string"
+          ? entry.type.trim().toLowerCase()
+          : "";
+  const inferredMime = inferMimeFromPath(remotePath);
+  const mime =
+    rawMime && rawMime !== "application/octet-stream"
+      ? rawMime
+      : inferredMime || rawMime || "application/octet-stream";
+
+  const rawDir =
+    typeof metadata?.Directory === "string"
+      ? metadata.Directory.trim().replace(/^\/+/, "").replace(/\/+$/, "")
+      : "";
+  const derivedFolder = remotePath.includes("/")
+    ? remotePath.slice(0, remotePath.lastIndexOf("/"))
+    : "";
+  const uploadFolder = rawDir || derivedFolder;
+
+  const encodedPath = encodeRemotePathSegments(remotePath);
+  const url = `${baseUrl.replace(/\/+$/, "")}/file/${encodedPath}`;
+
+  return {
+    remotePath,
+    url,
+    mime,
+    width: parsePositiveInt(metadata?.Width ?? metadata?.width),
+    height: parsePositiveInt(metadata?.Height ?? metadata?.height),
+    sizeBytes: parseRemoteSizeBytes(metadata ?? entry),
+    uploadChannel: normalizeRemoteChannel(
+      metadata?.Channel ?? metadata?.channel ?? entry.channel,
+    ),
+    uploadFolder,
+    createdAt: parseRemoteTimestamp(
+      metadata?.TimeStamp ?? metadata?.timestamp ?? entry.uploaded,
+    ),
+  };
+}
+
+/**
+ * Lists files from CloudFlare-ImgBed via `GET /api/manage/list`.
+ * Requires an API token with `list` permission.
+ * Handles both indexed pagination (`recursive=true`) and fallback KV directory traversal.
+ */
+export async function listFromImagebed(
+  config: ImagebedRuntimeConfig,
+  options: ImagebedListOptions = {},
+  requester: ImagebedRequester = sendPinnedRequest,
+  assertTarget: typeof assertPublicImagebedTarget = assertPublicImagebedTarget,
+): Promise<ImagebedRemoteFile[]> {
+  if (config.authMode !== "token") {
+    throw errors.validation("同步远端资源需要配置具备 list 权限的 API Token");
+  }
+
+  const rootDir = sanitizeListDir(options.dir);
+  const maxFiles = Math.max(
+    1,
+    Math.min(options.maxFiles ?? LIST_DEFAULT_MAX_FILES, 20_000),
+  );
+  const target = await assertTarget(config.baseUrl);
+
+  const byPath = new Map<string, ImagebedRemoteFile>();
+  const dirQueue: string[] = [rootDir];
+  const visitedDirs = new Set<string>([rootDir]);
+  let pagesFetched = 0;
+
+  while (dirQueue.length > 0 && pagesFetched < LIST_MAX_PAGES && byPath.size < maxFiles) {
+    const currentDir = dirQueue.shift()!;
+    let start = 0;
+
+    while (pagesFetched < LIST_MAX_PAGES && byPath.size < maxFiles) {
+      pagesFetched += 1;
+      const endpoint = new URL("api/manage/list", `${target.baseUrl}/`);
+      endpoint.searchParams.set("start", String(start));
+      endpoint.searchParams.set("count", String(LIST_PAGE_SIZE));
+      endpoint.searchParams.set("recursive", "true");
+      if (currentDir) {
+        endpoint.searchParams.set("dir", `${currentDir}/`);
+      }
+
+      let response: ImagebedHttpResponse;
+      try {
+        response = await requester({
+          method: "GET",
+          endpoint,
+          target,
+          headers: {
+            Authorization: `Bearer ${config.apiSecret}`,
+          },
+          maxResponseBytes: LIST_RESPONSE_MAX_BYTES,
+          timeoutMs: 25_000,
+        });
+      } catch {
+        throw errors.upstream("无法连接自建图床获取资源列表或请求超时");
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        throw errors.upstream("图床认证失败，请确认 API Token 具备 list 权限");
+      }
+      if (response.status < 200 || response.status >= 300) {
+        throw errors.upstream(`图床资源列表拉取失败（HTTP ${response.status}）`);
+      }
+
+      let payload: unknown;
+      try {
+        payload = JSON.parse(response.body);
+      } catch {
+        throw errors.upstream("图床资源列表返回了非 JSON 响应");
+      }
+
+      const rootRecord = asRecord(payload);
+      const dataRecord = asRecord(rootRecord?.data) ?? rootRecord;
+      const rawFiles = Array.isArray(payload)
+        ? payload
+        : Array.isArray(dataRecord?.files)
+          ? (dataRecord.files as unknown[])
+          : [];
+
+      for (const rawItem of rawFiles) {
+        if (byPath.size >= maxFiles) break;
+        const parsed = parseRemoteFileEntry(rawItem, target.baseUrl);
+        if (parsed && !byPath.has(parsed.remotePath)) {
+          byPath.set(parsed.remotePath, parsed);
+        }
+      }
+
+      // If CloudFlare-ImgBed fell back to non-indexed KV listing, traverse subdirectories via BFS.
+      const isIndexed =
+        typeof dataRecord?.isIndexedResponse === "boolean"
+          ? dataRecord.isIndexedResponse
+          : true;
+      if (!isIndexed && Array.isArray(dataRecord?.directories)) {
+        for (const rawSub of dataRecord.directories) {
+          if (typeof rawSub !== "string") continue;
+          const cleanSub = rawSub.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+          if (cleanSub && !cleanSub.includes("..") && !visitedDirs.has(cleanSub)) {
+            visitedDirs.add(cleanSub);
+            dirQueue.push(cleanSub);
+          }
+        }
+        break;
+      }
+
+      const returnedCount =
+        typeof dataRecord?.returnedCount === "number"
+          ? dataRecord.returnedCount
+          : rawFiles.length;
+      const totalCount =
+        typeof dataRecord?.totalCount === "number"
+          ? dataRecord.totalCount
+          : undefined;
+
+      if (returnedCount <= 0 || rawFiles.length === 0) {
+        break;
+      }
+      start += returnedCount;
+      if (totalCount !== undefined && start >= totalCount) {
+        break;
+      }
+      if (totalCount === undefined && rawFiles.length < LIST_PAGE_SIZE) {
+        break;
+      }
+    }
+  }
+
+  return Array.from(byPath.values());
+}
+
+/**
+ * Fetches binary content of an imagebed object via SSRF-safe pinned DNS request.
+ * Used by the server-side protected media proxy & blurred preview generator.
+ */
+export async function fetchImagebedFile(
+  config: Pick<ImagebedRuntimeConfig, "baseUrl">,
+  remotePath: string,
+  options: { maxBytes?: number; timeoutMs?: number } = {},
+  assertTarget: typeof assertPublicImagebedTarget = assertPublicImagebedTarget,
+): Promise<ImagebedBinaryResponse> {
+  const cleaned = remotePath.trim().replace(/^\/+/, "");
+  if (!cleaned || cleaned.includes("..") || cleaned.includes("\\") || cleaned.includes("\0")) {
+    throw errors.badRequest("无效的远端文件路径");
+  }
+
+  const target = await assertTarget(config.baseUrl);
+  const pinned = target.addresses[0];
+  if (!pinned) {
+    throw errors.upstream("图床域名没有可用的公网地址");
+  }
+
+  const encodedPath = encodeRemotePathSegments(cleaned);
+  const endpoint = new URL(`file/${encodedPath}`, `${target.baseUrl}/`);
+  const hostname = hostnameOf(target.baseUrl);
+  const isHttps = endpoint.protocol === "https:";
+  const requester = isHttps ? httpsRequest : httpRequest;
+  const maxBytes = options.maxBytes ?? DEFAULT_FETCH_BINARY_MAX_BYTES;
+  const timeoutMs = options.timeoutMs ?? 20_000;
+
+  return new Promise((resolve, reject) => {
+    const req = requester(
+      {
+        protocol: endpoint.protocol,
+        hostname: pinned.address,
+        family: pinned.family,
+        port: endpoint.port || undefined,
+        method: "GET",
+        path: endpoint.pathname + endpoint.search,
+        ...(isHttps && !isIP(hostname) ? { servername: hostname } : {}),
+        headers: {
+          Host: endpoint.host,
+        },
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        const contentTypeHeader = response.headers["content-type"];
+        const contentType = Array.isArray(contentTypeHeader)
+          ? contentTypeHeader[0] ?? ""
+          : contentTypeHeader ?? "";
+
+        response.on("data", (chunk: Buffer | string) => {
+          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += bytes.length;
+          if (size > maxBytes) {
+            req.destroy(new Error("ImgBed binary exceeded maximum size"));
+            return;
+          }
+          chunks.push(bytes);
+        });
+        response.on("error", reject);
+        response.on("end", () =>
+          resolve({
+            status: response.statusCode ?? 0,
+            contentType,
+            buffer: Buffer.concat(chunks),
+          }),
+        );
+      },
+    );
+
+    const deadline = setTimeout(
+      () => req.destroy(new Error("ImgBed binary request timed out")),
+      timeoutMs,
+    );
+    req.once("close", () => clearTimeout(deadline));
+    req.setTimeout(timeoutMs, () =>
+      req.destroy(new Error("ImgBed binary request timed out")),
+    );
+    req.on("error", reject);
+    req.end();
+  });
 }

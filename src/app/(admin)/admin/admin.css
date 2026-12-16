@@ -1050,6 +1050,12 @@ a.admin-btn-primary:hover:not(:disabled) {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.admin-media-card.is-selected {
+  border-color: var(--vermilion);
+  box-shadow: 0 0 0 1px var(--vermilion);
 }
 
 .admin-media-thumb {
@@ -1071,13 +1077,47 @@ a.admin-btn-primary:hover:not(:disabled) {
   display: block;
 }
 
+.admin-media-thumb img.is-blurred-preview {
+  filter: blur(4px);
+  transform: scale(1.04);
+  transition: filter 180ms ease, transform 180ms ease;
+}
+
+.admin-media-card:hover .admin-media-thumb img.is-blurred-preview {
+  filter: blur(0);
+  transform: none;
+}
+
 .admin-media-thumb video {
   background: #141413;
 }
 
-.admin-media-type-badge {
+.admin-media-select-box {
   position: absolute;
   top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: rgba(20, 20, 19, 0.72);
+  cursor: pointer;
+}
+
+.admin-media-select-box input {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+  accent-color: var(--vermilion);
+  cursor: pointer;
+}
+
+.admin-media-type-badge {
+  position: absolute;
+  bottom: 8px;
   left: 8px;
   display: inline-flex;
   align-items: center;
@@ -1089,6 +1129,60 @@ a.admin-btn-primary:hover:not(:disabled) {
   font-size: 11px;
   font-weight: 500;
   pointer-events: none;
+}
+
+.admin-media-blur-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(180, 62, 42, 0.9);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.admin-media-sync-panel {
+  margin-bottom: 18px;
+  padding: 16px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-media-sync-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.admin-media-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
+.admin-media-btn-blur-active {
+  border-color: var(--vermilion) !important;
+  color: var(--vermilion) !important;
+  background: color-mix(in srgb, var(--vermilion) 8%, transparent) !important;
 }
 
 .admin-media-body {

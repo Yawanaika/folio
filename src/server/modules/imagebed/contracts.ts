@@ -23,6 +23,7 @@ export interface ImagebedSettingsView {
   uploadChannel: ImagebedUploadChannel;
   channelName: string;
   uploadFolder: string;
+  defaultBlur: boolean;
   secretConfigured: boolean;
   source: "database" | "env" | "unconfigured";
 }
@@ -35,6 +36,7 @@ export interface ImagebedRuntimeConfig {
   uploadChannel: ImagebedUploadChannel;
   channelName: string;
   uploadFolder: string;
+  defaultBlur?: boolean;
 }
 
 /** Syntactic validation; DNS & IP checks are enforced in client.ts. */
@@ -176,6 +178,7 @@ export const imagebedSettingsInput = z.object({
   uploadChannel: z.enum(IMAGEBED_CHANNELS).default("default"),
   channelName: z.string().trim().max(120).default(""),
   uploadFolder: uploadFolderSchema,
+  defaultBlur: z.boolean().default(false),
 });
 
 export type ImagebedSettingsInput = z.input<typeof imagebedSettingsInput>;

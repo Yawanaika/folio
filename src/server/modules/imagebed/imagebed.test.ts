@@ -5,6 +5,7 @@ import { openDatabase } from "@/server/db/open";
 import {
   deleteFromImagebed,
   isPublicIp,
+  listFromImagebed,
   uploadToImagebed,
   type ImagebedTarget,
 } from "./client";
@@ -142,8 +143,161 @@ describe("CloudFlare-ImgBed module", () => {
 
       const runtime = service.getRuntimeConfig();
       expect(runtime.apiSecret).toBe("secret-123");
+      expect(runtime.defaultBlur).toBe(false);
+
+      const updated = service.saveSettings({
+        enabled: true,
+        baseUrl: "https://img.example.com/",
+        authMode: "token",
+        apiSecret: "",
+        clearApiSecret: false,
+        uploadChannel: "cfr2",
+        channelName: "",
+        uploadFolder: "folio",
+        defaultBlur: true,
+      });
+      expect(updated.defaultBlur).toBe(true);
+      expect(service.getRuntimeConfig().defaultBlur).toBe(true);
     } finally {
       sqlite.close();
     }
+  });
+
+  it("lists remote files across paginated indexed and fallback KV responses", async () => {
+    const requestedUrls: string[] = [];
+    const files = await listFromImagebed(
+      {
+        baseUrl: "https://img.example.com",
+        authMode: "token",
+        apiSecret: "cf-token-xyz",
+        uploadChannel: "cfr2",
+        channelName: "",
+        uploadFolder: "",
+      },
+      { dir: "folio" },
+      async (req) => {
+        requestedUrls.push(req.endpoint.toString());
+        const start = Number(req.endpoint.searchParams.get("start") ?? "0");
+        if (start === 0) {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              files: [
+                {
+                  name: "folio/a.png",
+                  metadata: {
+                    FileType: "image/png",
+                    FileSizeBytes: 2048,
+                    Width: 800,
+                    Height: 600,
+                    Channel: "CloudflareR2",
+                    Directory: "folio/",
+                    TimeStamp: 1710000000000,
+                  },
+                },
+              ],
+              totalCount: 2,
+              returnedCount: 1,
+              isIndexedResponse: true,
+            }),
+          };
+        }
+        return {
+          status: 200,
+          body: JSON.stringify({
+            files: [
+              {
+                name: "folio/sub/b.mp4",
+                metadata: {
+                  FileSize: "1.50",
+                  Channel: "TelegramNew",
+                  TimeStamp: 1710000005,
+                },
+              },
+            ],
+            totalCount: 2,
+            returnedCount: 1,
+            isIndexedResponse: true,
+          }),
+        };
+      },
+      async () => fakeTarget,
+    );
+
+    expect(requestedUrls).toHaveLength(2);
+    expect(requestedUrls[0]).toContain("dir=folio%2F");
+    expect(files).toHaveLength(2);
+    expect(files[0]).toMatchObject({
+      remotePath: "folio/a.png",
+      mime: "image/png",
+      width: 800,
+      height: 600,
+      sizeBytes: 2048,
+      uploadChannel: "cfr2",
+      uploadFolder: "folio",
+    });
+    expect(files[1]).toMatchObject({
+      remotePath: "folio/sub/b.mp4",
+      mime: "video/mp4",
+      sizeBytes: Math.round(1.5 * 1024 * 1024),
+      uploadChannel: "telegram",
+      uploadFolder: "folio/sub",
+    });
+
+    // Rejects authCode mode
+    await expect(
+      listFromImagebed(
+        {
+          baseUrl: "https://img.example.com",
+          authMode: "authCode",
+          apiSecret: "code-123",
+          uploadChannel: "default",
+          channelName: "",
+          uploadFolder: "",
+        },
+        {},
+        async () => ({ status: 200, body: "{}" }),
+        async () => fakeTarget,
+      ),
+    ).rejects.toThrow(/API Token/);
+
+    // Fallback KV response traverses subdirectories
+    const kvFiles = await listFromImagebed(
+      {
+        baseUrl: "https://img.example.com",
+        authMode: "token",
+        apiSecret: "cf-token-xyz",
+        uploadChannel: "default",
+        channelName: "",
+        uploadFolder: "",
+      },
+      {},
+      async (req) => {
+        const dir = req.endpoint.searchParams.get("dir") ?? "";
+        if (!dir) {
+          return {
+            status: 200,
+            body: JSON.stringify({
+              files: [{ name: "root.webp", metadata: { FileSizeBytes: 512 } }],
+              directories: ["nested"],
+              isIndexedResponse: false,
+            }),
+          };
+        }
+        return {
+          status: 200,
+          body: JSON.stringify({
+            files: [{ name: "nested/pic.jpg", metadata: { FileSizeBytes: 1024 } }],
+            directories: [],
+            isIndexedResponse: false,
+          }),
+        };
+      },
+      async () => fakeTarget,
+    );
+    expect(kvFiles.map((f) => f.remotePath)).toEqual([
+      "root.webp",
+      "nested/pic.jpg",
+    ]);
   });
 });

@@ -6,5 +6,6 @@ export function getMediaService() {
   return createMediaService(getDb());
 }
 
+export * from "./blur";
 export * from "./contracts";
 export { createMediaService, type MediaServiceDeps } from "./service";

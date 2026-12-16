@@ -94,9 +94,18 @@ export const adminApi = {
       body: JSON.stringify(body),
     }),
   delete: <T>(url: string) => requestJson<T>(url, { method: "DELETE" }),
-  upload: <T>(url: string, file: File) => {
+  upload: <T>(
+    url: string,
+    file: File,
+    extraFields?: Record<string, string>,
+  ) => {
     const form = new FormData();
     form.append("file", file);
+    if (extraFields) {
+      for (const [key, value] of Object.entries(extraFields)) {
+        form.append(key, value);
+      }
+    }
     return requestJson<T>(url, { method: "POST", body: form });
   },
 };

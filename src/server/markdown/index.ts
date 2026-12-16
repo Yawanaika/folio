@@ -9,7 +9,10 @@ import { unified } from "unified";
 
 import { isVideoUrl, stripVideoHintHash } from "@/lib/media-type";
 import { getDb } from "@/server/db/client";
-import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import {
+  createSiteMediaRewriter,
+  type SiteMediaRewriter,
+} from "@/server/modules/media/blur";
 
 export interface TocEntry {
   level: 2 | 3;
@@ -245,28 +248,53 @@ function rehypeVideoEmbeds() {
   };
 }
 
-function getDefaultMediaRewriter(): (url: string) => string {
+function getDefaultSiteMediaRewriter(): SiteMediaRewriter {
   try {
-    return createPublicMediaRewriter(getDb());
+    return createSiteMediaRewriter(getDb());
   } catch {
-    return (url: string) => url;
+    return {
+      rewrite: (url: string) => url,
+      resolveBlurred: () => null,
+      hasBlurred: false,
+    };
   }
 }
 
-function rehypeRewriteMediaUrls(rewriteUrl: (url: string) => string) {
+function rehypeRewriteMediaUrls(
+  rewriteUrl: (url: string) => string,
+  resolveBlurred?: SiteMediaRewriter["resolveBlurred"],
+) {
   return (tree: HastNode) => {
     const walk = (node: HastNode) => {
       if (node.type === "element" && node.properties) {
-        if (
-          (node.tagName === "img" ||
-            node.tagName === "video" ||
-            node.tagName === "source") &&
+        if (node.tagName === "img" && typeof node.properties.src === "string") {
+          const blurred = resolveBlurred?.(node.properties.src) ?? null;
+          if (blurred) {
+            node.properties.src = blurred.blurUrl;
+            node.properties["data-folio-blur"] = "1";
+            node.properties["data-folio-blur-id"] = String(blurred.id);
+            const existingClass = Array.isArray(node.properties.className)
+              ? (node.properties.className as string[])
+              : typeof node.properties.className === "string"
+                ? [node.properties.className]
+                : [];
+            if (!existingClass.includes("folio-blur-img")) {
+              node.properties.className = [...existingClass, "folio-blur-img"];
+            }
+          } else {
+            node.properties.src = rewriteUrl(node.properties.src);
+          }
+        } else if (
+          (node.tagName === "video" || node.tagName === "source") &&
           typeof node.properties.src === "string"
         ) {
           node.properties.src = rewriteUrl(node.properties.src);
         }
         if (node.tagName === "a" && typeof node.properties.href === "string") {
-          node.properties.href = rewriteUrl(node.properties.href);
+          const blurred = resolveBlurred?.(node.properties.href) ?? null;
+          node.properties.href = blurred
+            ? blurred.blurUrl
+            : rewriteUrl(node.properties.href);
         }
       }
       node.children?.forEach(walk);
@@ -279,14 +307,16 @@ function createPipeline(
   toc?: TocEntry[],
   resolveMediaUrl?: (url: string) => string,
 ) {
-  const rewriteUrl = resolveMediaUrl ?? getDefaultMediaRewriter();
+  const siteRewriter = resolveMediaUrl ? null : getDefaultSiteMediaRewriter();
+  const rewriteUrl = resolveMediaUrl ?? siteRewriter!.rewrite;
+  const resolveBlurred = siteRewriter?.resolveBlurred;
   return unified()
     .use(remarkParse)
     .use(remarkGfm)
     .use(remarkRehype)
     .use(rehypeSanitize)
     .use(rehypeVideoEmbeds)
-    .use(rehypeRewriteMediaUrls, rewriteUrl)
+    .use(rehypeRewriteMediaUrls, rewriteUrl, resolveBlurred)
     .use(rehypeHeadingAnchors, toc)
     .use(rehypeHighlight, { detect: false })
     .use(rehypeStringify);

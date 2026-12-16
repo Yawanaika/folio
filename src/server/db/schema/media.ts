@@ -20,9 +20,13 @@ export const media = sqliteTable(
     width: integer("width").notNull().default(0),
     height: integer("height").notNull().default(0),
     sizeBytes: integer("size_bytes").notNull().default(0),
+    isBlurred: booleanColumn("is_blurred", false),
     createdAt: createdAt(),
   },
-  (t) => [index("idx_media_created_at").on(t.createdAt)],
+  (t) => [
+    index("idx_media_created_at").on(t.createdAt),
+    index("idx_media_is_blurred").on(t.isBlurred),
+  ],
 );
 
 /**
@@ -42,5 +46,6 @@ export const imagebedSetting = sqliteTable("imagebed_setting", {
   uploadChannel: text("upload_channel").notNull().default("default"),
   channelName: text("channel_name").notNull().default(""),
   uploadFolder: text("upload_folder").notNull().default(""),
+  defaultBlur: booleanColumn("default_blur", false),
   updatedAt: updatedAt(),
 });

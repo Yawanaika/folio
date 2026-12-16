@@ -85,3 +85,12 @@ export function revalidateComments(): void {
   safeRevalidatePath("/memos");
   safeRevalidatePath("/photos");
 }
+
+export function revalidateMediaProtection(): void {
+  safeRevalidatePath("/", "layout");
+  safeRevalidatePath("/posts");
+  safeRevalidatePath("/notes");
+  safeRevalidatePath("/memos");
+  safeRevalidatePath("/photos");
+  safeRevalidatePath("/rss.xml");
+}

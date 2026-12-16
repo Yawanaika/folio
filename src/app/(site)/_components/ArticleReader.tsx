@@ -4,6 +4,7 @@ import type { PostDetailDto } from "@/server/modules/posts";
 import { ArticleEnhancer } from "./ArticleEnhancer";
 import { CommentSection } from "./CommentSection";
 import { PostEngagement } from "./PostEngagement";
+import { ProtectedImage } from "./ProtectedImage";
 import { formatEditorialDate, maturityText, postHref } from "./format";
 
 interface ArticleReaderProps {
@@ -80,11 +81,12 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
           </header>
 
           {post.cover ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <ProtectedImage
               src={post.cover}
               alt={post.title}
               className="article-cover"
+              frameClassName="article-cover-blur-frame"
+              loading="eager"
             />
           ) : null}
 
