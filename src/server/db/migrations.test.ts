@@ -208,4 +208,45 @@ describe("SQLite migrations & FTS5 foundation", () => {
       sqlite.close();
     }
   });
+
+  it("avoids FTS5 rebuilds on view/like updates and indexes site_visit(visitor_key)", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const inserted = db
+        .insert(post)
+        .values({
+          title: "SQLite 写放大回归验证",
+          slug: "fts-trigger-scope-test",
+          content: "这是一篇用于验证 FTS5 触发器不会在 views/likes 更新时重建的长文内容",
+          status: "published",
+        })
+        .returning()
+        .get()!;
+
+      const beforeChanges = (
+        sqlite.prepare("SELECT total_changes() AS c").get() as { c: number }
+      ).c;
+      sqlite
+        .prepare('UPDATE "post" SET "views" = "views" + 1 WHERE "id" = ?')
+        .run(inserted.id);
+      const afterChanges = (
+        sqlite.prepare("SELECT total_changes() AS c").get() as { c: number }
+      ).c;
+      // Only the 1 post row changes; FTS5 shadow tables are untouched.
+      expect(afterChanges - beforeChanges).toBe(1);
+
+      const plan = sqlite
+        .prepare(
+          'EXPLAIN QUERY PLAN SELECT "id" FROM "site_visit" WHERE "visitor_key" = ? LIMIT 1',
+        )
+        .all("visitor-abc") as Array<{ detail: string }>;
+      expect(
+        plan.some((step) => step.detail.includes("idx_site_visit_visitor")),
+      ).toBe(true);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

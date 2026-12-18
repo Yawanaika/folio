@@ -79,10 +79,12 @@ describe("settings, audit, auth, and admin route guard", () => {
         auth.login({ username: "admin", password: "wrong-password-123" }),
       ).rejects.toThrow();
 
-      await auth.changePassword(admin.id, {
+      const rotated = await auth.changePassword(admin.id, {
         currentPassword: "initial-strong-pass-123",
         newPassword: "rotated-strong-pass-456",
       });
+      expect(rotated.token.length).toBeGreaterThan(20);
+      expect(rotated.token).not.toBe(loginOk.token);
 
       const relogin = await auth.login({
         username: "admin",

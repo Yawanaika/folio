@@ -55,6 +55,12 @@ export const post = sqliteTable(
   },
   (t) => [
     index("idx_post_kind_status_published").on(t.kind, t.status, t.publishedAt),
+    index("idx_post_kind_status_pinned_published").on(
+      t.kind,
+      t.status,
+      t.isPinned,
+      t.publishedAt,
+    ),
     index("idx_post_category_status").on(t.categoryId, t.status),
     index("idx_post_status_scheduled").on(t.status, t.scheduledAt),
   ],

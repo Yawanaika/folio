@@ -356,6 +356,7 @@ export function createOAuthService(
       const adminToken = await signAdminToken({
         userId: adminRow.id,
         username: adminRow.username,
+        tokenVersion: adminRow.tokenVersion,
       });
       return {
         intent: "admin",

@@ -179,34 +179,56 @@ export function createMusicService(db: AppDatabase) {
       .get();
     if (existing) return existing;
 
-    const legacy = readLegacyConfig();
-    const now = new Date();
-    const created = db
-      .insert(musicPlaylist)
-      .values({
-        title: "书房精选",
-        slug: "default",
-        description: "陪伴阅读与写作的默认书房歌单",
-        cover: "",
-        sourceMode: legacy.mode,
-        neteasePlaylistId: legacy.neteasePlaylistId,
-        neteaseSongIds: legacy.neteaseSongIds,
-        sortOrder: 0,
-        isVisible: true,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning()
-      .get();
-    if (!created) throw errors.internal("初始化默认歌单失败");
+    return db.transaction(
+      (tx) => {
+        const recheck = tx
+          .select()
+          .from(musicPlaylist)
+          .orderBy(asc(musicPlaylist.sortOrder), asc(musicPlaylist.id))
+          .limit(1)
+          .get();
+        if (recheck) return recheck;
 
-    // Attach any legacy tracks without playlistId to the default playlist
-    db.update(musicTrack)
-      .set({ playlistId: created.id })
-      .where(isNull(musicTrack.playlistId))
-      .run();
+        const legacy = readLegacyConfig();
+        const now = new Date();
+        const created = tx
+          .insert(musicPlaylist)
+          .values({
+            title: "书房精选",
+            slug: "default",
+            description: "陪伴阅读与写作的默认书房歌单",
+            cover: "",
+            sourceMode: legacy.mode,
+            neteasePlaylistId: legacy.neteasePlaylistId,
+            neteaseSongIds: legacy.neteaseSongIds,
+            sortOrder: 0,
+            isVisible: true,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoNothing()
+          .returning()
+          .get();
 
-    return created;
+        const resolved =
+          created ??
+          tx
+            .select()
+            .from(musicPlaylist)
+            .orderBy(asc(musicPlaylist.sortOrder), asc(musicPlaylist.id))
+            .limit(1)
+            .get();
+        if (!resolved) throw errors.internal("初始化默认歌单失败");
+
+        tx.update(musicTrack)
+          .set({ playlistId: resolved.id })
+          .where(isNull(musicTrack.playlistId))
+          .run();
+
+        return resolved;
+      },
+      { behavior: "immediate" },
+    );
   }
 
   function countTracksByPlaylist(visibleOnly: boolean): Map<number, number> {
@@ -327,7 +349,7 @@ export function createMusicService(db: AppDatabase) {
           })
           .where(eq(musicPlaylist.id, first.id))
           .run();
-      });
+      }, { behavior: "immediate" });
       return parsed;
     },
 

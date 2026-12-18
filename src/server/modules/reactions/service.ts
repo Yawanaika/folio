@@ -131,7 +131,7 @@ export function createReactionsService(db: AppDatabase) {
           .where(eq(post.id, target.id))
           .get();
         return { views: current?.views ?? target.views, counted: false };
-      });
+      }, { behavior: "immediate" });
     },
 
     getPostLikeStatus(slug: string, visitorKey: string): LikeResult {
@@ -180,7 +180,7 @@ export function createReactionsService(db: AppDatabase) {
           .where(eq(post.id, target.id))
           .get();
         return { likes: current?.likes ?? target.likes, liked: true };
-      });
+      }, { behavior: "immediate" });
     },
 
     unlikePost(slug: string, visitorKey: string): LikeResult {
@@ -217,7 +217,7 @@ export function createReactionsService(db: AppDatabase) {
           .where(eq(post.id, target.id))
           .get();
         return { likes: current?.likes ?? target.likes, liked: false };
-      });
+      }, { behavior: "immediate" });
     },
 
     getMemoLikedIds(memoIds: number[], visitorKey: string): number[] {
@@ -271,7 +271,7 @@ export function createReactionsService(db: AppDatabase) {
           .where(eq(memo.id, target.id))
           .get();
         return { likes: current?.likes ?? target.likes, liked: true };
-      });
+      }, { behavior: "immediate" });
     },
 
     unlikeMemo(memoId: number, visitorKey: string): LikeResult {
@@ -313,7 +313,7 @@ export function createReactionsService(db: AppDatabase) {
           .where(eq(memo.id, target.id))
           .get();
         return { likes: current?.likes ?? target.likes, liked: false };
-      });
+      }, { behavior: "immediate" });
     },
 
     getSiteViewStats(now = new Date()): SiteViewsStats {
@@ -477,7 +477,7 @@ export function createReactionsService(db: AppDatabase) {
           todayVisitors: todayRow?.visitors ?? 0,
           counted: inserted.changes > 0,
         };
-      });
+      }, { behavior: "immediate" });
     },
 
     getAnalyticsSummary(daysInput = 14, now = new Date()): SiteAnalyticsSummary {

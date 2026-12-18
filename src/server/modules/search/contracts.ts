@@ -4,7 +4,10 @@ import type { PostKind, PostMaturity } from "@/server/db/schema";
 export type SearchHitKind = PostKind | "bookmark";
 
 export const searchQuerySchema = z.object({
-  q: z.string().trim().min(1, "请输入搜索关键词").max(100),
+  q: z
+    .string()
+    .transform((v) => v.replace(/[\u0000-\u001f\u007f]/g, " ").trim())
+    .pipe(z.string().min(1, "请输入搜索关键词").max(100)),
   kind: z.enum(["article", "post", "note", "bookmark"]).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

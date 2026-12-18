@@ -452,7 +452,7 @@ export function createMediaService(
           pruned,
           skipped,
         };
-      });
+      }, { behavior: "immediate" });
 
       return summary;
     },

@@ -33,7 +33,7 @@ describe("HTTP infrastructure", () => {
     const busyRes = await handle(
       () => {
         const err = new Error("locked") as Error & { code: string };
-        err.code = "SQLITE_BUSY";
+        err.code = "SQLITE_BUSY_SNAPSHOT";
         throw err;
       },
       { request: req },

@@ -48,6 +48,7 @@ export function createAuthService(db: AppDatabase) {
       const token = await signAdminToken({
         userId: account.id,
         username: account.username,
+        tokenVersion: account.tokenVersion,
       });
 
       return { user: toProfile(account), token };
@@ -56,7 +57,7 @@ export function createAuthService(db: AppDatabase) {
     async changePassword(
       userId: number,
       input: ChangePasswordInput,
-    ): Promise<void> {
+    ): Promise<{ token: string }> {
       const account = db
         .select()
         .from(user)
@@ -75,8 +76,36 @@ export function createAuthService(db: AppDatabase) {
       }
 
       const nextHash = await hashPassword(input.newPassword);
+      const nextVersion = account.tokenVersion + 1;
       db.update(user)
-        .set({ passwordHash: nextHash, updatedAt: new Date() })
+        .set({
+          passwordHash: nextHash,
+          tokenVersion: nextVersion,
+          updatedAt: new Date(),
+        })
+        .where(eq(user.id, userId))
+        .run();
+
+      const token = await signAdminToken({
+        userId: account.id,
+        username: account.username,
+        tokenVersion: nextVersion,
+      });
+      return { token };
+    },
+
+    revokeSessions(userId: number): void {
+      const account = db
+        .select({ id: user.id, tokenVersion: user.tokenVersion })
+        .from(user)
+        .where(eq(user.id, userId))
+        .get();
+      if (!account) return;
+      db.update(user)
+        .set({
+          tokenVersion: account.tokenVersion + 1,
+          updatedAt: new Date(),
+        })
         .where(eq(user.id, userId))
         .run();
     },

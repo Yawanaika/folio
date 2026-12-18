@@ -16,6 +16,7 @@ export interface AdminTokenClaims {
   sub: string;
   username: string;
   role: "admin";
+  ver: number;
 }
 
 export interface GithubTokenClaims {
@@ -41,10 +42,12 @@ export interface OAuthStateClaims {
 export async function signAdminToken(payload: {
   userId: number;
   username: string;
+  tokenVersion?: number;
 }): Promise<string> {
   return new SignJWT({
     username: payload.username,
     role: "admin",
+    ver: payload.tokenVersion ?? 1,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuer(ADMIN_JWT_ISSUER)
@@ -69,7 +72,10 @@ export async function verifyAdminToken(
     if (
       payload.role !== "admin" ||
       typeof payload.sub !== "string" ||
-      typeof payload.username !== "string"
+      typeof payload.username !== "string" ||
+      typeof payload.ver !== "number" ||
+      !Number.isSafeInteger(payload.ver) ||
+      payload.ver < 1
     ) {
       return null;
     }
@@ -78,6 +84,7 @@ export async function verifyAdminToken(
       sub: payload.sub,
       username: payload.username,
       role: "admin",
+      ver: payload.ver,
     };
   } catch {
     return null;

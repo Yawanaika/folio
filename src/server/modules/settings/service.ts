@@ -230,17 +230,20 @@ export function createSettingsService(db: AppDatabase) {
       }
 
       const now = new Date();
-      db.transaction((tx) => {
-        for (const [key, value] of validatedEntries) {
-          tx.insert(siteSetting)
-            .values({ key, valueJson: value, updatedAt: now })
-            .onConflictDoUpdate({
-              target: siteSetting.key,
-              set: { valueJson: value, updatedAt: now },
-            })
-            .run();
-        }
-      });
+      db.transaction(
+        (tx) => {
+          for (const [key, value] of validatedEntries) {
+            tx.insert(siteSetting)
+              .values({ key, valueJson: value, updatedAt: now })
+              .onConflictDoUpdate({
+                target: siteSetting.key,
+                set: { valueJson: value, updatedAt: now },
+              })
+              .run();
+          }
+        },
+        { behavior: "immediate" },
+      );
       return this.listAll();
     },
   };

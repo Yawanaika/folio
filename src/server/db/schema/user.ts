@@ -8,6 +8,7 @@ export const user = sqliteTable("user", {
   displayName: text("display_name").notNull().default("Owner"),
   avatar: text("avatar").notNull().default(""),
   isAdmin: booleanColumn("is_admin", true),
+  tokenVersion: integer("token_version").notNull().default(1),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

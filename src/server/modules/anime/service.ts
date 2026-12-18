@@ -324,15 +324,21 @@ export function createAnimeService(
   ): void {
     const nowDate = new Date(nowFn());
     const stats = computeStats(payload.items);
-    const prevState = readSyncState();
-    const accountSwitched =
-      Boolean(prevState?.targetUsername) &&
-      prevState?.targetUsername !== targetUsername;
 
-    db.transaction((tx) => {
-      if (accountSwitched) {
-        tx.delete(animeItem).run();
-      }
+    db.transaction(
+      (tx) => {
+        const prevState = tx
+          .select()
+          .from(animeSyncState)
+          .where(eq(animeSyncState.id, SYNC_STATE_ROW_ID))
+          .get();
+        const accountSwitched =
+          Boolean(prevState?.targetUsername) &&
+          prevState?.targetUsername !== targetUsername;
+
+        if (accountSwitched) {
+          tx.delete(animeItem).run();
+        }
 
       const syncedIds: number[] = [];
       for (const item of payload.items) {
@@ -431,11 +437,11 @@ export function createAnimeService(
             lastError: null,
             syncedAt: nowDate,
             attemptedAt: nowDate,
-            updatedAt: nowDate,
-          },
-        })
-        .run();
-    });
+          updatedAt: nowDate,
+        },
+      })
+      .run();
+    }, { behavior: "immediate" });
   }
 
   function persistSyncError(targetUsername: string, message: string): void {

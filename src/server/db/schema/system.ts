@@ -27,6 +27,7 @@ export const auditLog = sqliteTable(
   },
   (t) => [
     index("idx_audit_log_created_at").on(t.createdAt),
+    index("idx_audit_log_created_id").on(t.createdAt, t.id),
     index("idx_audit_log_resource").on(t.resourceType, t.resourceId),
   ],
 );

@@ -83,6 +83,7 @@ export const siteVisit = sqliteTable(
     ),
     index("idx_site_visit_day").on(t.day),
     index("idx_site_visit_day_visitor").on(t.day, t.visitorKey),
+    index("idx_site_visit_visitor").on(t.visitorKey),
     index("idx_site_visit_path").on(t.path),
     index("idx_site_visit_referrer").on(t.referrerHost),
   ],

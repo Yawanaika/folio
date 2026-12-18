@@ -19,6 +19,8 @@ import { escapeLikePattern, isSqliteUniqueError } from "@/server/db/errors";
 import { env } from "@/server/env";
 import {
   category,
+  comment,
+  likeRecord,
   post,
   postDraft,
   postLink,
@@ -429,42 +431,65 @@ export function createPostsService(db: AppDatabase) {
     publishDueScheduledPosts(now = new Date()): number {
       if (env.SITE_READ_ONLY) return 0;
 
-      const due = db
-        .select({ id: post.id, categoryId: post.categoryId, scheduledAt: post.scheduledAt })
+      // Fast read-only pre-check to avoid taking a write lock when nothing is due.
+      const hasDue = db
+        .select({ id: post.id })
         .from(post)
         .where(and(eq(post.status, "scheduled"), lte(post.scheduledAt, now)))
-        .all();
+        .limit(1)
+        .get();
+      if (!hasDue) return 0;
 
-      if (due.length === 0) return 0;
-
-      return db.transaction((tx) => {
-        const affectedTagIds = new Set<number>();
-        const affectedCategoryIds = new Set<number | null>();
-
-        for (const item of due) {
-          tx.update(post)
-            .set({
-              status: "published",
-              publishedAt: item.scheduledAt ?? now,
-              scheduledAt: null,
-              updatedAt: now,
+      return db.transaction(
+        (tx) => {
+          const due = tx
+            .select({
+              id: post.id,
+              categoryId: post.categoryId,
+              scheduledAt: post.scheduledAt,
             })
-            .where(eq(post.id, item.id))
-            .run();
+            .from(post)
+            .where(
+              and(eq(post.status, "scheduled"), lte(post.scheduledAt, now)),
+            )
+            .all();
+          if (due.length === 0) return 0;
 
-          affectedCategoryIds.add(item.categoryId);
+          const affectedCategoryIds = new Set<number | null>();
+          const dueIds: number[] = [];
+
+          for (const item of due) {
+            const res = tx
+              .update(post)
+              .set({
+                status: "published",
+                publishedAt: item.scheduledAt ?? now,
+                scheduledAt: null,
+                updatedAt: now,
+              })
+              .where(and(eq(post.id, item.id), eq(post.status, "scheduled")))
+              .run();
+            if (res.changes > 0) {
+              dueIds.push(item.id);
+              affectedCategoryIds.add(item.categoryId);
+            }
+          }
+
+          if (dueIds.length === 0) return 0;
+
           const linkedTags = tx
             .select({ tagId: postTag.tagId })
             .from(postTag)
-            .where(eq(postTag.postId, item.id))
+            .where(inArray(postTag.postId, dueIds))
             .all();
-          for (const t of linkedTags) affectedTagIds.add(t.tagId);
-        }
+          const affectedTagIds = new Set(linkedTags.map((t) => t.tagId));
 
-        recalculateCategoryCounts(tx, affectedCategoryIds);
-        recalculateTagCounts(tx, affectedTagIds);
-        return due.length;
-      });
+          recalculateCategoryCounts(tx, affectedCategoryIds);
+          recalculateTagCounts(tx, affectedTagIds);
+          return dueIds.length;
+        },
+        { behavior: "immediate" },
+      );
     },
 
     listPublic(query: PublicPostListQuery): PaginatedPostsDto {
@@ -784,6 +809,20 @@ export function createPostsService(db: AppDatabase) {
           }
 
           syncInternalLinks(tx, inserted.id, inserted.content);
+          // Re-sync any existing posts that already referenced `[[resolvedSlug]]`.
+          const referencingRows = tx
+            .select({ id: post.id, content: post.content })
+            .from(post)
+            .where(
+              and(
+                ne(post.id, inserted.id),
+                sql`${post.content} LIKE ${`%[[${escapeLikePattern(resolvedSlug)}%`} ESCAPE '\\'`,
+              ),
+            )
+            .all();
+          for (const ref of referencingRows) {
+            syncInternalLinks(tx, ref.id, ref.content);
+          }
           recalculateCategoryCounts(tx, [inserted.categoryId]);
           recalculateTagCounts(tx, tagIds);
 
@@ -797,12 +836,14 @@ export function createPostsService(db: AppDatabase) {
             .run();
 
           return inserted.id;
-        });
+        }, { behavior: "immediate" });
 
         return this.getAdminById(createdId);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
-          throw errors.conflict(`Slug "${input.slug}" 已被占用`);
+          throw errors.conflict(
+            input.slug ? `Slug "${input.slug}" 已被占用` : "Slug 或标签已被占用",
+          );
         }
         throw error;
       }
@@ -898,6 +939,26 @@ export function createPostsService(db: AppDatabase) {
             syncInternalLinks(tx, id, updated.content);
           }
 
+          if (updated.slug !== existing.slug) {
+            // Re-sync posts referencing either the old or new slug so backlinks stay accurate.
+            const affectedSources = tx
+              .select({ id: post.id, content: post.content })
+              .from(post)
+              .where(
+                and(
+                  ne(post.id, id),
+                  or(
+                    sql`${post.content} LIKE ${`%[[${escapeLikePattern(existing.slug)}%`} ESCAPE '\\'`,
+                    sql`${post.content} LIKE ${`%[[${escapeLikePattern(updated.slug)}%`} ESCAPE '\\'`,
+                  ),
+                ),
+              )
+              .all();
+            for (const src of affectedSources) {
+              syncInternalLinks(tx, src.id, src.content);
+            }
+          }
+
           recalculateCategoryCounts(tx, [existing.categoryId, updated.categoryId]);
           recalculateTagCounts(tx, [...previousTagIds, ...nextTagIds]);
 
@@ -912,7 +973,27 @@ export function createPostsService(db: AppDatabase) {
               createdAt: now,
             })
             .run();
-        });
+
+          // Keep at most 30 recent revisions per post to prevent unbounded DB growth.
+          const oldRevisions = tx
+            .select({ id: postRevision.id })
+            .from(postRevision)
+            .where(eq(postRevision.postId, id))
+            .orderBy(desc(postRevision.createdAt), desc(postRevision.id))
+            .limit(1000)
+            .offset(30)
+            .all();
+          if (oldRevisions.length > 0) {
+            tx.delete(postRevision)
+              .where(
+                inArray(
+                  postRevision.id,
+                  oldRevisions.map((r) => r.id),
+                ),
+              )
+              .run();
+          }
+        }, { behavior: "immediate" });
 
         return this.getAdminById(id);
       } catch (error) {
@@ -928,23 +1009,41 @@ export function createPostsService(db: AppDatabase) {
     },
 
     delete(id: number): { slug: string } {
-      return db.transaction((tx) => {
-        const existing = tx.select().from(post).where(eq(post.id, id)).get();
-        if (!existing) throw errors.notFound("文章不存在");
+      return db.transaction(
+        (tx) => {
+          const existing = tx.select().from(post).where(eq(post.id, id)).get();
+          if (!existing) throw errors.notFound("文章不存在");
 
-        const linkedTagIds = tx
-          .select({ tagId: postTag.tagId })
-          .from(postTag)
-          .where(eq(postTag.postId, id))
-          .all()
-          .map((r) => r.tagId);
+          const linkedTagIds = tx
+            .select({ tagId: postTag.tagId })
+            .from(postTag)
+            .where(eq(postTag.postId, id))
+            .all()
+            .map((r) => r.tagId);
 
-        tx.delete(post).where(eq(post.id, id)).run();
-        recalculateCategoryCounts(tx, [existing.categoryId]);
-        recalculateTagCounts(tx, linkedTagIds);
+          tx.delete(post).where(eq(post.id, id)).run();
+          // Clean up polymorphic rows that have no SQLite FK cascade.
+          tx.delete(comment)
+            .where(
+              and(eq(comment.targetType, "post"), eq(comment.targetId, id)),
+            )
+            .run();
+          tx.delete(likeRecord)
+            .where(
+              and(
+                eq(likeRecord.targetType, "post"),
+                eq(likeRecord.targetId, id),
+              ),
+            )
+            .run();
 
-        return { slug: existing.slug };
-      });
+          recalculateCategoryCounts(tx, [existing.categoryId]);
+          recalculateTagCounts(tx, linkedTagIds);
+
+          return { slug: existing.slug };
+        },
+        { behavior: "immediate" },
+      );
     },
 
     getDraft(postId: number): PostDraftDto | null {
@@ -1023,6 +1122,17 @@ export function createPostsService(db: AppDatabase) {
       if (!rev) throw errors.notFound("历史版本不存在");
 
       const snapshot = postSnapshotSchema.parse(rev.snapshotJson);
+      let resolvedCategoryId = snapshot.categoryId;
+      if (resolvedCategoryId !== null) {
+        const catExists = db
+          .select({ id: category.id })
+          .from(category)
+          .where(eq(category.id, resolvedCategoryId))
+          .get();
+        if (!catExists) {
+          resolvedCategoryId = null;
+        }
+      }
       return this.update(postId, {
         kind: snapshot.kind,
         maturity: snapshot.maturity,
@@ -1031,7 +1141,7 @@ export function createPostsService(db: AppDatabase) {
         summary: snapshot.summary,
         content: snapshot.content,
         cover: snapshot.cover,
-        categoryId: snapshot.categoryId,
+        categoryId: resolvedCategoryId,
         tags: snapshot.tags,
         status: snapshot.status,
         isPinned: snapshot.isPinned,

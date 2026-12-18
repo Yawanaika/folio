@@ -1,8 +1,8 @@
 import "server-only";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { isSqliteUniqueError } from "@/server/db/errors";
-import { album, photo } from "@/server/db/schema";
+import { album, comment, photo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import { createSiteMediaRewriter } from "@/server/modules/media/blur";
@@ -203,54 +203,85 @@ export function createAlbumsService(db: AppDatabase) {
     },
 
     deleteAlbum(id: number): void {
-      const result = db.delete(album).where(eq(album.id, id)).run();
-      if (result.changes === 0) throw errors.notFound("相册不存在");
+      db.transaction(
+        (tx) => {
+          const existing = tx
+            .select({ id: album.id })
+            .from(album)
+            .where(eq(album.id, id))
+            .get();
+          if (!existing) throw errors.notFound("相册不存在");
+
+          const photoIds = tx
+            .select({ id: photo.id })
+            .from(photo)
+            .where(eq(photo.albumId, id))
+            .all()
+            .map((p) => p.id);
+
+          tx.delete(album).where(eq(album.id, id)).run();
+          if (photoIds.length > 0) {
+            tx.delete(comment)
+              .where(
+                and(
+                  eq(comment.targetType, "photo"),
+                  inArray(comment.targetId, photoIds),
+                ),
+              )
+              .run();
+          }
+        },
+        { behavior: "immediate" },
+      );
     },
 
     addPhoto(input: CreatePhotoInput): PhotoDto {
-      return db.transaction((tx) => {
-        const targetAlbum = tx
-          .select()
-          .from(album)
-          .where(eq(album.id, input.albumId))
-          .get();
-        if (!targetAlbum) throw errors.notFound("目标相册不存在");
+      return db.transaction(
+        (tx) => {
+          const targetAlbum = tx
+            .select()
+            .from(album)
+            .where(eq(album.id, input.albumId))
+            .get();
+          if (!targetAlbum) throw errors.notFound("目标相册不存在");
 
-        const created = tx
-          .insert(photo)
-          .values({
-            albumId: input.albumId,
-            title: input.title,
-            caption: input.caption,
-            url: input.url,
-            remotePath: input.remotePath,
-            width: input.width,
-            height: input.height,
-            sizeBytes: input.sizeBytes,
-            mime: input.mime,
-            location: input.location,
-            camera: input.camera,
-            takenAt: input.takenAt,
-            sortOrder: input.sortOrder,
-          })
-          .returning()
-          .get();
+          const created = tx
+            .insert(photo)
+            .values({
+              albumId: input.albumId,
+              title: input.title,
+              caption: input.caption,
+              url: input.url,
+              remotePath: input.remotePath,
+              width: input.width,
+              height: input.height,
+              sizeBytes: input.sizeBytes,
+              mime: input.mime,
+              location: input.location,
+              camera: input.camera,
+              takenAt: input.takenAt,
+              sortOrder: input.sortOrder,
+            })
+            .returning()
+            .get();
 
-        if (!created) throw errors.internal("保存照片失败");
+          if (!created) throw errors.internal("保存照片失败");
 
-        if (!targetAlbum.cover) {
-          tx.update(album)
-            .set({ cover: created.url, updatedAt: new Date() })
-            .where(eq(album.id, targetAlbum.id))
-            .run();
-        }
-        syncAlbumCount(tx, targetAlbum.id);
+          if (!targetAlbum.cover) {
+            tx.update(album)
+              .set({ cover: created.url, updatedAt: new Date() })
+              .where(eq(album.id, targetAlbum.id))
+              .run();
+          }
+          syncAlbumCount(tx, targetAlbum.id);
 
-        return toPhotoDto(created, {
-          title: targetAlbum.title,
-          slug: targetAlbum.slug,
-        });
-      });
+          return toPhotoDto(created, {
+            title: targetAlbum.title,
+            slug: targetAlbum.slug,
+          });
+        },
+        { behavior: "immediate" },
+      );
     },
 
     updatePhoto(id: number, input: UpdatePhotoInput): PhotoDto {
@@ -277,18 +308,26 @@ export function createAlbumsService(db: AppDatabase) {
     },
 
     deletePhoto(id: number): { id: number; albumId: number } {
-      return db.transaction((tx) => {
-        const existing = tx
-          .select({ id: photo.id, albumId: photo.albumId })
-          .from(photo)
-          .where(eq(photo.id, id))
-          .get();
-        if (!existing) throw errors.notFound("照片不存在");
+      return db.transaction(
+        (tx) => {
+          const existing = tx
+            .select({ id: photo.id, albumId: photo.albumId })
+            .from(photo)
+            .where(eq(photo.id, id))
+            .get();
+          if (!existing) throw errors.notFound("照片不存在");
 
-        tx.delete(photo).where(eq(photo.id, id)).run();
-        syncAlbumCount(tx, existing.albumId);
-        return existing;
-      });
+          tx.delete(photo).where(eq(photo.id, id)).run();
+          tx.delete(comment)
+            .where(
+              and(eq(comment.targetType, "photo"), eq(comment.targetId, id)),
+            )
+            .run();
+          syncAlbumCount(tx, existing.albumId);
+          return existing;
+        },
+        { behavior: "immediate" },
+      );
     },
   };
 }

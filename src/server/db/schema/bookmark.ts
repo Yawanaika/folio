@@ -24,5 +24,11 @@ export const bookmark = sqliteTable(
       t.sortOrder,
       t.id,
     ),
+    index("idx_bookmark_visible_featured_sort").on(
+      t.isVisible,
+      t.isFeatured,
+      t.sortOrder,
+      t.createdAt,
+    ),
   ],
 );

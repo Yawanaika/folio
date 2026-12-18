@@ -77,7 +77,10 @@ function errorResponse(
       ? String((error as { code?: unknown }).code ?? "")
       : "";
 
-  if (sqliteCode === "SQLITE_BUSY" || sqliteCode === "SQLITE_LOCKED") {
+  if (
+    sqliteCode.startsWith("SQLITE_BUSY") ||
+    sqliteCode.startsWith("SQLITE_LOCKED")
+  ) {
     return {
       status: 503,
       response: Response.json(
@@ -147,9 +150,15 @@ async function recordAdminMutationAudit(params: {
   if (response.status < 200 || response.status >= 300) return;
 
   const pathname = new URL(request.url).pathname;
-  if (!pathname.startsWith("/api/admin/")) return;
+  const isAuditedAdminPath =
+    pathname.startsWith("/api/admin/") ||
+    pathname === "/api/auth/change-password";
+  if (!isAuditedAdminPath) return;
 
-  const { resourceType, resourceId } = parseAdminResource(pathname);
+  const { resourceType, resourceId } =
+    pathname === "/api/auth/change-password"
+      ? { resourceType: "auth", resourceId: "password" }
+      : parseAdminResource(pathname);
   try {
     const { getAuditService } = await import("@/server/modules/audit");
     getAuditService().record({

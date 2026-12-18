@@ -1,3 +1,4 @@
+import { buildAdminCookieHeader } from "@/server/auth/cookies";
 import { requireAdminSession } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
@@ -16,8 +17,17 @@ export async function POST(request: Request) {
       enforceRateLimit(request, rateLimits.login);
       const admin = await requireAdminSession();
       const input = await parseJsonBody(request, changePasswordInput);
-      await getAuthService().changePassword(admin.id, input);
-      return { ok: true };
+      const { token } = await getAuthService().changePassword(admin.id, input);
+      return Response.json(
+        { ok: true },
+        {
+          status: 200,
+          headers: {
+            "set-cookie": buildAdminCookieHeader(token),
+            "cache-control": "no-store",
+          },
+        },
+      );
     },
     { request },
   );

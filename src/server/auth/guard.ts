@@ -31,7 +31,9 @@ export async function getAdminSession(): Promise<AdminUser | null> {
   ]);
 
   const admin = getDb().select().from(user).where(eq(user.id, id)).get();
-  return admin?.isAdmin ? admin : null;
+  if (!admin?.isAdmin) return null;
+  if (admin.tokenVersion !== claims.ver) return null;
+  return admin;
 }
 
 /**

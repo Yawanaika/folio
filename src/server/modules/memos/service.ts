@@ -1,7 +1,7 @@
 import "server-only";
 import { and, count, desc, eq, gte } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
-import { memo } from "@/server/db/schema";
+import { comment, likeRecord, memo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import { createSiteMediaRewriter } from "@/server/modules/media/blur";
@@ -190,9 +190,20 @@ export function createMemosService(db: AppDatabase) {
 
       const nextContent = input.content ?? existing.content;
       const nextTags =
-        input.tags !== undefined || input.content !== undefined
-          ? parseMemoTags(input.tags ?? existing.tags, nextContent).join(", ")
-          : undefined;
+        input.tags !== undefined
+          ? parseMemoTags(input.tags, nextContent).join(", ")
+          : input.content !== undefined
+            ? (() => {
+                // Remove old inline #tags that were deleted from content while preserving explicit field tags.
+                const oldInline = new Set(parseMemoTags("", existing.content));
+                const explicitOnly = existing.tags
+                  .split(/[,，、;；\s]+/)
+                  .map((s) => s.replace(/^#+/, "").trim())
+                  .filter((tag) => Boolean(tag) && !oldInline.has(tag))
+                  .join(", ");
+                return parseMemoTags(explicitOnly, nextContent).join(", ");
+              })()
+            : undefined;
 
       const updated = db
         .update(memo)
@@ -213,8 +224,26 @@ export function createMemosService(db: AppDatabase) {
     },
 
     delete(id: number): void {
-      const res = db.delete(memo).where(eq(memo.id, id)).run();
-      if (res.changes === 0) throw errors.notFound("碎碎念不存在");
+      db.transaction(
+        (tx) => {
+          const res = tx.delete(memo).where(eq(memo.id, id)).run();
+          if (res.changes === 0) throw errors.notFound("碎碎念不存在");
+          tx.delete(comment)
+            .where(
+              and(eq(comment.targetType, "memo"), eq(comment.targetId, id)),
+            )
+            .run();
+          tx.delete(likeRecord)
+            .where(
+              and(
+                eq(likeRecord.targetType, "memo"),
+                eq(likeRecord.targetId, id),
+              ),
+            )
+            .run();
+        },
+        { behavior: "immediate" },
+      );
     },
 
     listPublicActivityTimestamps(since: Date): Date[] {

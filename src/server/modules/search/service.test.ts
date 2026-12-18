@@ -110,4 +110,34 @@ describe("search service (FTS5 trigram + LIKE fallback)", () => {
       sqlite.close();
     }
   });
+
+  it("handles NUL bytes without 500 and AND-matches multi-word queries with short tokens", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const posts = createPostsService(createDb(sqlite));
+      const search = createSearchService(sqlite);
+
+      posts.create({
+        kind: "post",
+        maturity: null,
+        title: "Go 并发实战",
+        summary: "",
+        content: "这篇 tutorial 介绍了 Go 语言的并发模式。",
+        cover: "",
+        slug: "go-concurrency-tutorial",
+        tags: [],
+        status: "published",
+        isPinned: false,
+      });
+
+      expect(() => search.search({ q: "abc\u0000def", limit: 10 })).not.toThrow();
+
+      const multiWord = search.search({ q: "Go tutorial", limit: 10 });
+      expect(multiWord.total).toBe(1);
+      expect(multiWord.items[0]?.slug).toBe("go-concurrency-tutorial");
+    } finally {
+      sqlite.close();
+    }
+  });
 });

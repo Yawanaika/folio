@@ -497,6 +497,15 @@ export function createCommentsService(db: AppDatabase) {
         .limit(limit)
         .all();
 
+      const totalRow = (
+        conditions.length > 0
+          ? db
+              .select({ total: count() })
+              .from(comment)
+              .where(and(...conditions))
+          : db.select({ total: count() }).from(comment)
+      ).get();
+
       const pendingRow = db
         .select({ total: count() })
         .from(comment)
@@ -711,7 +720,7 @@ export function createCommentsService(db: AppDatabase) {
 
       return {
         items,
-        total: items.length,
+        total: totalRow?.total ?? items.length,
         pendingCount: pendingRow?.total ?? 0,
         settings: this.getModerationSettings(),
       };
@@ -876,21 +885,40 @@ export function createCommentsService(db: AppDatabase) {
     },
 
     updateStatus(id: number, status: CommentStatus): void {
-      const existing = db
-        .select()
-        .from(comment)
-        .where(eq(comment.id, id))
-        .get();
-      if (!existing) throw errors.notFound("评论不存在");
+      db.transaction(
+        (tx) => {
+          const existing = tx
+            .select()
+            .from(comment)
+            .where(eq(comment.id, id))
+            .get();
+          if (!existing) throw errors.notFound("评论不存在");
 
-      db.update(comment)
-        .set({ status, updatedAt: new Date() })
-        .where(eq(comment.id, id))
-        .run();
+          tx.update(comment)
+            .set({ status, updatedAt: new Date() })
+            .where(eq(comment.id, id))
+            .run();
 
-      if (existing.targetType === "memo") {
-        syncMemoCommentCount(existing.targetId);
-      }
+          if (existing.targetType === "memo") {
+            const totalRow = tx
+              .select({ total: count() })
+              .from(comment)
+              .where(
+                and(
+                  eq(comment.targetType, "memo"),
+                  eq(comment.targetId, existing.targetId),
+                  eq(comment.status, "approved"),
+                ),
+              )
+              .get();
+            tx.update(memo)
+              .set({ commentCount: totalRow?.total ?? 0 })
+              .where(eq(memo.id, existing.targetId))
+              .run();
+          }
+        },
+        { behavior: "immediate" },
+      );
     },
 
     replyAsAdmin(
@@ -898,21 +926,6 @@ export function createCommentsService(db: AppDatabase) {
       content: string,
       adminName?: string,
     ): PublicCommentDto {
-      const parentRow = db
-        .select()
-        .from(comment)
-        .where(eq(comment.id, parentId))
-        .get();
-      if (!parentRow) throw errors.notFound("被回复的评论不存在");
-
-      // Also approve parent if replying to a pending comment
-      if (parentRow.status === "pending") {
-        db.update(comment)
-          .set({ status: "approved", updatedAt: new Date() })
-          .where(eq(comment.id, parentRow.id))
-          .run();
-      }
-
       const owner = resolveOwnerProfile();
       const resolvedAuthorName = (
         (owner.hasExplicitSiteAuthor ? owner.name : "") ||
@@ -922,33 +935,67 @@ export function createCommentsService(db: AppDatabase) {
       ).slice(0, 40);
       const resolvedAuthorAvatar = owner.avatar;
 
-      const rootParentId = parentRow.parentId ?? parentRow.id;
-      const now = new Date();
-      const created = db
-        .insert(comment)
-        .values({
-          targetType: parentRow.targetType,
-          targetId: parentRow.targetId,
-          parentId: rootParentId,
-          authorName: resolvedAuthorName,
-          authorEmail: "",
-          authorUrl: "",
-          authorAvatar: resolvedAuthorAvatar,
-          avatarHash: "",
-          content: content.trim(),
-          status: "approved",
-          isAdmin: true,
-          visitorKey: "admin",
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning()
-        .get();
-      if (!created) throw errors.internal("回复失败");
+      const created = db.transaction(
+        (tx) => {
+          const parentRow = tx
+            .select()
+            .from(comment)
+            .where(eq(comment.id, parentId))
+            .get();
+          if (!parentRow) throw errors.notFound("被回复的评论不存在");
 
-      if (parentRow.targetType === "memo") {
-        syncMemoCommentCount(parentRow.targetId);
-      }
+          if (parentRow.status === "pending") {
+            tx.update(comment)
+              .set({ status: "approved", updatedAt: new Date() })
+              .where(eq(comment.id, parentRow.id))
+              .run();
+          }
+
+          const rootParentId = parentRow.parentId ?? parentRow.id;
+          const now = new Date();
+          const row = tx
+            .insert(comment)
+            .values({
+              targetType: parentRow.targetType,
+              targetId: parentRow.targetId,
+              parentId: rootParentId,
+              authorName: resolvedAuthorName,
+              authorEmail: "",
+              authorUrl: "",
+              authorAvatar: resolvedAuthorAvatar,
+              avatarHash: "",
+              content: content.trim(),
+              status: "approved",
+              isAdmin: true,
+              visitorKey: "admin",
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning()
+            .get();
+          if (!row) throw errors.internal("回复失败");
+
+          if (parentRow.targetType === "memo") {
+            const totalRow = tx
+              .select({ total: count() })
+              .from(comment)
+              .where(
+                and(
+                  eq(comment.targetType, "memo"),
+                  eq(comment.targetId, parentRow.targetId),
+                  eq(comment.status, "approved"),
+                ),
+              )
+              .get();
+            tx.update(memo)
+              .set({ commentCount: totalRow?.total ?? 0 })
+              .where(eq(memo.id, parentRow.targetId))
+              .run();
+          }
+          return row;
+        },
+        { behavior: "immediate" },
+      );
 
       return {
         id: created.id,
@@ -969,18 +1016,37 @@ export function createCommentsService(db: AppDatabase) {
     },
 
     delete(id: number): void {
-      const existing = db
-        .select()
-        .from(comment)
-        .where(eq(comment.id, id))
-        .get();
-      if (!existing) throw errors.notFound("评论不存在");
+      db.transaction(
+        (tx) => {
+          const existing = tx
+            .select()
+            .from(comment)
+            .where(eq(comment.id, id))
+            .get();
+          if (!existing) throw errors.notFound("评论不存在");
 
-      db.delete(comment).where(eq(comment.id, id)).run();
+          tx.delete(comment).where(eq(comment.id, id)).run();
 
-      if (existing.targetType === "memo") {
-        syncMemoCommentCount(existing.targetId);
-      }
+          if (existing.targetType === "memo") {
+            const totalRow = tx
+              .select({ total: count() })
+              .from(comment)
+              .where(
+                and(
+                  eq(comment.targetType, "memo"),
+                  eq(comment.targetId, existing.targetId),
+                  eq(comment.status, "approved"),
+                ),
+              )
+              .get();
+            tx.update(memo)
+              .set({ commentCount: totalRow?.total ?? 0 })
+              .where(eq(memo.id, existing.targetId))
+              .run();
+          }
+        },
+        { behavior: "immediate" },
+      );
     },
   };
 }

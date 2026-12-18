@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { bookmark } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -81,15 +81,20 @@ export function createBookmarksService(db: AppDatabase) {
     },
 
     listPublicCategories(): BookmarkCategorySummary[] {
-      const items = this.listPublic();
-      const counts = new Map<string, number>();
-      for (const item of items) {
-        const key = item.category || "未分类";
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-      }
-      return Array.from(counts.entries()).map(([name, count]) => ({
-        name,
-        count,
+      const rows = db
+        .select({
+          category: bookmark.category,
+          count: sql<number>`count(*)`,
+        })
+        .from(bookmark)
+        .where(eq(bookmark.isVisible, true))
+        .groupBy(bookmark.category)
+        .orderBy(asc(bookmark.category))
+        .all();
+
+      return rows.map((row) => ({
+        name: row.category || "未分类",
+        count: Number(row.count ?? 0),
       }));
     },
 

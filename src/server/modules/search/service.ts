@@ -112,13 +112,16 @@ function buildHighlightedSnippet(
   return escapedExcerpt.replace(highlightRegex, "<mark>$1</mark>");
 }
 
+function sanitizeSearchText(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+}
+
 /**
  * Splits a query into whitespace-separated terms and quotes each for FTS5
  * trigram matching so punctuation cannot inject FTS syntax errors.
  */
 function buildFtsMatchQuery(query: string): string | null {
-  const tokens = query
-    .trim()
+  const tokens = sanitizeSearchText(query)
     .split(/\s+/)
     .filter((token) => token.length > 0);
   if (tokens.length === 0) return null;
@@ -126,6 +129,13 @@ function buildFtsMatchQuery(query: string): string | null {
   return tokens
     .map((token) => `"${token.replace(/"/g, '""')}"`)
     .join(" AND ");
+}
+
+function splitLikeTokens(query: string): string[] {
+  const tokens = sanitizeSearchText(query)
+    .split(/\s+/)
+    .filter((token) => token.length > 0);
+  return tokens.slice(0, 8);
 }
 
 export function createSearchService(sqlite: DatabaseConnection) {
@@ -140,29 +150,44 @@ export function createSearchService(sqlite: DatabaseConnection) {
       : `AND p."kind" IN ('post', 'note')`;
 
     if (ftsQuery) {
-      const sql = `
-        SELECT
-          p."id",
-          p."kind",
-          p."maturity",
-          p."title",
-          p."slug",
-          p."summary",
-          p."content",
-          p."published_at"
-        FROM "post_search"
-        INNER JOIN "post" AS p ON p."id" = "post_search"."rowid"
-        WHERE "post_search" MATCH ?
-          AND p."status" = 'published'
-          ${kindClause}
-        ORDER BY bm25("post_search", 10.0, 5.0, 1.0) ASC, p."published_at" DESC
-        LIMIT ?
-      `;
-      const args = kind ? [ftsQuery, kind, limit] : [ftsQuery, limit];
-      return queryPostRows(sql, args, q);
+      try {
+        const sql = `
+          SELECT
+            p."id",
+            p."kind",
+            p."maturity",
+            p."title",
+            p."slug",
+            p."summary",
+            p."content",
+            p."published_at"
+          FROM "post_search"
+          INNER JOIN "post" AS p ON p."id" = "post_search"."rowid"
+          WHERE "post_search" MATCH ?
+            AND p."status" = 'published'
+            ${kindClause}
+          ORDER BY bm25("post_search", 10.0, 5.0, 1.0) ASC, p."published_at" DESC
+          LIMIT ?
+        `;
+        const args = kind ? [ftsQuery, kind, limit] : [ftsQuery, limit];
+        return queryPostRows(sql, args, q);
+      } catch {
+        // Gracefully degrade to LIKE if FTS5 rejects an unexpected token pattern.
+      }
     }
 
-    const pattern = `%${escapeLikePattern(q)}%`;
+    const tokens = splitLikeTokens(q);
+    if (tokens.length === 0) return [];
+    const tokenClauses = tokens.map(
+      () =>
+        `(p."title" LIKE ? ESCAPE '\\' OR p."summary" LIKE ? ESCAPE '\\' OR p."content" LIKE ? ESCAPE '\\')`,
+    );
+    const tokenArgs = tokens.flatMap((token) => {
+      const pattern = `%${escapeLikePattern(token)}%`;
+      return [pattern, pattern, pattern];
+    });
+    const firstPattern = `%${escapeLikePattern(tokens[0]!)}%`;
+
     const sql = `
       SELECT
         p."id",
@@ -176,19 +201,15 @@ export function createSearchService(sqlite: DatabaseConnection) {
       FROM "post" AS p
       WHERE p."status" = 'published'
         ${kindClause}
-        AND (
-          p."title" LIKE ? ESCAPE '\\'
-          OR p."summary" LIKE ? ESCAPE '\\'
-          OR p."content" LIKE ? ESCAPE '\\'
-        )
+        AND ${tokenClauses.join(" AND ")}
       ORDER BY
         CASE WHEN p."title" LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END ASC,
         p."published_at" DESC
       LIMIT ?
     `;
     const args = kind
-      ? [kind, pattern, pattern, pattern, pattern, limit]
-      : [pattern, pattern, pattern, pattern, limit];
+      ? [kind, ...tokenArgs, firstPattern, limit]
+      : [...tokenArgs, firstPattern, limit];
     return queryPostRows(sql, args, q);
   }
 
@@ -241,29 +262,44 @@ export function createSearchService(sqlite: DatabaseConnection) {
     limit: number,
   ): SearchHit[] {
     if (ftsQuery) {
-      const sql = `
-        SELECT
-          b."id",
-          b."title",
-          b."url",
-          b."description",
-          b."category",
-          b."tags",
-          b."created_at"
-        FROM "bookmark_search"
-        INNER JOIN "bookmark" AS b ON b."id" = "bookmark_search"."rowid"
-        WHERE "bookmark_search" MATCH ?
-          AND b."is_visible" = 1
-        ORDER BY bm25("bookmark_search", 10.0, 5.0, 3.0, 3.0, 1.0) ASC, b."is_featured" DESC, b."sort_order" ASC
-        LIMIT ?
-      `;
-      const rows = sqlite
-        .prepare(sql)
-        .all(ftsQuery, limit) as RawBookmarkSearchRow[];
-      return mapBookmarkRows(rows, q);
+      try {
+        const sql = `
+          SELECT
+            b."id",
+            b."title",
+            b."url",
+            b."description",
+            b."category",
+            b."tags",
+            b."created_at"
+          FROM "bookmark_search"
+          INNER JOIN "bookmark" AS b ON b."id" = "bookmark_search"."rowid"
+          WHERE "bookmark_search" MATCH ?
+            AND b."is_visible" = 1
+          ORDER BY bm25("bookmark_search", 10.0, 5.0, 3.0, 3.0, 1.0) ASC, b."is_featured" DESC, b."sort_order" ASC
+          LIMIT ?
+        `;
+        const rows = sqlite
+          .prepare(sql)
+          .all(ftsQuery, limit) as RawBookmarkSearchRow[];
+        return mapBookmarkRows(rows, q);
+      } catch {
+        // Fall through to LIKE fallback on FTS5 parser errors.
+      }
     }
 
-    const pattern = `%${escapeLikePattern(q)}%`;
+    const tokens = splitLikeTokens(q);
+    if (tokens.length === 0) return [];
+    const tokenClauses = tokens.map(
+      () =>
+        `(b."title" LIKE ? ESCAPE '\\' OR b."description" LIKE ? ESCAPE '\\' OR b."category" LIKE ? ESCAPE '\\' OR b."tags" LIKE ? ESCAPE '\\' OR b."url" LIKE ? ESCAPE '\\')`,
+    );
+    const tokenArgs = tokens.flatMap((token) => {
+      const pattern = `%${escapeLikePattern(token)}%`;
+      return [pattern, pattern, pattern, pattern, pattern];
+    });
+    const firstPattern = `%${escapeLikePattern(tokens[0]!)}%`;
+
     const sql = `
       SELECT
         b."id",
@@ -275,13 +311,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
         b."created_at"
       FROM "bookmark" AS b
       WHERE b."is_visible" = 1
-        AND (
-          b."title" LIKE ? ESCAPE '\\'
-          OR b."description" LIKE ? ESCAPE '\\'
-          OR b."category" LIKE ? ESCAPE '\\'
-          OR b."tags" LIKE ? ESCAPE '\\'
-          OR b."url" LIKE ? ESCAPE '\\'
-        )
+        AND ${tokenClauses.join(" AND ")}
       ORDER BY
         CASE WHEN b."title" LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END ASC,
         b."is_featured" DESC,
@@ -290,19 +320,20 @@ export function createSearchService(sqlite: DatabaseConnection) {
     `;
     const rows = sqlite
       .prepare(sql)
-      .all(pattern, pattern, pattern, pattern, pattern, pattern, limit) as RawBookmarkSearchRow[];
+      .all(...tokenArgs, firstPattern, limit) as RawBookmarkSearchRow[];
     return mapBookmarkRows(rows, q);
   }
 
   return {
     search(params: SearchQuery): SearchResult {
-      const ftsQuery = buildFtsMatchQuery(params.q);
+      const cleanQ = sanitizeSearchText(params.q);
+      const ftsQuery = buildFtsMatchQuery(cleanQ);
       const strategy: "fts5" | "like" = ftsQuery ? "fts5" : "like";
 
       if (params.kind === "bookmark") {
-        const items = searchBookmarks(params.q, ftsQuery, params.limit);
+        const items = searchBookmarks(cleanQ, ftsQuery, params.limit);
         return {
-          query: params.q,
+          query: cleanQ,
           strategy,
           total: items.length,
           items,
@@ -310,9 +341,9 @@ export function createSearchService(sqlite: DatabaseConnection) {
       }
 
       if (params.kind === "article") {
-        const items = searchPosts(params.q, ftsQuery, undefined, params.limit);
+        const items = searchPosts(cleanQ, ftsQuery, undefined, params.limit);
         return {
-          query: params.q,
+          query: cleanQ,
           strategy,
           total: items.length,
           items,
@@ -320,25 +351,25 @@ export function createSearchService(sqlite: DatabaseConnection) {
       }
 
       if (params.kind === "post" || params.kind === "note") {
-        const items = searchPosts(params.q, ftsQuery, params.kind, params.limit);
+        const items = searchPosts(cleanQ, ftsQuery, params.kind, params.limit);
         return {
-          query: params.q,
+          query: cleanQ,
           strategy,
           total: items.length,
           items,
         };
       }
 
-      const postHits = searchPosts(params.q, ftsQuery, undefined, params.limit);
-      const bookmarkHits = searchBookmarks(
-        params.q,
-        ftsQuery,
-        Math.max(5, Math.min(params.limit, 15)),
-      );
+      const postHits = searchPosts(cleanQ, ftsQuery, undefined, params.limit);
+      const remaining = Math.max(0, params.limit - postHits.length);
+      const bookmarkHits =
+        remaining > 0
+          ? searchBookmarks(cleanQ, ftsQuery, Math.min(remaining, 15))
+          : [];
       const merged = [...postHits, ...bookmarkHits].slice(0, params.limit);
 
       return {
-        query: params.q,
+        query: cleanQ,
         strategy,
         total: merged.length,
         items: merged,

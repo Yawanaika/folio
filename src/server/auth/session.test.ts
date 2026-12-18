@@ -8,7 +8,7 @@ describe("admin JWT session & cookies", () => {
   it("signs and verifies a valid admin token", async () => {
     const token = await signAdminToken({ userId: 7, username: "owner" });
     const claims = await verifyAdminToken(token);
-    expect(claims).toEqual({ sub: "7", username: "owner", role: "admin" });
+    expect(claims).toEqual({ sub: "7", username: "owner", role: "admin", ver: 1 });
   });
 
   it("rejects tokens signed for a different audience or role", async () => {
