@@ -80,26 +80,29 @@ image_id() {
 }
 
 wait_healthy() {
-    local deadline=$((SECONDS + 30))
+    local deadline=$((SECONDS + 45))
     while (( SECONDS < deadline )); do
-        if ! compose ps --status running --services 2>/dev/null | grep -qx "$APP_SERVICE"; then
-            return 1
-        fi
-        if compose exec -T "$APP_SERVICE" node -e \
-            "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" \
-            >/dev/null 2>&1; then
-            return 0
+        if compose ps --status running --services 2>/dev/null | grep -qx "$APP_SERVICE"; then
+            if compose exec -T "$APP_SERVICE" node -e \
+                "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" \
+                >/dev/null 2>&1; then
+                return 0
+            fi
         fi
         sleep 2
     done
     return 1
 }
 
+validate_interval() {
+    [[ "$INTERVAL" =~ ^[1-9][0-9]*$ ]] || die "INTERVAL must be a positive integer (minutes), got: $INTERVAL"
+}
+
 cmd_run() {
     require_compose
-    # util-linux 的 flock 在 Ubuntu 自带；缺了也不影响主流程，只是少了并发保护。
+    local lock_file="$COMPOSE_DIR/.auto-update.lock"
     if command -v flock >/dev/null 2>&1; then
-        exec 9>"/tmp/folio-auto-update.lock"
+        exec 9>"$lock_file"
         flock -n 9 || { log "another run is in progress, skipping"; exit 0; }
     fi
 
@@ -119,14 +122,27 @@ cmd_run() {
         exit 0
     fi
 
+    # Pre-update online hot backup while the previous container is still healthy
+    if compose ps --status running --services 2>/dev/null | grep -qx "$APP_SERVICE"; then
+        compose exec -T "$APP_SERVICE" pnpm db:backup >/dev/null 2>&1 \
+            || log "warning: pre-update backup skipped or failed"
+    fi
+
     log "updating $image: ${old_id:-<absent>} -> $new_id"
-    compose up -d || die "docker compose up failed"
+    if ! compose up -d; then
+        die "docker compose up failed"
+    fi
 
     # 启动时会自动执行 SQLite 迁移，轮询 /api/health 确认服务就绪。
     sleep 3
     if ! wait_healthy; then
         log "container is not healthy after update, last logs:"
         compose logs --tail=30 "$APP_SERVICE" 2>&1 | while IFS= read -r line; do log "  $line"; done
+        if [[ -n "$old_id" ]]; then
+            log "rolling back $image to previous healthy image $old_id"
+            docker tag "$old_id" "$image" >/dev/null 2>&1 || true
+            compose up -d >/dev/null 2>&1 || true
+        fi
         die "$APP_SERVICE failed healthcheck after update"
     fi
 
@@ -147,11 +163,11 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=$compose_dir
-Environment=COMPOSE_DIR=$compose_dir
-Environment=COMPOSE_FILE=$compose_file
-Environment=LOG_FILE=$log_file
-ExecStart=$self run
+WorkingDirectory="$compose_dir"
+Environment="COMPOSE_DIR=$compose_dir"
+Environment="COMPOSE_FILE=$compose_file"
+Environment="LOG_FILE=$log_file"
+ExecStart="$self" run
 TimeoutStartSec=15min
 EOF
     cat > "$dir/$SERVICE_NAME.timer" <<EOF
@@ -171,6 +187,7 @@ EOF
 
 cmd_install() {
     require_compose
+    validate_interval
     [[ "$(id -u)" -eq 0 ]] || die "install needs root: sudo $SELF install"
     write_units "$UNIT_DIR" "$INTERVAL" "$SELF" "$COMPOSE_DIR" "$COMPOSE_FILE" "$LOG_FILE"
     systemctl daemon-reload
@@ -206,7 +223,7 @@ cmd_status() {
     printf 'image:    %s\n' "$image"
     printf 'image id: %s\n' "$(image_id "$image" || true)"
     printf 'log file: %s\n\n' "$LOG_FILE"
-    if systemctl list-timers "$SERVICE_NAME.timer" >/dev/null 2>&1; then
+    if command -v systemctl >/dev/null 2>&1 && systemctl cat "$SERVICE_NAME.timer" >/dev/null 2>&1; then
         systemctl list-timers "$SERVICE_NAME.timer" --no-pager 2>/dev/null || true
     else
         echo "timer: not installed (run: sudo $SELF install)"
@@ -219,7 +236,7 @@ cmd_status() {
 }
 
 cmd_logs() {
-    if systemctl list-timers "$SERVICE_NAME.timer" >/dev/null 2>&1; then
+    if command -v systemctl >/dev/null 2>&1 && systemctl cat "$SERVICE_NAME.timer" >/dev/null 2>&1; then
         journalctl -u "$SERVICE_NAME.service" -f -n 50 --no-pager
     else
         tail -f "$LOG_FILE"
@@ -228,6 +245,7 @@ cmd_logs() {
 
 cmd_daemon() {
     require_compose
+    validate_interval
     if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
         die "daemon already running (pid $(cat "$PID_FILE"))"
     fi
@@ -244,12 +262,18 @@ cmd_daemon() {
 }
 
 cmd_stop() {
-    if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-        kill "$(cat "$PID_FILE")" && rm -f "$PID_FILE"
-        log "daemon stopped"
-    else
-        log "daemon not running"
+    if [[ -f "$PID_FILE" ]]; then
+        local pid
+        pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+            kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+            rm -f "$PID_FILE"
+            log "daemon stopped"
+            return
+        fi
+        rm -f "$PID_FILE"
     fi
+    log "daemon not running"
 }
 
 usage() {

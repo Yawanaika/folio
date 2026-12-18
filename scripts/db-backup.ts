@@ -181,6 +181,15 @@ async function main() {
     fs.rmSync(`${destination}${suffix}`, { force: true });
   }
 
+  if (!integrityOk || foreignKeyViolations > 0) {
+    fs.rmSync(destination, { force: true });
+    console.error(
+      `backup FAILED integrity/FK checks and was removed: ${destination} (integrity=${integrityOk}, fkViolations=${foreignKeyViolations})`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   const size = fs.statSync(destination).size;
   const sha256 = sha256File(destination);
 
@@ -204,13 +213,8 @@ async function main() {
   console.log(`size: ${size} bytes`);
   console.log(`sha256: ${sha256}`);
   console.log(`migration: ${migration ?? "unknown"}`);
-  console.log(`integrity_check: ${integrityOk ? "ok" : "FAILED"}`);
-  console.log(`foreign_key_check: ${foreignKeyViolations} violation(s)`);
-
-  if (!integrityOk || foreignKeyViolations > 0) {
-    process.exitCode = 1;
-    return;
-  }
+  console.log(`integrity_check: ok`);
+  console.log(`foreign_key_check: 0 violation(s)`);
 
   if (process.argv.includes("--prune")) {
     const removed = pruneBackups(backupDir);

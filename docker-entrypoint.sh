@@ -6,4 +6,4 @@ if [ "${RUN_MIGRATIONS:-1}" != "0" ]; then
   pnpm db:migrate
 fi
 
-exec pnpm start
+exec ./node_modules/.bin/next start

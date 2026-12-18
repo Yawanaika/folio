@@ -23,9 +23,14 @@ function sha256File(file: string): string {
   return hash.digest("hex");
 }
 
-function verifyChecksum(file: string): void {
+function verifyChecksum(file: string, allowUnverified: boolean): void {
   const metadataPath = `${file}.meta.json`;
   if (!fs.existsSync(metadataPath)) {
+    if (!allowUnverified) {
+      throw new Error(
+        `checksum metadata not found (${metadataPath}); pass --allow-unverified to restore anyway`,
+      );
+    }
     console.warn(`checksum: metadata not found, skipping (${metadataPath})`);
     return;
   }
@@ -34,6 +39,11 @@ function verifyChecksum(file: string): void {
     sha256?: string;
   };
   if (!metadata.sha256) {
+    if (!allowUnverified) {
+      throw new Error(
+        `checksum sha256 missing from ${metadataPath}; pass --allow-unverified to restore anyway`,
+      );
+    }
     console.warn(`checksum: sha256 missing from ${metadataPath}, skipping`);
     return;
   }
@@ -85,12 +95,25 @@ function main() {
     flagValue("--target") || process.env.DATABASE_PATH || "./data/folio.db",
   );
 
-  verifyChecksum(backupPath);
+  const allowUnverified = process.argv.includes("--allow-unverified");
+  verifyChecksum(backupPath, allowUnverified);
   verifyDatabase(backupPath);
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
 
   const suffix = new Date().toISOString().replace(/[:.]/g, "-");
+  const stagedPath = `${targetPath}.restoring-${suffix}`;
   const moved: Array<{ from: string; to: string }> = [];
+
+  try {
+    fs.copyFileSync(backupPath, stagedPath);
+    fs.chmodSync(stagedPath, 0o600);
+    verifyDatabase(stagedPath);
+  } catch (error) {
+    for (const ext of ["", "-wal", "-shm"]) {
+      fs.rmSync(`${stagedPath}${ext}`, { force: true });
+    }
+    throw error;
+  }
 
   for (const extension of ["", "-wal", "-shm"]) {
     const current = `${targetPath}${extension}`;
@@ -101,10 +124,16 @@ function main() {
   }
 
   try {
-    fs.copyFileSync(backupPath, targetPath);
+    fs.renameSync(stagedPath, targetPath);
+    for (const ext of ["-wal", "-shm"]) {
+      fs.rmSync(`${stagedPath}${ext}`, { force: true });
+    }
     verifyDatabase(targetPath);
   } catch (error) {
-    fs.rmSync(targetPath, { force: true });
+    for (const ext of ["", "-wal", "-shm"]) {
+      fs.rmSync(`${targetPath}${ext}`, { force: true });
+      fs.rmSync(`${stagedPath}${ext}`, { force: true });
+    }
     for (const entry of moved) {
       if (fs.existsSync(entry.to)) {
         fs.renameSync(entry.to, entry.from);

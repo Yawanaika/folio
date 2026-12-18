@@ -15,6 +15,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp"
+    security_opt:
+      - no-new-privileges:true
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?SITE_DOMAIN must be set when using Caddy}
     volumes:

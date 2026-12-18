@@ -22,14 +22,13 @@ services:
     init: true
     ports:
       - "${FOLIO_BIND_PORT:-127.0.0.1:3000}:3000"
-    env_file:
-      - .env
     environment:
       NODE_ENV: production
       DATABASE_PATH: /data/folio.db
       BACKUP_DIR: /backups
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
       SITE_URL: ${SITE_URL:-}
+      TRUSTED_PROXY_HEADER: ${TRUSTED_PROXY_HEADER:-x-real-ip}
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET must be set (at least 32 chars)}
       VISITOR_SALT: ${VISITOR_SALT:-}
       SITE_READ_ONLY: ${SITE_READ_ONLY:-0}

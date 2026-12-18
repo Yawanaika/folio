@@ -137,6 +137,58 @@ function main() {
         )
         .run();
 
+      // Reconcile site_metric.total_visitors from distinct visitor_key in site_visit
+      let visitorsFixed = 0;
+      const hasSiteVisit = db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'site_visit'",
+        )
+        .get();
+      if (hasSiteVisit) {
+        const distinctRow = db
+          .prepare('SELECT count(DISTINCT "visitor_key") AS c FROM "site_visit"')
+          .get() as { c: number } | undefined;
+        const actualVisitors = Number(distinctRow?.c ?? 0);
+        const currentMetric = db
+          .prepare('SELECT "value" FROM "site_metric" WHERE "key" = ?')
+          .get("total_visitors") as { value: number } | undefined;
+        if (!currentMetric || currentMetric.value !== actualVisitors) {
+          db.prepare(
+            `
+            INSERT INTO "site_metric" ("key", "value", "updated_at")
+            VALUES ('total_visitors', ?, ?)
+            ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", "updated_at" = excluded."updated_at"
+            `,
+          ).run(actualVisitors, Date.now());
+          visitorsFixed = 1;
+        }
+      }
+
+      // Rebuild post_link backlinks from current post content & slugs
+      const allPosts = db
+        .prepare('SELECT "id", "slug", "content" FROM "post"')
+        .all() as Array<{ id: number; slug: string; content: string }>;
+      const idBySlug = new Map(allPosts.map((p) => [p.slug, p.id]));
+      const wikiPattern = /\[\[([a-z0-9][a-z0-9-]*)(\|[^\]]+)?\]\]/gi;
+      db.prepare('DELETE FROM "post_link"').run();
+      const insertLink = db.prepare(
+        'INSERT OR IGNORE INTO "post_link" ("source_post_id", "target_post_id") VALUES (?, ?)',
+      );
+      let linksRebuilt = 0;
+      for (const p of allPosts) {
+        const stripped = p.content.replace(/```[\s\S]*?```|`[^`\n]+`/g, "");
+        let match: RegExpExecArray | null;
+        wikiPattern.lastIndex = 0;
+        while ((match = wikiPattern.exec(stripped)) !== null) {
+          const targetSlug = match[1]!.toLowerCase();
+          const targetId = idBySlug.get(targetSlug);
+          if (targetId && targetId !== p.id) {
+            const res = insertLink.run(p.id, targetId);
+            linksRebuilt += res.changes;
+          }
+        }
+      }
+
       db.exec(`INSERT INTO "post_search" ("post_search") VALUES ('rebuild');`);
       db.exec(`INSERT INTO "bookmark_search" ("bookmark_search") VALUES ('rebuild');`);
 
@@ -147,10 +199,14 @@ function main() {
         albumsFixed: albumsResult.changes,
         memoLikesFixed: memoLikesResult.changes,
         memoCommentsFixed: memoCommentsResult.changes,
+        visitorsFixed,
+        linksRebuilt,
       };
     });
 
     const summary = reconcile.immediate();
+    db.pragma("incremental_vacuum(500)");
+    db.pragma("optimize");
     console.log(`reconciled: ${dbPath}`);
     console.log(`categories updated: ${summary.categoriesFixed}`);
     console.log(`tags updated: ${summary.tagsFixed}`);
@@ -158,7 +214,9 @@ function main() {
     console.log(`albums updated: ${summary.albumsFixed}`);
     console.log(`memo likes updated: ${summary.memoLikesFixed}`);
     console.log(`memo comments updated: ${summary.memoCommentsFixed}`);
-    console.log("post_search & bookmark_search FTS5 indexes rebuilt: ok");
+    console.log(`site_metric.total_visitors updated: ${summary.visitorsFixed}`);
+    console.log(`post_link edges rebuilt: ${summary.linksRebuilt}`);
+    console.log("post_search & bookmark_search FTS5 indexes rebuilt + vacuum/optimize: ok");
   } finally {
     db.close();
   }

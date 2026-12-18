@@ -8,10 +8,8 @@ COMPOSE_FILE="${COMPOSE_FILE:-compose.yaml}"
 
 if docker compose version >/dev/null 2>&1; then
     COMPOSE=(docker compose)
-elif command -v docker-compose >/dev/null 2>&1; then
-    COMPOSE=(docker-compose)
 else
-    echo "Docker Compose is required. Install Docker Desktop or Docker Engine with the Compose plugin." >&2
+    echo "Docker Compose v2 plugin ('docker compose') is required." >&2
     exit 1
 fi
 
@@ -98,6 +96,7 @@ case "$command_name" in
         ;;
     up)
         ensure_env
+        mkdir -p "$(read_env_value FOLIO_DATA_DIR || echo ./data)" "$(read_env_value FOLIO_BACKUP_DIR || echo ./backups)" 2>/dev/null || mkdir -p ./data ./backups
         compose config -q
         compose up -d --build
         echo "folio is running in the background. Use './deploy.sh logs' to follow logs."
@@ -107,6 +106,7 @@ case "$command_name" in
         ;;
     restart)
         ensure_env
+        mkdir -p "$(read_env_value FOLIO_DATA_DIR || echo ./data)" "$(read_env_value FOLIO_BACKUP_DIR || echo ./backups)" 2>/dev/null || mkdir -p ./data ./backups
         compose config -q
         compose up -d --build --force-recreate
         ;;
