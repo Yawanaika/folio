@@ -139,14 +139,19 @@ export function useProseBlurEnhancer(containerId: string) {
         }
       };
 
+      let activeController: AbortController | null = null;
+      let disposed = false;
+
       const handleReveal = async (e: Event) => {
         e.preventDefault();
         e.stopPropagation();
-        if (loading || img.dataset.folioRevealed === "1") return;
+        if (disposed || loading || img.dataset.folioRevealed === "1") return;
 
         const signedInNow = authStateRef.current.authLoaded
           ? authStateRef.current.isSignedIn
           : (await ensureLoaded()).isSignedIn;
+
+        if (disposed) return;
 
         if (!signedInNow) {
           openLoginModal("该图片已开启隐私模糊保护，请登录后手动点击查看原图。");
@@ -158,15 +163,23 @@ export function useProseBlurEnhancer(containerId: string) {
         overlay.dataset.loading = "1";
         label.textContent = "正在加载原图…";
 
+        const controller = new AbortController();
+        activeController?.abort();
+        activeController = controller;
+
         try {
           const res = await fetch(fullUrl, {
             credentials: "same-origin",
             cache: "no-store",
+            signal: controller.signal,
           });
+          if (disposed || controller.signal.aborted) return;
           if (res.status === 401) {
             await refresh();
-            openLoginModal("登录状态已过期，请重新登录后点击查看原图。");
-            label.textContent = "登录后查看";
+            if (!disposed) {
+              openLoginModal("登录状态已过期，请重新登录后点击查看原图。");
+              label.textContent = "登录后查看";
+            }
             return;
           }
           if (!res.ok) {
@@ -174,6 +187,7 @@ export function useProseBlurEnhancer(containerId: string) {
             return;
           }
           const blob = await res.blob();
+          if (disposed || controller.signal.aborted) return;
           if (activeObjectUrl) {
             URL.revokeObjectURL(activeObjectUrl);
           }
@@ -186,12 +200,20 @@ export function useProseBlurEnhancer(containerId: string) {
           frame.dataset.folioBlurState = "revealed";
           overlay.hidden = true;
           rehideBtn.hidden = false;
-        } catch {
-          label.textContent = "网络异常，点击重试";
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          if (!disposed) {
+            label.textContent = "网络异常，点击重试";
+          }
         } finally {
+          if (activeController === controller) {
+            activeController = null;
+          }
           loading = false;
-          overlay.disabled = false;
-          delete overlay.dataset.loading;
+          if (!disposed) {
+            overlay.disabled = false;
+            delete overlay.dataset.loading;
+          }
         }
       };
 
@@ -209,6 +231,9 @@ export function useProseBlurEnhancer(containerId: string) {
       rehideBtn.addEventListener("click", restoreBlur);
 
       cleanups.push(() => {
+        disposed = true;
+        activeController?.abort();
+        activeController = null;
         overlay.removeEventListener("click", onOverlayClick);
         img.removeEventListener("click", onImgClick);
         rehideBtn.removeEventListener("click", restoreBlur);

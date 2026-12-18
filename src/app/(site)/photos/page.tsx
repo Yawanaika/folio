@@ -59,6 +59,7 @@ export default async function PhotosPage({
         </p>
       </header>
       <PhotoGalleryClient
+        key={sp.album?.trim() || ""}
         albums={albums}
         photos={photos}
         initialAlbumSlug={sp.album?.trim() || ""}

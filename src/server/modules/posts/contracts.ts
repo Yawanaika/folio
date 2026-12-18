@@ -12,7 +12,7 @@ export const postStatusSchema = z.enum([
   "archived",
 ]);
 
-const postSlugSchema = z
+export const postSlugSchema = z
   .string()
   .trim()
   .min(1, "Slug 不能为空")

@@ -37,6 +37,7 @@ export default async function BookmarksPage({
         </p>
       </header>
       <BookmarksClient
+        key={sp.category?.trim() || ""}
         items={items}
         categories={categories}
         initialCategory={sp.category?.trim() || ""}

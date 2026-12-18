@@ -16,6 +16,13 @@ export async function generateMetadata(): Promise<Metadata> {
   });
 }
 
+function parsePageParam(raw: string | undefined): number {
+  if (!raw || !/^\d+$/.test(raw.trim())) return 1;
+  const n = Number.parseInt(raw.trim(), 10);
+  if (!Number.isSafeInteger(n) || n < 1) return 1;
+  return Math.min(n, 10_000);
+}
+
 export default async function MemosPage({
   searchParams,
 }: {
@@ -23,7 +30,7 @@ export default async function MemosPage({
 }) {
   const sp = await searchParams;
   const activeTag = sp.tag?.trim() || "";
-  const page = Math.max(1, Number(sp.page) || 1);
+  const page = parsePageParam(sp.page);
 
   const settings = loadSafePublicSettings();
   const initialData = getMemosService().listPublic({

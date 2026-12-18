@@ -2,6 +2,10 @@ import { requireAdminSession } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
+import {
+  revalidateMediaProtection,
+  revalidateSiteSettings,
+} from "@/server/http/revalidate";
 import { assertWritable } from "@/server/http/write-guard";
 import {
   getImagebedService,
@@ -28,7 +32,10 @@ export async function PUT(request: Request) {
       await requireAdminSession();
 
       const input = await parseJsonBody(request, imagebedSettingsInput);
-      return getImagebedService().saveSettings(input);
+      const saved = getImagebedService().saveSettings(input);
+      revalidateMediaProtection();
+      revalidateSiteSettings();
+      return saved;
     },
     { request },
   );

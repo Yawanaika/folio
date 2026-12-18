@@ -33,9 +33,31 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: item.kind === "post" ? 0.8 : 0.7,
     }));
 
+    const reservedSlugs = new Set([
+      "about",
+      "admin",
+      "anime",
+      "api",
+      "archive",
+      "bookmarks",
+      "categories",
+      "friends",
+      "games",
+      "guestbook",
+      "m",
+      "memos",
+      "music",
+      "notes",
+      "now",
+      "photos",
+      "posts",
+      "projects",
+      "search",
+      "tags",
+    ]);
     const standalonePages = getPostsService().listPublishedPages(100);
     const pageEntries: MetadataRoute.Sitemap = standalonePages
-      .filter((item) => item.slug !== "about")
+      .filter((item) => !reservedSlugs.has(item.slug))
       .map((item) => ({
         url: `${siteUrl}/${encodeURIComponent(item.slug)}`,
         lastModified: new Date(item.updatedAt),

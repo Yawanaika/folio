@@ -20,6 +20,7 @@ export function revalidateContent(slug?: string): void {
   if (slug) {
     safeRevalidatePath(`/posts/${slug}`);
     safeRevalidatePath(`/notes/${slug}`);
+    safeRevalidatePath(`/${slug}`);
   }
 }
 
@@ -37,6 +38,7 @@ export function revalidateSiteSettings(): void {
 }
 
 export function revalidatePhotos(): void {
+  safeRevalidatePath("/");
   safeRevalidatePath("/photos");
 }
 
@@ -49,6 +51,7 @@ export function revalidateMusic(): void {
 }
 
 export function revalidateGames(): void {
+  safeRevalidatePath("/");
   safeRevalidatePath("/games");
   safeRevalidatePath("/sitemap.xml");
 }
@@ -60,6 +63,7 @@ export function revalidateAnime(): void {
 }
 
 export function revalidateProjects(): void {
+  safeRevalidatePath("/");
   safeRevalidatePath("/projects");
   safeRevalidatePath("/sitemap.xml");
 }
@@ -71,11 +75,13 @@ export function revalidateBookmarks(): void {
 }
 
 export function revalidateMemos(): void {
+  safeRevalidatePath("/");
   safeRevalidatePath("/memos");
   safeRevalidatePath("/sitemap.xml");
 }
 
 export function revalidateNow(): void {
+  safeRevalidatePath("/");
   safeRevalidatePath("/now");
   safeRevalidatePath("/sitemap.xml");
 }

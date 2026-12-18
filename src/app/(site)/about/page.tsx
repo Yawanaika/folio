@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
   const aboutPost = getPostsService().getPublicBySlug("about");
-  if (aboutPost) {
+  if (aboutPost && aboutPost.kind === "page") {
     return buildPageMetadata({
       title: aboutPost.title || "关于",
       description:
@@ -31,7 +31,7 @@ export default async function AboutPage() {
   const settings = getSettingsService().getPublic();
   const aboutPost = getPostsService().getPublicBySlug("about");
 
-  if (aboutPost) {
+  if (aboutPost && aboutPost.kind === "page") {
     return <StandalonePageView page={aboutPost} />;
   }
 

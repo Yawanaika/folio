@@ -42,7 +42,10 @@ export const navTabItemSchema = z.object({
     .min(1, "导航路径不能为空")
     .max(500)
     .refine(
-      (v) => v.startsWith("/") || v.startsWith("https://") || v.startsWith("http://"),
+      (v) =>
+        (v.startsWith("/") && !v.startsWith("//")) ||
+        v.startsWith("https://") ||
+        v.startsWith("http://"),
       "路径必须以 / 或 http(s):// 开头",
     ),
   icon: z.enum(NAV_TAB_ICONS).default("none"),

@@ -103,7 +103,11 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
 
           <footer className="article-footer">
             <div className="article-actions-row">
-              <PostEngagement slug={post.slug} initialLikes={post.likes} />
+              <PostEngagement
+                key={post.id}
+                slug={post.slug}
+                initialLikes={post.likes}
+              />
 
               {post.tags.length > 0 ? (
                 <div className="tag-flow">
@@ -181,6 +185,7 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
             ) : null}
 
             <CommentSection
+              key={post.id}
               targetType="post"
               targetId={post.id}
               title="文章评论"
@@ -189,7 +194,7 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
           </footer>
         </div>
 
-        <ArticleEnhancer toc={toc} containerId={articleBodyId} />
+        <ArticleEnhancer key={post.id} toc={toc} containerId={articleBodyId} />
       </div>
     </article>
   );

@@ -236,7 +236,10 @@ export function createGamesService(
     ttlMinutes: number,
   ): boolean {
     if (!cache || cache.targetKey !== targetKey) return false;
-    const refIso = cache.snapshot?.syncedAt ?? cache.attemptedAt;
+    const refIso =
+      cache.status === "ok"
+        ? (cache.snapshot?.syncedAt ?? cache.attemptedAt)
+        : cache.attemptedAt;
     const refMs = Date.parse(refIso);
     if (!Number.isFinite(refMs)) return false;
     const ttlMs =

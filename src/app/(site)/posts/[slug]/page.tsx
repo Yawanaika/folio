@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { renderMarkdownWithToc } from "@/server/markdown";
-import { getPostsService } from "@/server/modules/posts";
+import { getPostsService, postSlugSchema } from "@/server/modules/posts";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
@@ -18,8 +18,10 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const post = getPostsService().getPublicBySlug(slug);
-  if (!post) {
+  const post = postSlugSchema.safeParse(slug).success
+    ? getPostsService().getPublicBySlug(slug)
+    : null;
+  if (!post || post.kind === "page") {
     return buildPageMetadata({
       title: "未找到文章",
       path: `/posts/${encodeURIComponent(slug)}`,
@@ -27,10 +29,11 @@ export async function generateMetadata({
     });
   }
   const settings = loadSafePublicSettings();
+  const canonicalPrefix = post.kind === "note" ? "/notes/" : "/posts/";
   return buildPageMetadata({
     title: post.title,
     description: post.summary || extractPlainExcerpt(post.content),
-    path: `/posts/${encodeURIComponent(post.slug)}`,
+    path: `${canonicalPrefix}${encodeURIComponent(post.slug)}`,
     image: post.cover,
     imageAlt: post.title,
     type: "article",
@@ -50,9 +53,15 @@ export default async function PostDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  if (!postSlugSchema.safeParse(slug).success) {
+    notFound();
+  }
   const post = getPostsService().getPublicBySlug(slug);
   if (!post || post.kind === "page") {
     notFound();
+  }
+  if (post.kind === "note") {
+    permanentRedirect(`/notes/${encodeURIComponent(post.slug)}`);
   }
 
   const linkKinds = new Map(post.outboundLinks.map((l) => [l.slug, l.kind]));

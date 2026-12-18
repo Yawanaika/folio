@@ -9,10 +9,10 @@ import type {
   ExternalLinkDto,
   PublicExternalLinksView,
 } from "@/server/modules/external-links/contracts";
-import {
-  splitSiteNavTabs,
-  type HeroSignatureConfig,
-  type NavTabItem,
+import { splitSiteNavTabs } from "@/lib/nav-tabs";
+import type {
+  HeroSignatureConfig,
+  NavTabItem,
 } from "@/server/modules/settings/contracts";
 import { CommandPalette } from "./CommandPalette";
 import { isExternalHref } from "./format";

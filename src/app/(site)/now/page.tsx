@@ -7,6 +7,7 @@ import {
   loadSafePublicSettings,
 } from "@/server/modules/settings";
 import { formatEditorialDate } from "../_components/format";
+import { ProseBlurEnhancer } from "../_components/ProseBlurEnhancer";
 import { NowAnimeWatchingSection } from "./NowAnimeWatchingSection";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +36,7 @@ export default async function NowPage() {
   const statusText = nowData.status.trim() || settings.hero.status.trim();
 
   return (
-    <article className="sheet-enter">
+    <article id="folio-now-page" className="sheet-enter">
       <header className="page-head">
         <div className="page-kicker" aria-hidden="true">
           <span className="page-kicker-num">07</span>
@@ -122,6 +123,7 @@ export default async function NowPage() {
       {html ? (
         <section className="now-markdown-section">
           <div className="prose" dangerouslySetInnerHTML={{ __html: html }} />
+          <ProseBlurEnhancer containerId="folio-now-page" />
         </section>
       ) : null}
 

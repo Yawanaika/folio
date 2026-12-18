@@ -3,10 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import {
-  splitSiteNavTabs,
-  type NavTabItem,
-} from "@/server/modules/settings/contracts";
+import { splitSiteNavTabs } from "@/lib/nav-tabs";
+import type { NavTabItem } from "@/server/modules/settings/contracts";
 import { isExternalHref } from "./format";
 
 export function SiteFooter({
@@ -79,7 +77,12 @@ export function SiteFooter({
     };
   }, [pathname]);
 
-  const year = new Date().getFullYear();
+  const year = Number(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+    }).format(new Date()),
+  );
   const displayOwner = author.trim() || title.trim() || "Folio";
   const { footerTabs } = splitSiteNavTabs(navTabs);
   const hasRss = footerTabs.some((t) => t.href === "/rss.xml");
@@ -98,13 +101,13 @@ export function SiteFooter({
           <span className="site-footer-views">
             访问{" "}
             <span className="site-footer-views-num">
-              {totalViews.toLocaleString()}
+              {totalViews.toLocaleString("zh-CN")}
             </span>
             {totalVisitors > 0 ? (
               <>
                 {" · "}访客{" "}
                 <span className="site-footer-views-num">
-                  {totalVisitors.toLocaleString()}
+                  {totalVisitors.toLocaleString("zh-CN")}
                 </span>
               </>
             ) : null}
@@ -113,13 +116,13 @@ export function SiteFooter({
         <div className="site-footer-links">
           {footerTabs.map((item) => {
             const isExternal = isExternalHref(item.href);
-            if (isExternal) {
+            if (isExternal || item.href === "/rss.xml" || item.href === "/sitemap.xml") {
               return (
                 <a
                   key={item.id}
                   href={item.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  target={isExternal ? "_blank" : undefined}
+                  rel={isExternal ? "noopener noreferrer" : undefined}
                 >
                   {item.label}
                 </a>
@@ -131,7 +134,7 @@ export function SiteFooter({
               </Link>
             );
           })}
-          {!hasRss ? <Link href="/rss.xml">RSS</Link> : null}
+          {!hasRss ? <a href="/rss.xml">RSS</a> : null}
           {!hasAdmin ? <Link href="/admin">编辑部</Link> : null}
         </div>
       </div>

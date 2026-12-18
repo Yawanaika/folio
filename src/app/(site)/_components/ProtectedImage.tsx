@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { parseBlurredMediaUrl } from "@/lib/media-blur";
 import { useVisitorAuth } from "./VisitorAuthContext";
 
@@ -35,6 +35,22 @@ export function ProtectedImage({
     useVisitorAuth();
 
   const [loadingFull, setLoadingFull] = useState(false);
+  const mountedRef = useRef(true);
+  const abortRef = useRef<AbortController | null>(null);
+  const currentSrcRef = useRef(src);
+  useEffect(() => {
+    currentSrcRef.current = src;
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, [src]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
   const [resolved, setResolved] = useState<{
     forSrc: string;
     objectUrl: string;
@@ -93,27 +109,50 @@ export function ProtectedImage({
     }
 
     setLoadingFull(true);
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
+    const requestedSrc = src;
     try {
       const res = await fetch(parsed.fullUrl, {
         credentials: "same-origin",
         cache: "no-store",
+        signal: controller.signal,
       });
+      if (!mountedRef.current || controller.signal.aborted) return;
       if (res.status === 401) {
         await refresh();
-        openLoginModal("登录状态已过期，请重新登录后点击查看原图。");
+        if (mountedRef.current) {
+          openLoginModal("登录状态已过期，请重新登录后点击查看原图。");
+        }
         return;
       }
       if (!res.ok) {
-        setErrorState({ forSrc: src, text: "原图加载失败，请点击重试" });
+        setErrorState({ forSrc: requestedSrc, text: "原图加载失败，请点击重试" });
         return;
       }
       const blob = await res.blob();
+      if (
+        !mountedRef.current ||
+        controller.signal.aborted ||
+        currentSrcRef.current !== requestedSrc
+      ) {
+        return;
+      }
       const objUrl = URL.createObjectURL(blob);
-      setResolved({ forSrc: src, objectUrl: objUrl });
-    } catch {
-      setErrorState({ forSrc: src, text: "网络异常，请稍后重试" });
+      setResolved({ forSrc: requestedSrc, objectUrl: objUrl });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (mountedRef.current) {
+        setErrorState({ forSrc: requestedSrc, text: "网络异常，请稍后重试" });
+      }
     } finally {
-      setLoadingFull(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+      if (mountedRef.current) {
+        setLoadingFull(false);
+      }
     }
   }
 

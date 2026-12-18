@@ -1,56 +1,66 @@
-export function formatEditorialDate(iso: string | null | undefined): string {
-  if (!iso) return "";
+const SITE_DATE_PARTS_FMT = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+function getShanghaiDateParts(iso: string | null | undefined): {
+  year: string;
+  month: string;
+  day: string;
+  hour: string;
+  minute: string;
+} | null {
+  if (!iso) return null;
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}.${m}.${day}`;
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = SITE_DATE_PARTS_FMT.formatToParts(d);
+  const pick = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "00";
+  return {
+    year: pick("year"),
+    month: pick("month"),
+    day: pick("day"),
+    hour: pick("hour"),
+    minute: pick("minute"),
+  };
+}
+
+export function formatEditorialDate(iso: string | null | undefined): string {
+  const p = getShanghaiDateParts(iso);
+  if (!p) return "";
+  return `${p.year}.${p.month}.${p.day}`;
 }
 
 export function formatEditorialDateTime(
   iso: string | null | undefined,
   fallback = "",
 ): string {
-  if (!iso) return fallback;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return fallback;
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${y}.${m}.${day} ${hh}:${mm}`;
+  const p = getShanghaiDateParts(iso);
+  if (!p) return fallback;
+  return `${p.year}.${p.month}.${p.day} ${p.hour}:${p.minute}`;
 }
 
 export function formatMonthDay(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${m}.${day}`;
+  const p = getShanghaiDateParts(iso);
+  if (!p) return "";
+  return `${p.month}.${p.day}`;
 }
 
 export function formatIsoDateShort(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  const p = getShanghaiDateParts(iso);
+  if (!p) return "";
+  return `${p.year}-${p.month}-${p.day}`;
 }
 
 export function formatSyncTime(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${m}-${day} ${hh}:${mm}`;
+  const p = getShanghaiDateParts(iso);
+  if (!p) return "";
+  return `${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 
 export function maturityText(maturity: string | null | undefined): string {

@@ -294,7 +294,11 @@ export function HomeHero({
         <div ref={stageRef} className="home-hero-stage">
           <div className="home-hero-grid-bg" aria-hidden="true" />
           {/* Expanded Fullscreen Personal Showcase */}
-          <div className="home-hero-expanded" aria-hidden={collapsed}>
+          <div
+            className="home-hero-expanded"
+            aria-hidden={collapsed}
+            inert={collapsed}
+          >
             <div className="home-hero-grid">
               <div className="home-hero-primary">
                 <div className="home-hero-edition" aria-hidden="true">

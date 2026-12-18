@@ -721,7 +721,7 @@ export function generateSignatureFromTitle(
   let monogramEndX = 64;
 
   const chars = Array.from(cleaned);
-  chars.forEach((ch, idx) => {
+  chars.forEach((ch) => {
     if (ch === " ") {
       cursorX += 20;
       return;
@@ -753,7 +753,7 @@ export function generateSignatureFromTitle(
 
     strokes.push(...charStrokes);
 
-    if (idx === 0) {
+    if (monogramStrokes.length === 0) {
       monogramStrokes = charStrokes;
       monogramEndX = cursorX + glyph.w * styleScaleX;
     }

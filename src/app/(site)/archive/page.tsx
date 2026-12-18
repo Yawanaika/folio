@@ -16,12 +16,18 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default function ArchivePage() {
-  const all = getPostsService().listPublic({ page: 1, size: 100 }).items;
+  const res = getPostsService().listPublic({ page: 1, size: 100 });
+  const all = res.items;
 
   const byYear = new Map<number, PostSummaryDto[]>();
   for (const item of all) {
     const date = new Date(item.publishedAt ?? item.createdAt);
-    const year = date.getFullYear();
+    const year = Number(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Shanghai",
+        year: "numeric",
+      }).format(date),
+    );
     const list = byYear.get(year) ?? [];
     list.push(item);
     byYear.set(year, list);
@@ -33,7 +39,11 @@ export default function ArchivePage() {
     <div className="sheet-enter">
       <PostsPageHeader
         activeView="archive"
-        description={`按年份排列的全部文章时间轴，共收录 ${all.length} 篇。`}
+        description={
+          res.total > all.length
+            ? `按年份排列的文章时间轴，共收录 ${res.total} 篇（展示最近 ${all.length} 篇）。`
+            : `按年份排列的全部文章时间轴，共收录 ${res.total} 篇。`
+        }
       />
 
       {years.length === 0 ? (

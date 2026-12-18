@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { renderMarkdownWithToc } from "@/server/markdown";
-import { getPostsService } from "@/server/modules/posts";
+import { getPostsService, postSlugSchema } from "@/server/modules/posts";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
@@ -18,8 +18,10 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const note = getPostsService().getPublicBySlug(slug);
-  if (!note) {
+  const note = postSlugSchema.safeParse(slug).success
+    ? getPostsService().getPublicBySlug(slug)
+    : null;
+  if (!note || note.kind !== "note") {
     return buildPageMetadata({
       title: "未找到笔记",
       path: `/notes/${encodeURIComponent(slug)}`,
@@ -50,6 +52,9 @@ export default async function NoteDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  if (!postSlugSchema.safeParse(slug).success) {
+    notFound();
+  }
   const note = getPostsService().getPublicBySlug(slug);
   if (!note || note.kind !== "note") {
     notFound();

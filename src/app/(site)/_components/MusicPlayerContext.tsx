@@ -81,6 +81,8 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedRef = useRef(false);
   const fetchSeqRef = useRef(0);
+  const playSeqRef = useRef(0);
+  const playingRef = useRef(false);
 
   const [playlists, setPlaylists] = useState<PublicPlaylistSummary[]>([]);
   const [activePlaylist, setActivePlaylist] =
@@ -123,6 +125,9 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
         setPlaylists(data.playlists ?? []);
         setActivePlaylist(data.activePlaylist ?? null);
         setSongs(data.songs);
+        setCurrentIndex((prev) =>
+          data.songs.length === 0 ? 0 : Math.min(prev, data.songs.length - 1),
+        );
         setNotice(data.message);
         loadedRef.current = true;
         return data;
@@ -167,22 +172,36 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       if (audio) {
         audio.pause();
         audio.currentTime = 0;
-        if (firstSong && (autoPlay || playing)) {
+        if (firstSong && (autoPlay || playingRef.current)) {
           audio.src = firstSong.src;
           setActivated(true);
+          const playSeq = ++playSeqRef.current;
           void audio.play().then(
-            () => setPlaying(true),
             () => {
+              if (playSeq === playSeqRef.current) {
+                playingRef.current = true;
+                setPlaying(true);
+              }
+            },
+            (err: unknown) => {
+              if (
+                playSeq !== playSeqRef.current ||
+                (err instanceof DOMException && err.name === "AbortError")
+              ) {
+                return;
+              }
+              playingRef.current = false;
               setPlaying(false);
               setAudioError("当前曲目无法直接播放，请切换其他曲目。");
             },
           );
         } else {
+          playingRef.current = false;
           setPlaying(false);
         }
       }
     },
-    [activePlaylist?.slug, fetchAndApplyPlaylist, playing],
+    [activePlaylist?.slug, fetchAndApplyPlaylist],
   );
 
   const pickNextIndex = useCallback(
@@ -212,7 +231,16 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
           audio.src = target.src;
         }
         audio.currentTime = 0;
-        void audio.play().catch(() => {
+        const playSeq = ++playSeqRef.current;
+        playingRef.current = true;
+        void audio.play().catch((err: unknown) => {
+          if (
+            playSeq !== playSeqRef.current ||
+            (err instanceof DOMException && err.name === "AbortError")
+          ) {
+            return;
+          }
+          playingRef.current = false;
           setPlaying(false);
           setAudioError("当前曲目无法直接播放，请切换其他曲目。");
         });
@@ -227,15 +255,30 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     setAudioError(null);
     setActivated(true);
     if (playing) {
+      playSeqRef.current += 1;
       audio.pause();
+      playingRef.current = false;
       setPlaying(false);
     } else {
       if (audio.getAttribute("src") !== currentSong.src) {
         audio.src = currentSong.src;
       }
+      const playSeq = ++playSeqRef.current;
       void audio.play().then(
-        () => setPlaying(true),
         () => {
+          if (playSeq === playSeqRef.current) {
+            playingRef.current = true;
+            setPlaying(true);
+          }
+        },
+        (err: unknown) => {
+          if (
+            playSeq !== playSeqRef.current ||
+            (err instanceof DOMException && err.name === "AbortError")
+          ) {
+            return;
+          }
+          playingRef.current = false;
           setPlaying(false);
           setAudioError("音频加载失败，请检查音源或切换曲目。");
         },
@@ -386,6 +429,14 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
         <audio
           ref={audioRef}
           preload="none"
+          onPlay={() => {
+            playingRef.current = true;
+            setPlaying(true);
+          }}
+          onPause={() => {
+            playingRef.current = false;
+            setPlaying(false);
+          }}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
           onLoadedMetadata={(e) =>
             setDuration(
@@ -397,12 +448,16 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
           onEnded={() => {
             if (playMode === "one" && audioRef.current) {
               audioRef.current.currentTime = 0;
-              void audioRef.current.play();
+              void audioRef.current.play().catch(() => {
+                playingRef.current = false;
+                setPlaying(false);
+              });
             } else {
               next();
             }
           }}
           onError={() => {
+            playingRef.current = false;
             setPlaying(false);
             setAudioError("该音频无法播放，可点击下一曲继续收听。");
           }}
