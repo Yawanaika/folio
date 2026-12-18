@@ -1,6 +1,6 @@
 # Folio
 
-极简、快速的个人站点与数字花园：博客长文、演化笔记、项目展示、照片墙、音乐歌单与友链，全部跑在一个 Node 进程里。
+极简、快速的个人站点与数字花园：博客长文、演化笔记、碎碎念动态、书签导航、项目展示、照片墙、书房音乐、动漫与游戏档案、Now 近况、评论留言与友链，全部跑在一个 Node 进程里。
 
 采用 **全栈 TypeScript + Next.js App Router 单进程单体 + SQLite 3 (WAL / FTS5) + 自建 CloudFlare-ImgBed 图床**。
 前台是「杂志排版 / 纸感书房」视觉，管理后台是独立的「纸质编辑台」设计系统，两套样式（`site.css` / `admin.css`）完全隔离。
@@ -12,30 +12,34 @@
 **内容与写作**
 
 - **博客 + 数字花园**：统一管理长文（`post`）、演化笔记（`note`，萌芽 / 成长 / 常青三态）与独立页（`page`），原生支持 `[[slug]]` 双向链接与反向链接（Backlinks）。
-- **完整写作台**：服务端 `unified + rehype-sanitize` 安全渲染、中文友好锚点 TOC、自动暂存草稿、版本历史回滚、定时发布、图片粘贴/拖拽直传图床、实时预览。
-- **中文友好全文搜索**：SQLite FTS5 `trigram` 外部内容索引 + `bm25()` 排序 + 安全 `<mark>` 高亮摘录，查询短于 3 字符自动降级 `LIKE`。
+- **完整写作台**：服务端 `unified + rehype-sanitize` 安全渲染、中文友好锚点 TOC、自动暂存草稿、版本历史回滚（保留最近 30 版）、定时发布、图片/视频粘贴拖拽直传图床、实时预览。
+- **中文友好全文搜索**：SQLite FTS5 `trigram` 外部内容索引（文章与书签）+ `bm25()` 排序 + 安全 `<mark>` 高亮摘录，短词或多词自动降级安全 `LIKE`。
 
 **站点模块**
 
+- **碎碎念动态**：`/memos` 短想法流，支持图文附件、内联 `#标签` 筛选、置顶与点赞。
+- **书签收藏**：`/bookmarks` 网址收藏夹，后台支持自动抓取元数据与图标、分类筛选与全文检索。
 - **项目展示**：`/projects` 作品集，支持封面、技术栈、仓库/演示地址、精选置顶、显隐与排序。
-- **照片墙**：`/photos` 按相册组织照片，记录相机、位置、拍摄时间，瀑布流浏览。
+- **照片墙与媒体保护**：`/photos` 按相册组织照片，记录相机、位置与拍摄时间；全站媒体支持 `/m/*` 同域代理、图床存量同步与模糊保护（Blurred Media，点击交互解锁原图且防原图直链泄露）。
 - **书房音乐**：`/music` 背景唱片机，后台可解析网易云歌单（`@meting/core` + TTL 缓存 + 备用 API），也可手工录入曲目；播放器跨页面持续播放。
+- **动漫藏馆 / 游戏档案 / Now**：`/anime`（支持 Bangumi 同步与番剧/剧场版/漫画等多媒体类型）、`/games`（Steam 游戏库与游玩统计）、`/now`（当下近况页）。
 - **友链与外链**：`/friends` 友链页；导航栏可配置「外链」分组下拉，外链支持图标、分组与排序。
 - **首页个人名片**：全屏 Hero + 动态艺术签名（SVG 引擎驱动，后台可调配色/笔触），社交入口支持二维码，滚动后收起为导航栏签名。
 - **动态导航与主题**：导航标签（图标、路径、显隐）全部后台可配；暗色 / 亮色主题按 `localStorage` + `prefers-color-scheme` 初始化，无闪烁。
 
 **互动与统计**
 
-- 阅读量按「文章 + 访客 + 日」去重，点赞防刷；全站浏览量在 `site_visit` 去重累计，页脚展示总访问量。
+- **评论与多源登录**：文章 / 笔记 / 动态 / 照片评论与 `/guestbook` 留言板，支持匿名评论与统一 OAuth 第三方登录（GitHub / Google / X / Telegram / LINUX DO / Steam，兼容访客登录与管理员显式绑定登录），可选 Telegram Bot 评论通知联动。
+- **阅读与访客统计**：阅读量按「文章 + 访客 + 日」去重，点赞防刷；全站浏览量在 `site_visit` 去重累计，后台提供 `/admin/analytics` 数据概览。
 - 访客标识为 `HMAC-SHA256(VISITOR_SALT, ip + UA + acceptLanguage)`，库中不落明文 IP。
 
 **安全与运维**
 
-- **单进程零外部依赖**：公开前台、管理后台、REST API、RSS 与 Sitemap 共用一个 Node 进程，单文件 SQLite（WAL）持久化。
-- **统一 API 包装**：`handle()` 统一 `x-request-id`、结构化日志、Zod `422`、`AppError`、`SQLITE_BUSY → 503`、`429 + Retry-After`，并基于 `AsyncLocalStorage` 自动写审计日志。
-- **写操作防护**：同源校验（Origin / Sec-Fetch-Site）、进程内滑动窗口限流、`SITE_READ_ONLY=1` 一键只读维护。
-- **自建图床**：服务端代理上传，`sharp` 魔数校验（禁 SVG）与 EXIF 剥离，API Token 用 AES-256-GCM 加密存库，DNS Pinning 防 SSRF / DNS Rebinding，本地媒体库台账 + 可选远端同步删除。
-- **数据库运维**：迁移带 SHA-256 防篡改校验；`db.backup()` 在线热备、校验哈希与外键完整性后恢复、冗余计数与 FTS5 索引对账。
+- **单进程零外部依赖**：公开前台、管理后台、REST API、RSS 与 Sitemap 共用一个 Node 进程，单文件 SQLite（WAL）持久化，支持 `SIGTERM` / `SIGINT` 优雅落盘关闭。
+- **统一 API 包装**：`handle()` 统一 `x-request-id`、结构化日志、Zod `422`、`AppError`、`SQLITE_BUSY* → 503`、`429 + Retry-After`，并基于 `AsyncLocalStorage` 自动写审计日志。
+- **分层鉴权与写保护**：管理员会话 JWT 绑定 `token_version`（改密/登出服务端即时吊销）；高敏配置接口强制 Cookie 会话（隔离 Bot Token）；内置同源校验、`TRUSTED_PROXY_HEADER` 防代理 IP 伪造、滑动窗口限流与 `SITE_READ_ONLY=1` 一键只读维护。
+- **自建图床与同域代理**：服务端代理上传，`sharp` 魔数校验（禁 SVG、限制像素防炸弹）与 EXIF 剥离，支持 ≤50MB 视频；API Token 用 AES-256-GCM 加密存库，DNS Pinning 防 SSRF；`/m/*` 代理附带 `CSP: default-src 'none'; sandbox` 防同源 XSS。
+- **数据库运维**：迁移带 SHA-256 防篡改校验；`db.backup()` 在线热备、强制校验哈希与外键完整性后原子恢复、冗余计数与 FTS5 索引对账。
 
 ## 技术栈
 
@@ -86,22 +90,26 @@ pnpm dev
 | 路径 | 说明 |
 | :--- | :--- |
 | `/` | 首页：全屏个人名片 Hero + 最新内容 |
-| `/posts`、`/posts/[slug]` | 长文列表与详情（TOC、反向链接、阅读量、点赞） |
+| `/posts`、`/posts/[slug]` | 长文列表与详情（TOC、反向链接、阅读量、点赞、评论） |
 | `/notes`、`/notes/[slug]` | 数字花园笔记列表与详情 |
+| `/memos` | 碎碎念动态流（图文、标签筛选、点赞、评论） |
+| `/bookmarks` | 书签收藏与检索 |
 | `/projects` | 项目展示 |
-| `/photos` | 照片墙（相册） |
+| `/photos` | 照片墙（相册、模糊保护、评论） |
 | `/music` | 书房音乐（歌单 + 跨页播放器） |
+| `/anime`、`/games`、`/now` | 动漫藏馆、游戏档案与 Now 近况 |
+| `/guestbook` | 访客留言板 |
 | `/friends` | 友链 |
 | `/archive` | 时间归档 |
 | `/tags/[slug]`、`/categories/[slug]` | 标签 / 分类聚合 |
 | `/search` | 全文搜索 |
-| `/about` | 关于页（由 `kind='page'` 驱动） |
+| `/about`、`/[slug]` | 关于页与自定义独立页（由 `kind='page'` 驱动） |
 
-另有 `/rss.xml`、`/sitemap.xml`、`/robots.txt` 与 `/api/health`。
+另有 `/m/[...path]`（同域媒体代理）、`/rss.xml`、`/sitemap.xml`、`/robots.txt` 与 `/api/health`。
 
 ### 管理后台（`src/app/(admin)/admin`）
 
-`/admin/login`、`/admin`（仪表盘）、`/admin/posts`（内容管理 + 编辑器）、`/admin/taxonomy`（分类与标签）、`/admin/projects`、`/admin/albums`、`/admin/music`、`/admin/friends`、`/admin/links`（外链）、`/admin/media`（媒体库）、`/admin/settings`（站点 / 导航 / Hero 签名 / 图床）、`/admin/audit`（审计日志）。
+`/admin/login`、`/admin`（仪表盘）、`/admin/analytics`（访问统计）、`/admin/posts`（内容管理 + 编辑器）、`/admin/memos`（动态）、`/admin/comments`（评论审核）、`/admin/taxonomy`（分类与标签）、`/admin/bookmarks`（书签）、`/admin/projects`、`/admin/albums`、`/admin/music`、`/admin/anime`（动漫）、`/admin/games`（游戏）、`/admin/now`（近况）、`/admin/friends`、`/admin/links`（外链）、`/admin/media`（媒体库与图床同步）、`/admin/settings`（站点 / 导航 / Hero 签名 / 图床 / 第三方登录 / Bot）、`/admin/audit`（审计日志）。
 
 ## 常用脚本
 
@@ -117,8 +125,9 @@ pnpm dev
 | `pnpm db:seed-admin` | 初始化 / 重置管理员账号 |
 | `pnpm db:seed-demo` | 写入示范文章、花园笔记、独立页与示例项目 |
 | `pnpm db:backup --prune` | WAL 在线热备 + 完整性校验 + 滚动保留 |
-| `pnpm db:restore <file>` | 校验 SHA-256 与外键完整性后安全恢复（先停服） |
-| `pnpm db:reconcile` | 对账修复分类/标签/相册计数并重建 FTS5 索引 |
+| `pnpm db:restore <file>` | 校验 SHA-256 与外键完整性后安全恢复（先停服；旧备份无校验文件需加 `--allow-unverified`） |
+| `pnpm db:reconcile` | 对账修复分类/标签/相册/访客计数、重建 `post_link` 与 FTS5 索引 |
+| `tsx scripts/db-rewrite-media-urls.ts` | 一次性将库内历史图床直链改写为 `/m/*` 同域代理路径（支持 `--dry-run`） |
 
 ## 环境变量
 
@@ -126,13 +135,15 @@ pnpm dev
 
 | 变量 | 说明 |
 | :--- | :--- |
-| `AUTH_SECRET` | **必填**，≥32 字符。会话 JWT 签名 + 图床 Token 加密主密钥 |
+| `AUTH_SECRET` | **必填**，≥32 字符。会话 JWT 签名 + 图床/OAuth/Bot 密钥加密主密钥 |
 | `DATABASE_PATH` | SQLite 文件路径，默认 `./data/folio.db` |
 | `FRONTEND_ORIGIN` | 同源校验基准，如 `https://blog.example.com` |
-| `SITE_URL` | 对外公开地址（RSS / Sitemap / Canonical），缺省回退 `FRONTEND_ORIGIN` |
+| `SITE_URL` | 对外公开地址（RSS / Sitemap / Robots / Canonical），缺省回退 `FRONTEND_ORIGIN` |
+| `TRUSTED_PROXY_HEADER` | 受信任的反代 IP 头：`x-real-ip`（默认）\| `cf-connecting-ip`（Cloudflare 代理/Tunnel）\| `x-forwarded-for` \| `none` |
 | `VISITOR_SALT` | 访客去重盐，缺省由 `AUTH_SECRET` 派生 |
 | `SITE_READ_ONLY` | `1` = 拒绝所有写操作（维护 / 恢复窗口） |
-| `IMAGEBED_*` | 图床默认配置；也可在后台配置并加密存库 |
+| `IMAGEBED_*` | 图床与同域代理（`IMAGEBED_PUBLIC_BASE_URL`）默认配置；也可在后台配置并加密存库 |
+| `BOT_*` | 可选 Telegram Bot 联动配置（`BOT_API_TOKEN` / `BOT_WEBHOOK_URL` / `BOT_WEBHOOK_SECRET`） |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 仅 `db:seed-admin` 使用的一次性初始化参数 |
 
 Docker 部署额外使用 `FOLIO_IMAGE`、`FOLIO_BIND_PORT`、`FOLIO_DATA_DIR`、`FOLIO_BACKUP_DIR`、`SITE_DOMAIN`。
@@ -162,7 +173,7 @@ docker compose pull && docker compose up -d
 
 服务器目录只放 `compose.yaml`、`.env`、`data/`、`backups/`；需要内置 Caddy 自动签发 HTTPS 时叠加 `compose.caddy.yaml` 与 `Caddyfile`。回滚只需在 `.env` 固定 `FOLIO_IMAGE=ghcr.io/yawanaika/folio:sha-<7位提交>` 后重新 `pull && up -d`。
 
-想装一次就自动跟随 `latest`，使用 [`deploy/auto-update.sh`](./deploy/auto-update.sh)：`sudo ./auto-update.sh install` 会安装每 5 分钟检查一次的 systemd timer，镜像变化时更新并校验 `/api/health`。
+想装一次就自动跟随 `latest`，使用 [`deploy/auto-update.sh`](./deploy/auto-update.sh)：`sudo ./auto-update.sh install` 会安装每 5 分钟检查一次的 systemd timer，镜像变化时先热备数据库再更新并校验 `/api/health`，失败自动回滚。
 
 首次部署、管理员初始化、在线热备与每日维护（[`scripts/maintenance.sh`](./scripts/maintenance.sh)）、回滚与排障见 [`docs/deployment.md`](./docs/deployment.md)。
 
@@ -175,14 +186,15 @@ folio/
 │   │   ├── (site)/            # 公开前台（独立 layout + site.css）
 │   │   ├── (admin)/admin/     # 管理后台（独立 layout + admin.css）
 │   │   ├── api/               # Route Handlers（统一 handle() 包装）
+│   │   ├── m/[...path]/       # 同域媒体代理与模糊保护路由
 │   │   ├── rss.xml/、sitemap.ts、robots.ts
 │   │   └── layout.tsx         # 根布局：站点元信息 + 主题初始化
 │   ├── components/            # 跨端纯展示组件（签名 SVG、图标等）
 │   ├── lib/                   # 前后端共享工具与 DTO
 │   └── server/                # 仅服务端（每个文件首行 import "server-only"）
-│       ├── db/                # 连接、Drizzle schema、不可变迁移
+│       ├── db/                # 连接、Drizzle schema、不可变迁移（0000–0012）
 │       ├── auth/、http/、markdown/、storage/
-│       └── modules/           # 领域模块：contracts + service + index(+ test)
+│       └── modules/           # 22 个领域模块：contracts + service + index(+ test)
 ├── scripts/                   # CLI 运维脚本（tsx）
 ├── deploy/auto-update.sh
 ├── docs/                      # architecture.md / deployment.md
