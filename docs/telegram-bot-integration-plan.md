@@ -2,9 +2,9 @@
 
 > **状态**：方案已确认（采用**路径 A** 独立探活域名、`BOT_DISPLAY_URL` 留空仅显示纯文本 `Telegram Bot`），进入三端代码实施阶段
 > **涉及仓库**：
-> - `folio`：`/Users/yawanaika/Space/CodeSpace/folio`（Next.js 16 + SQLite + CloudFlare-ImgBed）
-> - `doro-bot`：`/Users/yawanaika/Space/CodeSpace/doro-bot`（Python 3.13 + `python-telegram-bot`）
-> - `folio-status`：`/Users/yawanaika/Space/CodeSpace/folio-status`（Cloudflare Workers + D1，`status.yawanaika.com`）
+> - `folio`（Next.js 16 + SQLite + CloudFlare-ImgBed）
+> - `doro-bot`（Python 3.13 + `python-telegram-bot`）
+> - `folio-status`（Cloudflare Workers + D1）
 
 ---
 
