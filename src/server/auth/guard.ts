@@ -77,6 +77,21 @@ export async function getBotAdminSession(): Promise<AdminUser | null> {
   return admin ?? null;
 }
 
+/**
+ * Requires an interactive admin session cookie (rejects Bot Bearer tokens).
+ * Use on sensitive security/configuration routes (password change, OAuth,
+ * Bot/Imagebed secrets, site settings, audit log).
+ */
+export async function requireAdminSession(): Promise<AdminUser> {
+  const admin = await getAdminSession();
+  if (admin) {
+    setAuditActor({ id: admin.id, username: admin.username });
+    return admin;
+  }
+
+  throw errors.unauthorized();
+}
+
 export async function requireAdmin(): Promise<AdminUser> {
   const admin = await getAdminSession();
   if (admin) {

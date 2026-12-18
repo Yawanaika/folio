@@ -9,12 +9,15 @@ export interface RateLimitRule {
 
 interface Bucket {
   timestamps: number[];
+  expiresAt: number;
 }
 
 const MAX_BUCKETS = 10_000;
+const SWEEP_MIN_INTERVAL_MS = 1_000;
 
 export class SlidingWindowLimiter {
   private readonly buckets = new Map<string, Bucket>();
+  private lastSweepAt = 0;
 
   check(
     key: string,
@@ -31,15 +34,34 @@ export class SlidingWindowLimiter {
     if (recent.length >= limit) {
       const oldest = recent[0] ?? now;
       const retryAfterMs = Math.max(1, oldest + windowMs - now);
-      this.buckets.set(key, { timestamps: recent });
+      const latest = recent[recent.length - 1] ?? now;
+      // Refresh insertion order so active blocked buckets aren't FIFO-evicted first.
+      this.buckets.delete(key);
+      this.buckets.set(key, {
+        timestamps: recent,
+        expiresAt: latest + windowMs,
+      });
       return { allowed: false, remaining: 0, retryAfterMs };
     }
 
     recent.push(now);
-    this.buckets.set(key, { timestamps: recent });
+    this.buckets.delete(key);
+    this.buckets.set(key, {
+      timestamps: recent,
+      expiresAt: now + windowMs,
+    });
 
     if (this.buckets.size > MAX_BUCKETS) {
-      this.sweep(now, windowMs);
+      if (now - this.lastSweepAt >= SWEEP_MIN_INTERVAL_MS) {
+        this.sweep(now);
+        this.lastSweepAt = now;
+      }
+      // Enforce a strict O(1) hard cap via Map insertion order if still over limit.
+      while (this.buckets.size > MAX_BUCKETS) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.buckets.delete(oldestKey);
+      }
     }
 
     return {
@@ -51,13 +73,12 @@ export class SlidingWindowLimiter {
 
   reset(): void {
     this.buckets.clear();
+    this.lastSweepAt = 0;
   }
 
-  private sweep(now: number, maxWindowMs: number): void {
-    const cutoff = now - maxWindowMs;
+  private sweep(now: number): void {
     for (const [key, bucket] of this.buckets) {
-      const latest = bucket.timestamps[bucket.timestamps.length - 1] ?? 0;
-      if (latest <= cutoff) {
+      if (bucket.expiresAt <= now) {
         this.buckets.delete(key);
       }
     }
@@ -78,6 +99,8 @@ export const rateLimits = {
   mediaSync: { name: "media-sync", limit: 10, windowMs: 60_000 },
   mediaFile: { name: "media-file", limit: 120, windowMs: 60_000 },
   bookmarkMetadata: { name: "bookmark-metadata", limit: 30, windowMs: 60_000 },
+  adminTest: { name: "admin-test", limit: 15, windowMs: 60_000 },
+  markdownPreview: { name: "markdown-preview", limit: 60, windowMs: 60_000 },
 } as const satisfies Record<string, RateLimitRule>;
 
 export function enforceRateLimit(

@@ -11,6 +11,10 @@ import type {
   LoginInput,
 } from "./contracts";
 
+// Precomputed dummy scrypt hash to equalize login timing when username is not found.
+const DUMMY_PASSWORD_HASH =
+  "scrypt$16384$8$1$00000000000000000000000000000000$00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+
 function toProfile(row: typeof user.$inferSelect): AdminProfileDto {
   return {
     id: row.id,
@@ -32,6 +36,7 @@ export function createAuthService(db: AppDatabase) {
         .get();
 
       if (!account || !account.isAdmin) {
+        await verifyPassword(input.password, DUMMY_PASSWORD_HASH).catch(() => {});
         throw errors.unauthorized("用户名或密码错误");
       }
 

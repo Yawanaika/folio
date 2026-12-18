@@ -31,4 +31,15 @@ describe("GET /api/auth/oauth/[provider]/callback", () => {
     const location = response.headers.get("location") ?? "";
     expect(location).toContain("oauth_error=");
   });
+
+  it("blocks open redirect payloads using control characters in returnTo", async () => {
+    const { sanitizeReturnTo } = await import("@/server/modules/oauth");
+    expect(sanitizeReturnTo("/\t/evil.com", "/")).toBe("/");
+    expect(sanitizeReturnTo("/\n/evil.com", "/")).toBe("/");
+    expect(sanitizeReturnTo("/\\evil.com", "/")).toBe("/");
+    expect(sanitizeReturnTo("//evil.com", "/")).toBe("/");
+    expect(sanitizeReturnTo("/posts/hello?a=1#top", "/")).toBe(
+      "/posts/hello?a=1#top",
+    );
+  });
 });

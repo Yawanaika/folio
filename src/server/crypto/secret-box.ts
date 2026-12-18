@@ -60,7 +60,18 @@ export function createSecretBox(options: SecretBoxOptions): SecretBox {
       const ivText = parts[0];
       const tagText = parts[1];
       const ciphertextText = parts[2];
-      if (parts.length !== 3 || !ivText || !tagText || !ciphertextText) {
+      if (
+        parts.length !== 3 ||
+        !ivText ||
+        !tagText ||
+        ciphertextText === undefined
+      ) {
+        throw errors.internal(`${label}数据损坏，请在后台重新保存`);
+      }
+
+      const iv = Buffer.from(ivText, "base64url");
+      const tag = Buffer.from(tagText, "base64url");
+      if (iv.length !== 12 || tag.length !== 16) {
         throw errors.internal(`${label}数据损坏，请在后台重新保存`);
       }
 
@@ -68,9 +79,9 @@ export function createSecretBox(options: SecretBoxOptions): SecretBox {
         const decipher = crypto.createDecipheriv(
           "aes-256-gcm",
           deriveKey(),
-          Buffer.from(ivText, "base64url"),
+          iv,
         );
-        decipher.setAuthTag(Buffer.from(tagText, "base64url"));
+        decipher.setAuthTag(tag);
         return Buffer.concat([
           decipher.update(Buffer.from(ciphertextText, "base64url")),
           decipher.final(),

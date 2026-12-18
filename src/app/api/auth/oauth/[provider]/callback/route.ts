@@ -33,8 +33,12 @@ const telegramPostBodySchema = z.object({
 
 function buildRedirectUrl(pathOrRelative: string, query?: Record<string, string>): string {
   const base = getPublicSiteUrl();
+  const baseOrigin = new URL(`${base}/`).origin;
   const safePath = sanitizeReturnTo(pathOrRelative, "/");
-  const target = new URL(safePath, `${base}/`);
+  let target = new URL(safePath, `${base}/`);
+  if (target.origin !== baseOrigin) {
+    target = new URL("/", `${base}/`);
+  }
   if (query) {
     for (const [k, v] of Object.entries(query)) {
       if (v) target.searchParams.set(k, v);

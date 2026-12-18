@@ -85,6 +85,7 @@ export function createSettingsService(db: AppDatabase) {
         .from(siteSetting)
         .orderBy(asc(siteSetting.key))
         .all()
+        .filter((row) => !row.key.startsWith("private."))
         .map((row) => ({
           key: row.key,
           value: row.valueJson,
@@ -149,6 +150,9 @@ export function createSettingsService(db: AppDatabase) {
     upsertMany(input: UpsertSettingsInput): SiteSettingItem[] {
       const validatedEntries: Array<[string, unknown]> = [];
       for (const [key, value] of Object.entries(input.settings)) {
+        if (key.startsWith("private.")) {
+          throw errors.validation("系统内部配置键不可通过通用设置接口修改");
+        }
         if (key === "site.navTabs") {
           const parsed = navTabsSchema.safeParse(value);
           if (!parsed.success) {

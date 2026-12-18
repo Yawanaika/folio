@@ -1,4 +1,4 @@
-import { requireAdmin } from "@/server/auth/guard";
+import { requireAdminSession } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   return handle(
     async () => {
-      await requireAdmin();
+      await requireAdminSession();
       return {
         netease: getMusicService().getNeteaseAdminSettings(),
       };
@@ -28,7 +28,7 @@ export async function PUT(request: Request) {
     async () => {
       assertSameOrigin(request);
       assertWritable();
-      await requireAdmin();
+      await requireAdminSession();
 
       const input = await parseJsonBody(request, updateNeteaseSettingsInput);
       const saved = getMusicService().saveNeteaseSettings(input);

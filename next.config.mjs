@@ -31,10 +31,14 @@ const nextConfig = {
             value:
               "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
           },
-          {
-            key: "Strict-Transport-Security",
-            value: "max-age=31536000; includeSubDomains",
-          },
+          ...(process.env.NODE_ENV === "production"
+            ? [
+                {
+                  key: "Strict-Transport-Security",
+                  value: "max-age=31536000",
+                },
+              ]
+            : []),
         ],
       },
     ];

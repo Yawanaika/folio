@@ -99,6 +99,44 @@ export function createCommentsService(db: AppDatabase) {
       .run();
   }
 
+  function isTargetPublic(
+    targetType: CommentTargetType,
+    targetId: number,
+  ): boolean {
+    if (targetType === "guestbook") {
+      return true;
+    }
+    if (targetId <= 0) {
+      return false;
+    }
+    if (targetType === "post") {
+      const found = db
+        .select({ id: post.id })
+        .from(post)
+        .where(and(eq(post.id, targetId), eq(post.status, "published")))
+        .get();
+      return Boolean(found);
+    }
+    if (targetType === "memo") {
+      const found = db
+        .select({ id: memo.id })
+        .from(memo)
+        .where(and(eq(memo.id, targetId), eq(memo.isPublic, true)))
+        .get();
+      return Boolean(found);
+    }
+    if (targetType === "photo") {
+      const found = db
+        .select({ id: photo.id })
+        .from(photo)
+        .innerJoin(album, eq(photo.albumId, album.id))
+        .where(and(eq(photo.id, targetId), eq(album.isPublic, true)))
+        .get();
+      return Boolean(found);
+    }
+    return false;
+  }
+
   function assertTargetExists(
     targetType: CommentTargetType,
     targetId: number,
@@ -176,6 +214,9 @@ export function createCommentsService(db: AppDatabase) {
       targetId = 0,
     ): CommentListResult {
       const normalizedTargetId = targetType === "guestbook" ? 0 : targetId;
+      if (!isTargetPublic(targetType, normalizedTargetId)) {
+        return { items: [], total: 0 };
+      }
       const rows = db
         .select()
         .from(comment)
@@ -187,6 +228,7 @@ export function createCommentsService(db: AppDatabase) {
           ),
         )
         .orderBy(asc(comment.createdAt), asc(comment.id))
+        .limit(500)
         .all();
 
       const byId = new Map<number, PublicCommentDto>();
@@ -225,11 +267,18 @@ export function createCommentsService(db: AppDatabase) {
         });
       }
 
+      let visibleCount = 0;
       for (const dto of byId.values()) {
-        if (dto.parentId && byId.has(dto.parentId)) {
-          byId.get(dto.parentId)!.replies.push(dto);
+        if (dto.parentId) {
+          const parentDto = byId.get(dto.parentId);
+          if (parentDto) {
+            parentDto.replies.push(dto);
+            visibleCount += 1;
+          }
+          // Skip orphaned replies whose parent is pending/spam/deleted.
         } else {
           roots.push(dto);
+          visibleCount += 1;
         }
       }
 
@@ -240,7 +289,7 @@ export function createCommentsService(db: AppDatabase) {
 
       return {
         items: roots,
-        total: rows.length,
+        total: visibleCount,
       };
     },
 
@@ -337,7 +386,8 @@ export function createCommentsService(db: AppDatabase) {
         if (
           !parentRow ||
           parentRow.targetType !== input.targetType ||
-          parentRow.targetId !== normalizedTargetId
+          parentRow.targetId !== normalizedTargetId ||
+          (!context.isAdmin && parentRow.status !== "approved")
         ) {
           throw errors.badRequest("被回复的评论不存在");
         }

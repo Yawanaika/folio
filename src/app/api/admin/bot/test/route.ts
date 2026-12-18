@@ -1,7 +1,8 @@
-import { requireAdmin } from "@/server/auth/guard";
+import { requireAdminSession } from "@/server/auth/guard";
 import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
+import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
 import {
   getBotService,
   testBotWebhookConnection,
@@ -13,7 +14,8 @@ export async function POST(request: Request) {
   return handle(
     async () => {
       assertSameOrigin(request);
-      await requireAdmin();
+      enforceRateLimit(request, rateLimits.adminTest);
+      await requireAdminSession();
 
       const config = getBotService().getRuntimeWebhookConfig();
       if (!config) {

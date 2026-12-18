@@ -3,25 +3,43 @@ import { hashPassword } from "@/server/auth/password";
 import { createDb } from "@/server/db/client";
 import { runMigrations } from "@/server/db/migrate";
 import { openDatabase } from "@/server/db/open";
-import { user } from "@/server/db/schema";
+import { siteSetting, user } from "@/server/db/schema";
 import { createAuditService } from "./audit";
 import { createAuthService } from "./auth";
 import { createSettingsService } from "./settings";
 
 describe("settings, audit, auth, and admin route guard", () => {
-  it("hides private.* keys from public settings and persists updates", () => {
+  it("isolates private.* keys from generic settings list/upsert and public settings", () => {
     const sqlite = openDatabase(":memory:");
     try {
       runMigrations(sqlite);
-      const settings = createSettingsService(createDb(sqlite));
+      const db = createDb(sqlite);
+      const settings = createSettingsService(db);
+
+      // Direct DB-stored private.* keys must never leak through listAll() or getPublic()
+      db.insert(siteSetting)
+        .values({
+          key: "private.internalNote",
+          valueJson: "secret",
+          updatedAt: new Date(),
+        })
+        .run();
+
+      expect(() =>
+        settings.upsertMany({
+          settings: { "private.internalNote": "tampered" },
+        }),
+      ).toThrow(/系统内部配置键/);
 
       settings.upsertMany({
         settings: {
           "site.title": "My Digital Garden",
-          "private.internalNote": "secret",
           "theme.accent": "ink",
         },
       });
+
+      const all = settings.listAll();
+      expect(all.some((item) => item.key.startsWith("private."))).toBe(false);
 
       const pub = settings.getPublic();
       expect(pub.title).toBe("My Digital Garden");

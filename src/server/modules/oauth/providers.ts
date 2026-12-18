@@ -490,12 +490,70 @@ export async function exchangeCodeForProfile(params: {
  * Steam Community and fetches the player's public summary (nickname, avatar,
  * profile URL) via Steam Web API.
  */
+const STEAM_OPENID_ENDPOINT = "https://steamcommunity.com/openid/login";
+const STEAM_NONCE_MAX_SKEW_MS = 5 * 60_000;
+const STEAM_NONCE_CACHE_MAX = 2_000;
+const STEAM_REQUIRED_SIGNED_FIELDS = [
+  "op_endpoint",
+  "claimed_id",
+  "identity",
+  "return_to",
+  "response_nonce",
+  "assoc_handle",
+] as const;
+
+const consumedSteamNonces = new Map<string, number>();
+
+function assertFreshSteamNonce(nonce: string, nowMs = Date.now()): void {
+  // OpenID 2.0 §10.1: YYYY-MM-DDTHH:MM:SSZ<unique>
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z).{1,200}$/.exec(nonce);
+  if (!match?.[1]) {
+    throw errors.unauthorized("Steam OpenID 防重放凭证格式无效");
+  }
+  const issuedAtMs = Date.parse(match[1]);
+  if (!Number.isFinite(issuedAtMs)) {
+    throw errors.unauthorized("Steam OpenID 防重放凭证时间无效");
+  }
+  if (Math.abs(nowMs - issuedAtMs) > STEAM_NONCE_MAX_SKEW_MS) {
+    throw errors.unauthorized("Steam OpenID 登录凭证已过期，请重新登录");
+  }
+
+  for (const [key, expiresAt] of consumedSteamNonces) {
+    if (expiresAt <= nowMs) consumedSteamNonces.delete(key);
+  }
+  if (consumedSteamNonces.has(nonce)) {
+    throw errors.unauthorized("Steam OpenID 登录凭证已被使用，请重新登录");
+  }
+}
+
+function consumeSteamNonce(nonce: string, nowMs = Date.now()): void {
+  consumedSteamNonces.set(nonce, nowMs + STEAM_NONCE_MAX_SKEW_MS);
+  while (consumedSteamNonces.size > STEAM_NONCE_CACHE_MAX) {
+    const oldest = consumedSteamNonces.keys().next().value;
+    if (oldest === undefined) break;
+    consumedSteamNonces.delete(oldest);
+  }
+}
+
 export async function verifySteamOpenIdAndFetchProfile(params: {
   config: RuntimeProviderConfig;
   queryParams: URLSearchParams;
   fetchImpl: typeof fetch;
+  expectedState?: string;
 }): Promise<NormalizedOAuthProfile> {
-  const { config, queryParams, fetchImpl } = params;
+  const { config, queryParams, fetchImpl, expectedState } = params;
+
+  // Reject HTTP Parameter Pollution on any OpenID / state parameter.
+  const seenKeys = new Set<string>();
+  for (const [k] of queryParams.entries()) {
+    if (k === "state" || k.startsWith("openid.")) {
+      if (seenKeys.has(k)) {
+        throw errors.unauthorized("Steam OpenID 回调包含重复参数，已拒绝");
+      }
+      seenKeys.add(k);
+    }
+  }
+
   const mode = queryParams.get("openid.mode")?.trim() ?? "";
   if (mode === "cancel") {
     throw errors.badRequest("你已取消或拒绝 Steam 登录授权");
@@ -505,29 +563,64 @@ export async function verifySteamOpenIdAndFetchProfile(params: {
   }
 
   const opEndpoint = queryParams.get("openid.op_endpoint")?.trim() ?? "";
-  if (opEndpoint && opEndpoint !== "https://steamcommunity.com/openid/login") {
+  if (opEndpoint !== STEAM_OPENID_ENDPOINT) {
     throw errors.unauthorized("Steam OpenID 服务端点不匹配");
   }
 
   const returnTo = queryParams.get("openid.return_to")?.trim() ?? "";
-  if (returnTo) {
-    let actualReturn: URL;
-    let expectedReturn: URL;
-    try {
-      actualReturn = new URL(returnTo);
-      expectedReturn = new URL(config.callbackUrl);
-    } catch {
-      throw errors.unauthorized("Steam OpenID 回调地址格式无效");
-    }
-    if (
-      actualReturn.origin !== expectedReturn.origin ||
-      actualReturn.pathname !== expectedReturn.pathname
-    ) {
-      throw errors.unauthorized("Steam OpenID 回调地址校验失败");
+  if (!returnTo) {
+    throw errors.unauthorized("Steam OpenID 缺少回调地址参数");
+  }
+  let actualReturn: URL;
+  let expectedReturn: URL;
+  try {
+    actualReturn = new URL(returnTo);
+    expectedReturn = new URL(config.callbackUrl);
+  } catch {
+    throw errors.unauthorized("Steam OpenID 回调地址格式无效");
+  }
+  if (
+    actualReturn.origin !== expectedReturn.origin ||
+    actualReturn.pathname !== expectedReturn.pathname
+  ) {
+    throw errors.unauthorized("Steam OpenID 回调地址校验失败");
+  }
+  if (
+    expectedState !== undefined &&
+    actualReturn.searchParams.get("state")?.trim() !== expectedState
+  ) {
+    throw errors.unauthorized("Steam OpenID 回调状态不匹配");
+  }
+
+  const signedRaw = queryParams.get("openid.signed")?.trim() ?? "";
+  const signedFields = new Set(
+    signedRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  for (const reqField of STEAM_REQUIRED_SIGNED_FIELDS) {
+    if (!signedFields.has(reqField)) {
+      throw errors.unauthorized("Steam OpenID 签名覆盖字段不完整");
     }
   }
 
-  const claimedId = queryParams.get("openid.claimed_id")?.trim() ?? "";
+  const responseNonce = queryParams.get("openid.response_nonce")?.trim() ?? "";
+  const nowMs = Date.now();
+  assertFreshSteamNonce(responseNonce, nowMs);
+
+  const verifyForm = new URLSearchParams();
+  for (const [k, v] of queryParams.entries()) {
+    if (k.startsWith("openid.")) {
+      verifyForm.set(k, v);
+    }
+  }
+
+  const claimedId = verifyForm.get("openid.claimed_id")?.trim() ?? "";
+  const identity = verifyForm.get("openid.identity")?.trim() ?? "";
+  if (!claimedId || claimedId !== identity) {
+    throw errors.unauthorized("Steam OpenID 身份标识不一致");
+  }
   const idMatch = claimedId.match(
     /^https?:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/i,
   );
@@ -536,17 +629,11 @@ export async function verifySteamOpenIdAndFetchProfile(params: {
   }
   const steamId64 = idMatch[1];
 
-  const verifyForm = new URLSearchParams();
-  for (const [k, v] of queryParams.entries()) {
-    if (k.startsWith("openid.")) {
-      verifyForm.set(k, v);
-    }
-  }
   verifyForm.set("openid.mode", "check_authentication");
 
   let verifyRes: Response;
   try {
-    verifyRes = await fetchImpl("https://steamcommunity.com/openid/login", {
+    verifyRes = await fetchImpl(STEAM_OPENID_ENDPOINT, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -554,6 +641,7 @@ export async function verifySteamOpenIdAndFetchProfile(params: {
       },
       body: verifyForm.toString(),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
   } catch {
@@ -564,6 +652,7 @@ export async function verifySteamOpenIdAndFetchProfile(params: {
   if (!verifyRes.ok || !/^is_valid\s*:\s*true$/m.test(verifyText)) {
     throw errors.unauthorized("Steam OpenID 签名校验失败，请重新登录");
   }
+  consumeSteamNonce(responseNonce, nowMs);
 
   const summaryUrl = new URL(
     "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/",

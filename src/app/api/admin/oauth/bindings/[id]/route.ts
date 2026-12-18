@@ -1,5 +1,5 @@
 import { positiveIntParam } from "@/server/http/params";
-import { requireAdmin } from "@/server/auth/guard";
+import { requireAdminSession } from "@/server/auth/guard";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
 import { assertWritable } from "@/server/http/write-guard";
@@ -15,7 +15,7 @@ export async function DELETE(
     async () => {
       assertSameOrigin(request);
       assertWritable();
-      const admin = await requireAdmin();
+      const admin = await requireAdminSession();
       const accountId = positiveIntParam.parse((await context.params).id);
       getOAuthService().unbindAdminAccount(admin.id, accountId);
       return { ok: true, id: accountId };

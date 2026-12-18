@@ -133,14 +133,29 @@ export type TelegramAuthPayload = z.infer<typeof telegramAuthPayloadSchema>;
 
 /**
  * Resolves a safe same-origin relative redirect path so OAuth callbacks cannot
- * be abused for open redirects.
+ * be abused for open redirects (including WHATWG URL control-char stripping
+ * such as `/\t/evil.com` -> `//evil.com`).
  */
 export function sanitizeReturnTo(raw: string | null | undefined, fallback = "/"): string {
   const value = (raw ?? "").trim();
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) {
+  if (
+    !value ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
     return fallback;
   }
-  return value.slice(0, 512);
+  try {
+    const parsed = new URL(value, "https://folio.invalid");
+    if (parsed.origin !== "https://folio.invalid") {
+      return fallback;
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`.slice(0, 512);
+  } catch {
+    return fallback;
+  }
 }
 
 /**

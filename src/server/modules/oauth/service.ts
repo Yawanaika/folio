@@ -603,6 +603,7 @@ export function createOAuthService(
         config,
         queryParams: params.queryParams,
         fetchImpl,
+        expectedState: stateParam,
       });
       const account = upsertAccount(profile);
       return finalizeIdentity({

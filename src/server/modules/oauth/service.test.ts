@@ -336,6 +336,7 @@ describe("unified multi-provider OAuth service", () => {
       const steamNonce = steamReturnTo.searchParams.get("state")!;
       expect(steamNonce).toBeTruthy();
 
+      const steamNonceValue = `${new Date().toISOString().slice(0, 19)}Ztest-nonce-1`;
       const steamCallbackParams = new URLSearchParams({
         state: steamNonce,
         "openid.ns": "http://specs.openid.net/auth/2.0",
@@ -346,6 +347,10 @@ describe("unified multi-provider OAuth service", () => {
         "openid.identity":
           "https://steamcommunity.com/openid/id/76561198012345678",
         "openid.return_to": steamReturnTo.toString(),
+        "openid.response_nonce": steamNonceValue,
+        "openid.assoc_handle": "1234567890",
+        "openid.signed":
+          "signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle",
         "openid.sig": "mock-sig",
       });
 
@@ -358,6 +363,33 @@ describe("unified multi-provider OAuth service", () => {
       if (steamBindOutcome.intent !== "bind_admin") throw new Error("unexpected");
       expect(steamBindOutcome.user.provider).toBe("steam");
       expect(steamBindOutcome.user.username).toBe("tenno_op");
+
+      // Replaying the same response_nonce must be rejected
+      await expect(
+        steamOAuth.completeSteamOpenIdCallback({
+          queryParams: steamCallbackParams,
+          stateCookieToken: steamStart.stateToken,
+          currentAdminId: admin.id,
+        }),
+      ).rejects.toThrow(/已被使用/);
+
+      // HTTP Parameter Pollution on openid.claimed_id must be rejected
+      const hppParams = new URLSearchParams(steamCallbackParams);
+      hppParams.set(
+        "openid.response_nonce",
+        `${new Date().toISOString().slice(0, 19)}Ztest-nonce-2`,
+      );
+      hppParams.append(
+        "openid.claimed_id",
+        "https://steamcommunity.com/openid/id/76561198999999999",
+      );
+      await expect(
+        steamOAuth.completeSteamOpenIdCallback({
+          queryParams: hppParams,
+          stateCookieToken: steamStart.stateToken,
+          currentAdminId: admin.id,
+        }),
+      ).rejects.toThrow(/重复参数/);
       expect(steamBindOutcome.user.displayName).toBe("TennoOperator");
       expect(steamBindOutcome.user.profileUrl).toBe(
         "https://steamcommunity.com/id/tenno_op/",

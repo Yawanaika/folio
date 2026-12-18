@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { errors } from "./errors";
 import { handle } from "./handler";
+import { getClientIp } from "./ip";
 import { assertSameOrigin } from "./origin";
 import { SlidingWindowLimiter } from "./rate-limit";
 
@@ -70,9 +71,60 @@ describe("HTTP infrastructure", () => {
       },
     });
     expect(() => assertSameOrigin(crossSiteReq)).toThrow(/跨站/);
+
+    // Cookie-authenticated mutation without Origin/Referer/Sec-Fetch-Site must be blocked
+    const headerlessCookieReq = new Request(
+      "http://localhost:3000/api/admin/posts",
+      {
+        method: "POST",
+        headers: {
+          host: "localhost:3000",
+          cookie: "folio_admin=abc",
+        },
+      },
+    );
+    expect(() => assertSameOrigin(headerlessCookieReq)).toThrow(/同源/);
+
+    // Bearer-authenticated server-to-server call without Origin is permitted
+    const bearerReq = new Request("http://localhost:3000/api/admin/posts", {
+      method: "POST",
+      headers: {
+        host: "localhost:3000",
+        authorization: "Bearer secret-token",
+      },
+    });
+    expect(() => assertSameOrigin(bearerReq)).not.toThrow();
+
+    // Scheme mismatch (http Origin against https request) must be blocked
+    const schemeMismatchReq = new Request(
+      "https://blog.example.com/api/admin/posts",
+      {
+        method: "POST",
+        headers: {
+          host: "blog.example.com",
+          "x-forwarded-proto": "https",
+          origin: "http://blog.example.com",
+        },
+      },
+    );
+    expect(() => assertSameOrigin(schemeMismatchReq)).toThrow(/跨站/);
   });
 
-  it("enforces sliding window rate limits", () => {
+  it("reads client IP strictly from the trusted proxy header mode", () => {
+    const spoofed = new Request("https://blog.example.com/api/auth/login", {
+      headers: {
+        "cf-connecting-ip": "198.51.100.9",
+        "x-real-ip": "203.0.113.5",
+        "x-forwarded-for": "192.0.2.1, 203.0.113.5",
+      },
+    });
+    expect(getClientIp(spoofed, "x-real-ip")).toBe("203.0.113.5");
+    expect(getClientIp(spoofed, "cf-connecting-ip")).toBe("198.51.100.9");
+    expect(getClientIp(spoofed, "x-forwarded-for")).toBe("203.0.113.5");
+    expect(getClientIp(spoofed, "none")).toBe("127.0.0.1");
+  });
+
+  it("enforces sliding window rate limits without cross-rule eviction", () => {
     const limiter = new SlidingWindowLimiter();
     expect(limiter.check("k", 2, 1000, 100).allowed).toBe(true);
     expect(limiter.check("k", 2, 1000, 200).allowed).toBe(true);
@@ -80,5 +132,27 @@ describe("HTTP infrastructure", () => {
     expect(blocked.allowed).toBe(false);
     expect(blocked.retryAfterMs).toBe(800);
     expect(limiter.check("k", 2, 1000, 1101).allowed).toBe(true);
+
+    // A short-window rule triggering a sweep must not evict an active 15m login lockout
+    const longKey = "login:1.2.3.4";
+    expect(limiter.check(longKey, 1, 15 * 60_000, 1_000).allowed).toBe(true);
+    expect(limiter.check(longKey, 1, 15 * 60_000, 2_000).allowed).toBe(false);
+    for (let i = 0; i < 10_005; i += 1) {
+      limiter.check(`view:ip-${i}`, 60, 60_000, 90_000);
+    }
+    // Login bucket is still within 15 minutes at t=90_000, so it must remain locked
+    // unless FIFO-evicted; re-checking active key before burst keeps it hot
+    const freshLimiter = new SlidingWindowLimiter();
+    expect(freshLimiter.check("login:9.9.9.9", 1, 15 * 60_000, 1_000).allowed).toBe(
+      true,
+    );
+    // Simulate a 60s rule sweep at t=120_000 (past 60s, within 15m)
+    for (let i = 0; i < 9_999; i += 1) {
+      freshLimiter.check(`view:old-${i}`, 60, 60_000, 1_000);
+    }
+    freshLimiter.check("view:trigger", 60, 60_000, 120_000);
+    expect(
+      freshLimiter.check("login:9.9.9.9", 1, 15 * 60_000, 120_000).allowed,
+    ).toBe(false);
   });
 });

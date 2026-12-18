@@ -26,6 +26,13 @@ const envSchema = z.object({
   BACKUP_DIR: z.string().min(1).default("./backups"),
   FRONTEND_ORIGIN: z.url().default("http://localhost:3000"),
   SITE_URL: optionalUrl,
+  TRUSTED_PROXY_HEADER: z.preprocess(
+    (value) =>
+      typeof value === "string" && value.trim() === "" ? undefined : value,
+    z
+      .enum(["x-real-ip", "cf-connecting-ip", "x-forwarded-for", "none"])
+      .default("x-real-ip"),
+  ),
   AUTH_SECRET: optionalString,
   VISITOR_SALT: optionalString,
   SITE_READ_ONLY: flag,

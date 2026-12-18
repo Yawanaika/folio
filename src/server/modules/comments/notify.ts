@@ -83,6 +83,7 @@ export async function deliverCommentWebhook(
           "x-folio-signature": signature,
         },
         body: rawBody,
+        redirect: "error",
         signal: controller.signal,
       });
       lastStatus = response.status;

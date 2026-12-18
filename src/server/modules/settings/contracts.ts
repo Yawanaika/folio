@@ -470,6 +470,10 @@ const settingKeySchema = z
   .regex(
     /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/,
     "配置键仅支持字母、数字、点、连字符和下划线",
+  )
+  .refine(
+    (key) => !key.startsWith("private."),
+    "系统内部配置键不可通过通用设置接口修改",
   );
 
 export const upsertSettingsInput = z.object({

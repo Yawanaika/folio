@@ -1,20 +1,40 @@
 import crypto from "node:crypto";
-import { getVisitorSalt } from "@/server/env";
+import { env, getVisitorSalt } from "@/server/env";
 
 const BOT_UA_PATTERN =
   /bot|crawler|spider|slurp|bingpreview|facebookexternalhit|whatsapp|telegrambot|headlesschrome|lighthouse|curl|wget|python-requests/i;
 
-export function getClientIp(request: Request): string {
-  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp;
+export type TrustedProxyHeaderMode =
+  | "x-real-ip"
+  | "cf-connecting-ip"
+  | "x-forwarded-for"
+  | "none";
 
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp;
-
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
+/**
+ * Resolves the client IP strictly from the configured edge-proxy header so
+ * spoofed headers (e.g. forged `CF-Connecting-IP` behind a plain Caddy proxy)
+ * cannot bypass rate limits or inflate deduplicated counters.
+ */
+export function getClientIp(
+  request: Request,
+  mode: TrustedProxyHeaderMode = env.TRUSTED_PROXY_HEADER,
+): string {
+  if (mode === "cf-connecting-ip") {
+    const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+    if (cfIp) return cfIp;
+  } else if (mode === "x-real-ip") {
+    const realIp = request.headers.get("x-real-ip")?.trim();
+    if (realIp) return realIp;
+  } else if (mode === "x-forwarded-for") {
+    const forwarded = request.headers.get("x-forwarded-for");
+    if (forwarded) {
+      const hops = forwarded
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const rightmost = hops[hops.length - 1];
+      if (rightmost) return rightmost;
+    }
   }
 
   return "127.0.0.1";

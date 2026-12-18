@@ -281,6 +281,7 @@ export async function testBotWebhookConnection(
         "x-folio-signature": signature,
       },
       body: rawBody,
+      redirect: "error",
       signal: controller.signal,
     });
     const status = response.status;
@@ -310,9 +311,10 @@ export async function testBotWebhookConnection(
     return {
       ok: false,
       status: 0,
-      message: reason.includes("timeout") || reason.includes("abort")
-        ? "连接 doro-bot Webhook 超时，请检查容器网络与端口"
-        : `连接失败：${reason.slice(0, 120)}`,
+      message:
+        reason.includes("timeout") || reason.includes("abort")
+          ? "连接 doro-bot Webhook 超时，请检查容器网络与端口"
+          : "无法连接到 Bot Webhook，请检查地址、容器网络或重定向配置",
     };
   } finally {
     clearTimeout(timer);
