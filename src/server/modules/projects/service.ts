@@ -4,6 +4,7 @@ import type { AppDatabase } from "@/server/db/client";
 import { project } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import {
   PROJECT_STATUSES,
   splitTechStack,
@@ -111,7 +112,7 @@ export function createProjectsService(db: AppDatabase) {
     },
 
     listPublic(): ProjectDto[] {
-      const rw = createPublicMediaRewriter(db);
+      const rw = createSiteMediaRewriter(db).rewrite;
       return db
         .select()
         .from(project)

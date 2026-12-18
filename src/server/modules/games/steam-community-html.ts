@@ -17,7 +17,9 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&nbsp;/g, " ")
     .replace(/&#(\d+);/g, (_, code: string) => {
       const n = Number.parseInt(code, 10);
-      return Number.isFinite(n) ? String.fromCodePoint(n) : "";
+      return Number.isInteger(n) && n > 0 && n <= 0x10ffff
+        ? String.fromCodePoint(n)
+        : "";
     });
 }
 

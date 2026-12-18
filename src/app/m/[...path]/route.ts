@@ -4,6 +4,8 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { getAdminSession } from "@/server/auth/guard";
 import { getDb } from "@/server/db/client";
+import { AppError } from "@/server/http/errors";
+import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
 import { assertPublicImagebedTarget } from "@/server/modules/imagebed/client";
 import { readPublicMediaRewriteConfig } from "@/server/modules/imagebed/public-url";
 import { isRemotePathBlurred } from "@/server/modules/media/blur";
@@ -72,7 +74,31 @@ async function proxyMediaRequest(
     return new Response("Forbidden", { status: 403 });
   }
 
+  try {
+    enforceRateLimit(request, rateLimits.mediaFile);
+  } catch (err) {
+    if (err instanceof AppError && err.status === 429) {
+      const retryAfterMs =
+        typeof err.details === "object" &&
+        err.details !== null &&
+        "retryAfterMs" in err.details &&
+        typeof (err.details as { retryAfterMs?: unknown }).retryAfterMs ===
+          "number"
+          ? (err.details as { retryAfterMs: number }).retryAfterMs
+          : 1000;
+      return new Response("Too Many Requests", {
+        status: 429,
+        headers: {
+          "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+    throw err;
+  }
+
   const db = getDb();
+  const rawRemotePath = segments.join("/").replace(/^\/+/, "");
   const decodedRemotePath = segments
     .map((seg) => {
       try {
@@ -83,7 +109,10 @@ async function proxyMediaRequest(
     })
     .join("/")
     .replace(/^\/+/, "");
-  const isBlurredProtected = isRemotePathBlurred(db, decodedRemotePath);
+  const isBlurredProtected =
+    isRemotePathBlurred(db, rawRemotePath) ||
+    (decodedRemotePath !== rawRemotePath &&
+      isRemotePathBlurred(db, decodedRemotePath));
   if (isBlurredProtected) {
     const [oauthUser, admin] = await Promise.all([
       getOAuthService().userFromRequest(request),
@@ -117,9 +146,7 @@ async function proxyMediaRequest(
     return new Response("Upstream unreachable", { status: 502 });
   }
 
-  const reqUrl = new URL(request.url);
   const endpoint = new URL(`file/${safePath}`, `${target.baseUrl}/`);
-  endpoint.search = reqUrl.search;
 
   const hostname = new URL(target.baseUrl).hostname
     .replace(/^\[|]$/g, "")
@@ -153,8 +180,47 @@ async function proxyMediaRequest(
         headers: fwdHeaders,
       },
       (upstreamRes) => {
+        // Headers received: clear connect/TTFB timeout so large video streams aren't cut at 20s.
+        clearTimeout(timer);
+        upstreamRes.setTimeout(30_000, () => {
+          upstreamRes.destroy(new Error("Upstream media stream idle timeout"));
+        });
+
         const status = upstreamRes.statusCode ?? 502;
         const headers = new Headers();
+        headers.set("X-Content-Type-Options", "nosniff");
+
+        // Never stream arbitrary upstream non-200/206 bodies (such as HTML error pages)
+        // on Folio's primary origin.
+        if (status !== 200 && status !== 206) {
+          upstreamRes.resume();
+          if (status === 304) {
+            for (const name of ["etag", "last-modified", "cache-control", "vary"]) {
+              const val = upstreamRes.headers[name];
+              if (typeof val === "string") headers.set(name, val);
+            }
+          }
+          headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+          if (isBlurredProtected) {
+            headers.set("Cache-Control", "private, no-store");
+            headers.set("Vary", "Cookie");
+          } else if (status !== 304) {
+            headers.set("Cache-Control", "no-store");
+          }
+          if (status === 304 || method === "HEAD") {
+            resolve(new Response(null, { status, headers }));
+            return;
+          }
+          headers.set("Content-Type", "text/plain; charset=utf-8");
+          resolve(
+            new Response(status === 404 ? "Not Found" : "Upstream media error", {
+              status: status >= 400 && status < 600 ? status : 502,
+              headers,
+            }),
+          );
+          return;
+        }
+
         const passthrough = [
           "content-type",
           "content-length",
@@ -172,28 +238,25 @@ async function proxyMediaRequest(
             headers.set(name, val.join(", "));
           }
         }
-        headers.set("X-Content-Type-Options", "nosniff");
 
-        if (status === 200 || status === 206) {
-          const mime = (headers.get("content-type") ?? "")
-            .split(";")[0]!
-            .trim()
-            .toLowerCase();
-          if (mime === "image/svg+xml") {
-            headers.set(
-              "Content-Security-Policy",
-              "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-            );
-          } else if (!isSafeInlineMime(mime)) {
-            headers.set("Content-Disposition", "attachment");
-            headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
-          }
-          if (isBlurredProtected) {
-            headers.set("Cache-Control", "private, no-store");
-            headers.set("Vary", "Cookie");
-          } else if (!headers.has("cache-control")) {
-            headers.set("Cache-Control", "public, max-age=2592000, immutable");
-          }
+        const mime = (headers.get("content-type") ?? "")
+          .split(";")[0]!
+          .trim()
+          .toLowerCase();
+        if (mime === "image/svg+xml") {
+          headers.set(
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          );
+        } else if (!isSafeInlineMime(mime)) {
+          headers.set("Content-Disposition", "attachment");
+          headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+        }
+        if (isBlurredProtected) {
+          headers.set("Cache-Control", "private, no-store");
+          headers.set("Vary", "Cookie");
+        } else if (!headers.has("cache-control")) {
+          headers.set("Cache-Control", "public, max-age=2592000, immutable");
         }
 
         if (method === "HEAD") {

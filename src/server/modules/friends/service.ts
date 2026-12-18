@@ -4,6 +4,7 @@ import type { AppDatabase } from "@/server/db/client";
 import { friendLink } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import type {
   CreateFriendInput,
   FriendLinkDto,
@@ -31,7 +32,7 @@ export function createFriendsService(db: AppDatabase) {
 
   return {
     listPublic(): FriendLinkDto[] {
-      const rw = createPublicMediaRewriter(db);
+      const rw = createSiteMediaRewriter(db).rewrite;
       return db
         .select()
         .from(friendLink)

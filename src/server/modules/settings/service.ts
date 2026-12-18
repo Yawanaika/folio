@@ -3,7 +3,7 @@ import { asc } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import { siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
-import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import {
   DEFAULT_HOME_HERO,
   DEFAULT_NAV_TABS,
@@ -107,7 +107,7 @@ export function createSettingsService(db: AppDatabase) {
         return typeof val === "string" && val.trim() ? val.trim() : fallback;
       };
 
-      const rewriteMedia = createPublicMediaRewriter(db);
+      const rewriteMedia = createSiteMediaRewriter(db).rewrite;
       const title = str("site.title", "Folio");
       const tabTitle = str("site.tabTitle", title);
       const favicon = rewriteMedia(normalizeSiteAssetUrl(map.get("site.favicon")));

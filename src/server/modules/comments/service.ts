@@ -16,6 +16,7 @@ import {
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import type { OAuthPublicUser } from "@/server/modules/oauth/contracts";
 import { createSettingsService } from "@/server/modules/settings/service";
 import {
@@ -234,7 +235,7 @@ export function createCommentsService(db: AppDatabase) {
       const byId = new Map<number, PublicCommentDto>();
       const roots: PublicCommentDto[] = [];
       const owner = resolveOwnerProfile();
-      const rewriteMedia = createPublicMediaRewriter(db);
+      const rewriteMedia = createSiteMediaRewriter(db).rewrite;
 
       for (const row of rows) {
         const provider = normalizeProvider(row.authorProvider);

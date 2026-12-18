@@ -29,6 +29,8 @@ const SAFE_IMAGE_MIMES = new Set([
   "image/bmp",
 ]);
 
+const inFlightBlurGenerations = new Map<string, Promise<Buffer>>();
+
 function resolveSafeImageMime(rawMime: string, fallbackMime: string): string {
   const first = rawMime.split(";")[0]?.trim().toLowerCase() ?? "";
   if (SAFE_IMAGE_MIMES.has(first)) return first;
@@ -86,31 +88,46 @@ export async function GET(
       }
 
       if (isBlurPreview) {
+        if (!mediaItem.mime.trim().toLowerCase().startsWith("image/")) {
+          throw errors.badRequest("仅图片资源支持模糊预览");
+        }
         const cacheKey = `${mediaItem.id}:${mediaItem.remotePath}`;
         let blurred = getCachedBlurredPreview(cacheKey);
         if (!blurred) {
-          let fetched;
-          try {
-            fetched = await fetchImagebedFile(
-              { baseUrl: cfg.baseUrl },
-              mediaItem.remotePath,
-              { maxBytes: MAX_IMAGE_BYTES },
-            );
-          } catch {
-            throw errors.upstream("无法从图床加载受保护图片");
+          let task = inFlightBlurGenerations.get(cacheKey);
+          if (!task) {
+            task = (async () => {
+              let fetched;
+              try {
+                fetched = await fetchImagebedFile(
+                  { baseUrl: cfg.baseUrl },
+                  mediaItem.remotePath,
+                  { maxBytes: MAX_IMAGE_BYTES },
+                );
+              } catch {
+                throw errors.upstream("无法从图床加载受保护图片");
+              }
+              if (fetched.status === 404) {
+                throw errors.notFound("远端图片不存在");
+              }
+              if (fetched.status < 200 || fetched.status >= 300) {
+                throw errors.upstream(
+                  `图床返回异常状态码（HTTP ${fetched.status}）`,
+                );
+              }
+              try {
+                const generated = await generateBlurredPreview(fetched.buffer);
+                setCachedBlurredPreview(cacheKey, generated);
+                return generated;
+              } catch {
+                throw errors.upstream("生成模糊预览图失败");
+              }
+            })().finally(() => {
+              inFlightBlurGenerations.delete(cacheKey);
+            });
+            inFlightBlurGenerations.set(cacheKey, task);
           }
-          if (fetched.status === 404) {
-            throw errors.notFound("远端图片不存在");
-          }
-          if (fetched.status < 200 || fetched.status >= 300) {
-            throw errors.upstream(`图床返回异常状态码（HTTP ${fetched.status}）`);
-          }
-          try {
-            blurred = await generateBlurredPreview(fetched.buffer);
-          } catch {
-            throw errors.upstream("生成模糊预览图失败");
-          }
-          setCachedBlurredPreview(cacheKey, blurred);
+          blurred = await task;
         }
 
         return new Response(new Uint8Array(blurred), {

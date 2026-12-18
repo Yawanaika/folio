@@ -1,11 +1,14 @@
 import { getPublicSiteUrl } from "@/server/env";
 import { getPostsService } from "@/server/modules/posts";
 import { getSettingsService } from "@/server/modules/settings";
+import { extractPlainExcerpt } from "@/server/modules/settings/metadata";
 
 export const dynamic = "force-dynamic";
 
 function escapeXml(value: string): string {
+  // Strip illegal XML 1.0 control characters before escaping entities.
   return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -25,7 +28,8 @@ export async function GET() {
       const pubDate = new Date(
         item.publishedAt ?? item.createdAt,
       ).toUTCString();
-      const description = item.summary || item.content.slice(0, 280);
+      const description =
+        item.summary || extractPlainExcerpt(item.content, 280);
       const categoriesXml = item.tags
         .map((t) => `<category>${escapeXml(t.name)}</category>`)
         .join("");

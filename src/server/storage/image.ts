@@ -160,9 +160,15 @@ export async function inspectAndSanitizeImage(
     throw errors.validation("出于安全考虑，不允许上传 SVG 图片");
   }
 
+const MAX_IMAGE_PIXELS = 25_000_000;
+const MAX_IMAGE_DIMENSION = 8192;
+
   let metadata: Metadata;
   try {
-    metadata = await sharp(rawBuffer, { animated: true }).metadata();
+    metadata = await sharp(rawBuffer, {
+      animated: true,
+      limitInputPixels: MAX_IMAGE_PIXELS,
+    }).metadata();
   } catch {
     throw errors.validation("无法识别图片格式，仅支持 PNG/JPEG/WebP/GIF/AVIF");
   }
@@ -177,10 +183,20 @@ export async function inspectAndSanitizeImage(
   let width = metadata.width ?? 0;
   let height = metadata.height ?? 0;
 
+  if (
+    width > MAX_IMAGE_DIMENSION ||
+    height > MAX_IMAGE_DIMENSION ||
+    width * height > MAX_IMAGE_PIXELS
+  ) {
+    throw errors.validation("图片分辨率过高，请压缩后再上传");
+  }
+
   if (!isAnimated && formatInfo.ext !== "gif") {
     try {
       // `.rotate()` applies EXIF orientation and strips EXIF/GPS metadata by default.
-      const processed = await sharp(rawBuffer)
+      const processed = await sharp(rawBuffer, {
+        limitInputPixels: MAX_IMAGE_PIXELS,
+      })
         .rotate()
         .toBuffer({ resolveWithObject: true });
       outputBuffer = processed.data;

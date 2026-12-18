@@ -4,6 +4,7 @@ import type { AppDatabase } from "@/server/db/client";
 import { bookmark } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import type {
   BookmarkCategorySummary,
   BookmarkDto,
@@ -65,7 +66,7 @@ export function createBookmarksService(db: AppDatabase) {
       const whereClause = cleanCat
         ? and(eq(bookmark.isVisible, true), eq(bookmark.category, cleanCat))
         : eq(bookmark.isVisible, true);
-      const rw = createPublicMediaRewriter(db);
+      const rw = createSiteMediaRewriter(db).rewrite;
       return db
         .select()
         .from(bookmark)

@@ -8,10 +8,11 @@ import {
   createImagebedService,
   createPublicMediaRewriter,
   deleteFromImagebed,
-  listFromImagebed,
+  listFromImagebedWithMeta,
   uploadToImagebed,
   type ImagebedDeleteResult,
   type ImagebedListOptions,
+  type ImagebedListResult,
   type ImagebedRemoteFile,
   type ImagebedRuntimeConfig,
   type ImagebedUploadResult,
@@ -47,7 +48,7 @@ export interface MediaServiceDeps {
   listRemote?: (
     config: ImagebedRuntimeConfig,
     options?: ImagebedListOptions,
-  ) => Promise<ImagebedRemoteFile[]>;
+  ) => Promise<ImagebedRemoteFile[] | ImagebedListResult>;
 }
 
 function escapeLikePattern(raw: string): string {
@@ -55,11 +56,12 @@ function escapeLikePattern(raw: string): string {
 }
 
 function isImageMime(mime: string): boolean {
-  return mime.trim().toLowerCase().startsWith("image/");
+  const base = mime.split(";")[0]?.trim().toLowerCase() ?? "";
+  return base.startsWith("image/");
 }
 
 function isSupportedSyncedMedia(file: ImagebedRemoteFile): boolean {
-  const mime = file.mime.trim().toLowerCase();
+  const mime = file.mime.split(";")[0]?.trim().toLowerCase() ?? "";
   if (mime === "image/svg+xml") return false;
   return mime.startsWith("image/") || mime.startsWith("video/");
 }
@@ -91,7 +93,7 @@ export function createMediaService(
   const imagebed = createImagebedService(db);
   const uploadFn = deps.upload ?? uploadToImagebed;
   const deleteRemoteFn = deps.deleteRemote ?? deleteFromImagebed;
-  const listRemoteFn = deps.listRemote ?? listFromImagebed;
+  const listRemoteFn = deps.listRemote ?? listFromImagebedWithMeta;
 
   async function persistUploaded(
     inspected: InspectedImage,
@@ -316,9 +318,11 @@ export function createMediaService(
         .replace(/^\/+/, "")
         .replace(/\/+$/, "");
 
-      const remoteFiles = await listRemoteFn(config, {
+      const rawList = await listRemoteFn(config, {
         dir: folderPrefix,
       });
+      const remoteFiles = Array.isArray(rawList) ? rawList : rawList.files;
+      const remoteTruncated = Array.isArray(rawList) ? false : rawList.truncated;
 
       const defaultBlurNew = Boolean(
         input.defaultBlur ?? config.defaultBlur ?? false,
@@ -342,12 +346,13 @@ export function createMediaService(
         let skipped = 0;
 
         for (const remote of remoteFiles) {
+          // Record remotePath before skipping unsupported MIME so `pruneMissing`
+          // cannot drop existing protected records just because upstream omitted MIME.
+          seenPaths.add(remote.remotePath);
           if (!isSupportedSyncedMedia(remote)) {
             skipped += 1;
             continue;
           }
-
-          seenPaths.add(remote.remotePath);
           const publicUrl = buildPublicMediaUrl(
             remote.remotePath,
             remote.url,
@@ -416,11 +421,15 @@ export function createMediaService(
         }
 
         let pruned = 0;
-        if (input.pruneMissing) {
+        if (input.pruneMissing && !remoteTruncated) {
           const scopePrefix = folderPrefix ? `${folderPrefix}/` : "";
           const toDeleteIds: number[] = [];
           for (const row of existingRows) {
             if (scopePrefix && !row.remotePath.startsWith(scopePrefix)) {
+              continue;
+            }
+            // Never silently prune blur-protected media records during bulk sync.
+            if (row.isBlurred) {
               continue;
             }
             if (!seenPaths.has(row.remotePath)) {

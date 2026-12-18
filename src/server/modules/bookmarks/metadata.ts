@@ -243,15 +243,34 @@ function scoreIconCandidate(
   return score;
 }
 
+function stripHtmlCommentsLinear(html: string): string {
+  let result = "";
+  let cursor = 0;
+  while (cursor < html.length) {
+    const start = html.indexOf("<!--", cursor);
+    if (start === -1) {
+      result += html.slice(cursor);
+      break;
+    }
+    result += html.slice(cursor, start);
+    const end = html.indexOf("-->", start + 4);
+    if (end === -1) {
+      break;
+    }
+    cursor = end + 3;
+  }
+  return result;
+}
+
 export function extractBookmarkMetadataFromHtml(
   html: string,
   pageUrl: string,
 ): { title: string; icon: string } {
-  const cleaned = html.replace(/<!--[\s\S]*?-->/g, "");
+  const cleaned = stripHtmlCommentsLinear(html);
 
   // Resolve <base href="..."> if present
   let baseUrl = pageUrl;
-  const baseMatch = cleaned.match(/<base\b[^>]*>/i);
+  const baseMatch = cleaned.match(/<base\b[^<>]*>/i);
   if (baseMatch) {
     const baseAttrs = parseTagAttributes(baseMatch[0]);
     if (baseAttrs.href) {
@@ -264,14 +283,14 @@ export function extractBookmarkMetadataFromHtml(
 
   // 1. Title: prefer <title>, then og:title, twitter:title, og:site_name, application-name
   let title = "";
-  const titleMatch = cleaned.match(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i);
+  const titleMatch = cleaned.match(/<title(?:\s[^<>]*)?>([\s\S]*?)<\/title>/i);
   if (titleMatch?.[1]) {
     title = cleanTitle(titleMatch[1]);
   }
 
   if (!title) {
     const metaTitles = new Map<string, string>();
-    const metaRegex = /<meta\b[^>]*>/gi;
+    const metaRegex = /<meta\b[^<>]*>/gi;
     let metaMatch: RegExpExecArray | null;
     while ((metaMatch = metaRegex.exec(cleaned)) !== null) {
       const attrs = parseTagAttributes(metaMatch[0]);
@@ -293,7 +312,7 @@ export function extractBookmarkMetadataFromHtml(
   // 2. Icon: inspect <link rel="..."> tags and pick highest-scoring valid http(s) URL
   let bestIcon = "";
   let bestScore = 0;
-  const linkRegex = /<link\b[^>]*>/gi;
+  const linkRegex = /<link\b[^<>]*>/gi;
   let linkMatch: RegExpExecArray | null;
   while ((linkMatch = linkRegex.exec(cleaned)) !== null) {
     const attrs = parseTagAttributes(linkMatch[0]);

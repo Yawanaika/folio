@@ -38,6 +38,7 @@ export function createAlbumsService(db: AppDatabase) {
     row: typeof photo.$inferSelect,
     albumInfo?: { title: string; slug: string },
     rw = createPublicMediaRewriter(db),
+    hideRemotePath = false,
   ): PhotoDto {
     return {
       id: row.id,
@@ -48,7 +49,7 @@ export function createAlbumsService(db: AppDatabase) {
       title: row.title,
       caption: row.caption,
       url: rw(row.url),
-      remotePath: row.remotePath,
+      remotePath: hideRemotePath ? "" : row.remotePath,
       width: row.width,
       height: row.height,
       sizeBytes: row.sizeBytes,
@@ -107,7 +108,7 @@ export function createAlbumsService(db: AppDatabase) {
 
       const rw = createSiteMediaRewriter(db).rewrite;
       return rows.map((r) =>
-        toPhotoDto(r.photo, { title: r.albumTitle, slug: r.albumSlug }, rw),
+        toPhotoDto(r.photo, { title: r.albumTitle, slug: r.albumSlug }, rw, true),
       );
     },
 

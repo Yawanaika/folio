@@ -120,8 +120,11 @@ function preprocessVideoTags(markdown: string): string {
     .map((segment, index) => {
       if (index % 2 === 1) return segment;
       return segment.replace(
-        /<video\b[^>]*?\bsrc=["']([^"'\s]+)["'][^>]*>(?:\s*<\/video>)?/gi,
-        (match, rawSrc: string) => {
+        /<video\b[^<>]*>(?:\s*<\/video>)?/gi,
+        (match) => {
+          const srcMatch = /\bsrc=["']([^"'\s<>]+)["']/i.exec(match);
+          const rawSrc = srcMatch?.[1];
+          if (!rawSrc) return match;
           const src = rawSrc.trim();
           if (
             !src.startsWith("/") &&
@@ -130,6 +133,7 @@ function preprocessVideoTags(markdown: string): string {
           ) {
             return match;
           }
+          if (src.startsWith("//")) return match;
           const target = isVideoUrl(src) ? src : `${src}#video`;
           return `\n\n![](${target})\n\n`;
         },

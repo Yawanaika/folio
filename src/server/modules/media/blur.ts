@@ -209,13 +209,35 @@ export function isRemotePathBlurred(
 }
 
 /**
+ * Rewrites any raw URLs in Markdown/text that reference a blur-protected media
+ * record to the server-gated preview URL `/api/media/file/<id>?variant=blur`,
+ * preventing raw imagebed/proxy URLs from leaking through public JSON APIs.
+ */
+export function redactBlurredUrlsInText(
+  text: string,
+  db: AppDatabase,
+): string {
+  if (!text) return text;
+  const rewriter = createSiteMediaRewriter(db);
+  if (!rewriter.hasBlurred) return text;
+
+  return text.replace(
+    /(https?:\/\/[^\s"'<>()[\]]+|\/m\/[^\s"'<>()[\]]+)/g,
+    (candidate) => {
+      const blurred = rewriter.resolveBlurred(candidate);
+      return blurred ? blurred.blurUrl : candidate;
+    },
+  );
+}
+
+/**
  * Generates a genuinely low-resolution, heavily blurred WebP preview via sharp
  * so unauthenticated clients never receive clear image bytes.
  */
 export async function generateBlurredPreview(
   rawBuffer: Buffer,
 ): Promise<Buffer> {
-  return sharp(rawBuffer, { pages: 1 })
+  return sharp(rawBuffer, { pages: 1, limitInputPixels: 25_000_000 })
     .rotate()
     .resize({
       width: 320,

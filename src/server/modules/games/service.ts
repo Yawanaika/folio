@@ -4,7 +4,7 @@ import type { AppDatabase } from "@/server/db/client";
 import { env } from "@/server/env";
 import { siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
-import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import { createOAuthService } from "@/server/modules/oauth/service";
 import {
   DEFAULT_GAMES_PAGE_CONFIG,
@@ -294,7 +294,7 @@ export function createGamesService(
       allowSync?: boolean;
     }): Promise<GamesPublicView> {
       const rawConfig = getConfig();
-      const rewriteMedia = createPublicMediaRewriter(db);
+      const rewriteMedia = createSiteMediaRewriter(db).rewrite;
 
       const config: GamesPageConfig = {
         ...rawConfig,

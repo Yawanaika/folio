@@ -121,6 +121,32 @@ function inIpv4Range(
   return (ip & mask) === (base & mask);
 }
 
+function parseIpv6Hextets(address: string): number[] | null {
+  const lower = address.toLowerCase();
+  if (lower.includes(".")) {
+    return null;
+  }
+  const halves = lower.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0) return null;
+  const groups = [
+    ...left,
+    ...Array.from({ length: missing }, () => "0"),
+    ...right,
+  ];
+  if (groups.length !== 8) return null;
+  const nums: number[] = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    nums.push(Number.parseInt(g, 16));
+  }
+  return nums;
+}
+
 export function isPublicIp(address: string): boolean {
   const version = isIP(address);
   if (version === 4) {
@@ -129,20 +155,18 @@ export function isPublicIp(address: string): boolean {
     );
   }
   if (version === 6) {
-    const normalized = address.toLowerCase();
-    if (
-      normalized.startsWith("::ffff:") ||
-      !(normalized.startsWith("2") || normalized.startsWith("3"))
-    ) {
+    const hextets = parseIpv6Hextets(address);
+    if (!hextets) return false;
+    const first = hextets[0]!;
+    const second = hextets[1]!;
+    // Restrict strictly to Global Unicast 2000::/3 (0x2000..0x3fff)
+    if (first < 0x2000 || first > 0x3fff) return false;
+    if (first === 0x2002) return false;
+    if (first === 0x3fff && second <= 0x0fff) return false;
+    if (first === 0x2001 && (second <= 0x01ff || second === 0x0db8)) {
       return false;
     }
-    const secondGroup = Number.parseInt(normalized.split(":")[1] || "0", 16);
-    if (normalized.startsWith("2001:") && secondGroup <= 0x01ff) return false;
-    return !(
-      normalized.startsWith("3fff:") ||
-      normalized.startsWith("2001:db8:") ||
-      normalized.startsWith("2002:")
-    );
+    return true;
   }
   return false;
 }
@@ -751,17 +775,21 @@ function parseRemoteFileEntry(
   };
 }
 
+export interface ImagebedListResult {
+  files: ImagebedRemoteFile[];
+  truncated: boolean;
+}
+
 /**
- * Lists files from CloudFlare-ImgBed via `GET /api/manage/list`.
- * Requires an API token with `list` permission.
- * Handles both indexed pagination (`recursive=true`) and fallback KV directory traversal.
+ * Lists files from CloudFlare-ImgBed via `GET /api/manage/list` along with a
+ * `truncated` indicator so `pruneMissing` never deletes records on partial scans.
  */
-export async function listFromImagebed(
+export async function listFromImagebedWithMeta(
   config: ImagebedRuntimeConfig,
   options: ImagebedListOptions = {},
   requester: ImagebedRequester = sendPinnedRequest,
   assertTarget: typeof assertPublicImagebedTarget = assertPublicImagebedTarget,
-): Promise<ImagebedRemoteFile[]> {
+): Promise<ImagebedListResult> {
   if (config.authMode !== "token") {
     throw errors.validation("同步远端资源需要配置具备 list 权限的 API Token");
   }
@@ -777,6 +805,7 @@ export async function listFromImagebed(
   const dirQueue: string[] = [rootDir];
   const visitedDirs = new Set<string>([rootDir]);
   let pagesFetched = 0;
+  let truncated = false;
 
   while (dirQueue.length > 0 && pagesFetched < LIST_MAX_PAGES && byPath.size < maxFiles) {
     const currentDir = dirQueue.shift()!;
@@ -831,7 +860,10 @@ export async function listFromImagebed(
           : [];
 
       for (const rawItem of rawFiles) {
-        if (byPath.size >= maxFiles) break;
+        if (byPath.size >= maxFiles) {
+          truncated = true;
+          break;
+        }
         const parsed = parseRemoteFileEntry(rawItem, target.baseUrl);
         if (parsed && !byPath.has(parsed.remotePath)) {
           byPath.set(parsed.remotePath, parsed);
@@ -874,10 +906,37 @@ export async function listFromImagebed(
       if (totalCount === undefined && rawFiles.length < LIST_PAGE_SIZE) {
         break;
       }
+      if (pagesFetched >= LIST_MAX_PAGES || byPath.size >= maxFiles) {
+        truncated = true;
+      }
     }
   }
 
-  return Array.from(byPath.values());
+  if (dirQueue.length > 0) {
+    truncated = true;
+  }
+
+  return { files: Array.from(byPath.values()), truncated };
+}
+
+/**
+ * Lists files from CloudFlare-ImgBed via `GET /api/manage/list`.
+ * Requires an API token with `list` permission.
+ * Handles both indexed pagination (`recursive=true`) and fallback KV directory traversal.
+ */
+export async function listFromImagebed(
+  config: ImagebedRuntimeConfig,
+  options: ImagebedListOptions = {},
+  requester: ImagebedRequester = sendPinnedRequest,
+  assertTarget: typeof assertPublicImagebedTarget = assertPublicImagebedTarget,
+): Promise<ImagebedRemoteFile[]> {
+  const result = await listFromImagebedWithMeta(
+    config,
+    options,
+    requester,
+    assertTarget,
+  );
+  return result.files;
 }
 
 /**

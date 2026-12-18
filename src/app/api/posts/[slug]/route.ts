@@ -1,6 +1,8 @@
+import { getDb } from "@/server/db/client";
 import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
 import { renderMarkdownWithToc } from "@/server/markdown";
+import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import { getPostsService } from "@/server/modules/posts";
 
 export const dynamic = "force-dynamic";
@@ -18,15 +20,19 @@ export async function GET(
       const linkKindMap = new Map(
         post.outboundLinks.map((item) => [item.slug, item.kind]),
       );
-      const rendered = await renderMarkdownWithToc(post.content, (targetSlug) => {
-        const targetKind = linkKindMap.get(targetSlug);
-        return targetKind === "note"
-          ? `/notes/${targetSlug}`
-          : `/posts/${targetSlug}`;
-      });
+      const rendered = await renderMarkdownWithToc(
+        post.content,
+        (targetSlug) => {
+          const targetKind = linkKindMap.get(targetSlug);
+          return targetKind === "note"
+            ? `/notes/${targetSlug}`
+            : `/posts/${targetSlug}`;
+        },
+      );
 
       return {
         ...post,
+        content: redactBlurredUrlsInText(post.content, getDb()),
         html: rendered.html,
         toc: rendered.toc,
       };

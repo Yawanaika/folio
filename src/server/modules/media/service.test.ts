@@ -270,6 +270,26 @@ describe("media service + sharp image validation", () => {
       expect(mediaService.getById(secretImg.id)?.isBlurred).toBe(true);
       expect(mediaService.getById(clipVid.id)).toBeNull();
 
+      // 3b. Truncated sync or pruneMissing must never delete blur-protected records
+      const truncatedSync = await createMediaService(db, {
+        listRemote: async () => ({ files: [], truncated: true }),
+      }).syncFromImagebed({
+        folder: "folio",
+        pruneMissing: true,
+      });
+      expect(truncatedSync.pruned).toBe(0);
+      expect(mediaService.getById(secretImg.id)?.isBlurred).toBe(true);
+
+      // Even non-truncated pruneMissing protects isBlurred rows from silent deletion
+      const emptySync = await createMediaService(db, {
+        listRemote: async () => ({ files: [], truncated: false }),
+      }).syncFromImagebed({
+        folder: "folio",
+        pruneMissing: true,
+      });
+      expect(emptySync.pruned).toBe(0);
+      expect(mediaService.getById(secretImg.id)?.isBlurred).toBe(true);
+
       // 4. Filter by blurred and search query
       expect(
         mediaService.list({ page: 1, size: 10, blurred: "blurred", q: "secret" }).total,

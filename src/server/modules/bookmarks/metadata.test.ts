@@ -364,4 +364,16 @@ describe("bookmark metadata auto-fetch", () => {
       sqlite.close();
     }
   });
+
+  it("handles pathological unclosed HTML comments/tags linearly without ReDoS", () => {
+    const evilHtml = `${"<!--".repeat(15_000)}${"<link ".repeat(10_000)}<title>Safe</title>`;
+    const started = performance.now();
+    const result = extractBookmarkMetadataFromHtml(
+      evilHtml,
+      "https://example.com/",
+    );
+    const elapsedMs = performance.now() - started;
+    expect(elapsedMs).toBeLessThan(500);
+    expect(typeof result.title).toBe("string");
+  });
 });

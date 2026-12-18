@@ -5,6 +5,7 @@ import { animeItem, animeSyncState, siteSetting } from "@/server/db/schema";
 import { env, getPublicSiteUrl } from "@/server/env";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import {
   ANIME_MEDIA_TYPE_TO_BGM,
   ANIME_STATUSES,
@@ -685,7 +686,7 @@ export function createAnimeService(
 
       const syncMeta = parseSyncMeta(syncState);
       const belongsToCurrent = syncMeta.targetUsername === resolvedUsername;
-      const rewriteMedia = createPublicMediaRewriter(db);
+      const rewriteMedia = createSiteMediaRewriter(db).rewrite;
 
       const allowedBgmTypes = config.syncMediaTypes.map(
         (m) => ANIME_MEDIA_TYPE_TO_BGM[m],
@@ -786,7 +787,7 @@ export function createAnimeService(
         .orderBy(desc(animeItem.pinned), desc(animeItem.bgmUpdatedAt))
         .all();
 
-      const rewriteMedia = createPublicMediaRewriter(db);
+      const rewriteMedia = createSiteMediaRewriter(db).rewrite;
       const sliced = allWatching
         .slice(0, config.nowWatchingLimit)
         .map((row) => stripAdminFields(mapRowToDto(row, rewriteMedia)));

@@ -150,6 +150,34 @@ export function detectNeteaseTrial(params: {
   return { isTrial: false };
 }
 
+const NETEASE_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+const NETEASE_REQUEST_TIMEOUT_MS = 10_000;
+
+async function readBoundedText(
+  res: Response,
+  maxBytes: number,
+): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return res.text();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Netease response exceeds maximum allowed size");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 function createNeteaseMetingClient(cookie?: string): Meting {
   const meting = new Meting("netease");
   meting.format(false);
@@ -160,6 +188,66 @@ function createNeteaseMetingClient(cookie?: string): Meting {
       "osver=android; appver=8.7.01; os=android; __remember_me=true";
     meting.cookie(`${baseCookie}; ${trimmedCookie}`);
   }
+
+  // Override @meting/core's _curl transport to enforce HTTPS (preventing
+  // cleartext transmission of the admin's MUSIC_U VIP cookie), cap response
+  // size, block redirects, and avoid 3x20s retry storms.
+  const client = meting as unknown as {
+    header: Record<string, string>;
+    info: { statusCode: number; headers: Record<string, string> } | null;
+    raw: string | null;
+    error: string | null;
+    status: string | null;
+    _curl: (
+      url: string,
+      payload?: Record<string, unknown> | string | Buffer | null,
+    ) => Promise<unknown>;
+  };
+
+  client._curl = async (url, payload = null) => {
+    const secureUrl = url.replace(/^http:\/\/music\.163\.com\//i, "https://music.163.com/");
+    const headers: Record<string, string> = { ...client.header };
+    let body: BodyInit | undefined;
+    if (payload !== null && payload !== undefined) {
+      if (typeof payload === "string" || Buffer.isBuffer(payload)) {
+        body = payload as BodyInit;
+      } else {
+        const params = new URLSearchParams();
+        for (const [k, v] of Object.entries(payload)) {
+          params.set(k, String(v ?? ""));
+        }
+        body = params.toString();
+        headers["Content-Type"] = "application/x-www-form-urlencoded";
+      }
+    }
+
+    try {
+      const response = await fetch(secureUrl, {
+        method: payload ? "POST" : "GET",
+        headers,
+        body,
+        redirect: "error",
+        cache: "no-store",
+        signal: AbortSignal.timeout(NETEASE_REQUEST_TIMEOUT_MS),
+      });
+      client.info = {
+        statusCode: response.status,
+        headers: Object.fromEntries(response.headers.entries()),
+      };
+      client.raw = await readBoundedText(response, NETEASE_MAX_RESPONSE_BYTES);
+      client.error = null;
+      client.status = "";
+    } catch (err) {
+      const e = err as { name?: string; code?: string; message?: string };
+      client.error = e?.name === "TimeoutError" || e?.name === "AbortError"
+        ? "TIMEOUT"
+        : e?.code || e?.name || "FETCH_ERROR";
+      client.status = e?.message || "Request failed";
+      client.raw = "";
+    }
+    return meting;
+  };
+
   return meting;
 }
 

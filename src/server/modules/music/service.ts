@@ -5,6 +5,7 @@ import { env } from "@/server/env";
 import { musicPlaylist, musicTrack, siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import {
   DEFAULT_MUSIC_CONFIG,
   musicConfigSchema,
@@ -347,7 +348,7 @@ export function createMusicService(db: AppDatabase) {
         ensureDefaultPlaylist();
       }
       const counts = countTracksByPlaylist(true);
-      const rw = createPublicMediaRewriter(db);
+      const rw = createSiteMediaRewriter(db).rewrite;
       return db
         .select()
         .from(musicPlaylist)
@@ -491,7 +492,7 @@ export function createMusicService(db: AppDatabase) {
             )
         : eq(musicTrack.isVisible, true);
 
-      const rw = createPublicMediaRewriter(db);
+      const rw = createSiteMediaRewriter(db).rewrite;
       return db
         .select()
         .from(musicTrack)

@@ -28,11 +28,16 @@ describe("CloudFlare-ImgBed module", () => {
 
   it("blocks private IPs and invalid base URLs (SSRF protection)", () => {
     expect(isPublicIp("93.184.216.34")).toBe(true);
+    expect(isPublicIp("2606:4700:4700::1111")).toBe(true);
     expect(isPublicIp("127.0.0.1")).toBe(false);
     expect(isPublicIp("10.0.0.5")).toBe(false);
     expect(isPublicIp("192.168.1.1")).toBe(false);
     expect(isPublicIp("169.254.169.254")).toBe(false);
     expect(isPublicIp("::1")).toBe(false);
+    expect(isPublicIp("2::1")).toBe(false);
+    expect(isPublicIp("200::1")).toBe(false);
+    expect(isPublicIp("2001:0db8::1")).toBe(false);
+    expect(isPublicIp("::ffff:127.0.0.1")).toBe(false);
 
     expect(normalizeImagebedBaseUrl("https://img.example.com/")).toBe(
       "https://img.example.com",
