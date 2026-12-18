@@ -29,6 +29,7 @@ export default async function EditAdminPostPage({
 
   return (
     <PostEditorClient
+      key={post.id}
       mode="edit"
       initialPost={post}
       initialDraft={draft}

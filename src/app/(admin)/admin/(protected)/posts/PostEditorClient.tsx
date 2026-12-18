@@ -101,6 +101,9 @@ export function PostEditorClient({
   const [cover, setCover] = useState(initialPost?.cover ?? "");
   const [content, setContent] = useState(initialPost?.content ?? "");
   const [isPinned, setIsPinned] = useState(initialPost?.isPinned ?? false);
+  const [publishedAt, setPublishedAt] = useState<string | null>(
+    initialPost?.publishedAt ?? null,
+  );
   const [scheduledAt, setScheduledAt] = useState(
     toDatetimeLocalValue(initialPost?.scheduledAt),
   );
@@ -122,6 +125,7 @@ export function PostEditorClient({
   );
   const [notice, setNotice] = useState<AdminNotice>(null);
   const savingRef = useRef(false);
+  const uploadingRef = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autosaveSeqRef = useRef(0);
   const lastCleanSnapshotRef = useRef<string | null>(null);
@@ -150,7 +154,7 @@ export function PostEditorClient({
       tags: parsedTags(),
       status,
       isPinned,
-      publishedAt: initialPost?.publishedAt ?? null,
+      publishedAt,
       scheduledAt:
         status === "scheduled" ? fromDatetimeLocalValue(scheduledAt) : null,
     };
@@ -158,11 +162,11 @@ export function PostEditorClient({
     categoryId,
     content,
     cover,
-    initialPost?.publishedAt,
     isPinned,
     kind,
     maturity,
     parsedTags,
+    publishedAt,
     scheduledAt,
     slug,
     status,
@@ -233,6 +237,25 @@ export function PostEditorClient({
     };
   }, [buildSnapshot, mode, pendingDraft, postId, slug, title]);
 
+  // Warn before accidentally closing/reloading tab with unsaved changes
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (savingRef.current) return;
+      const serialized = JSON.stringify(buildSnapshot());
+      const isDirty =
+        mode === "create"
+          ? Boolean(title.trim() || content.trim() || summary.trim())
+          : lastCleanSnapshotRef.current !== null &&
+            serialized !== lastCleanSnapshotRef.current;
+      if (isDirty) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [buildSnapshot, content, mode, summary, title]);
+
   const handleSave = useCallback(async () => {
     if (savingRef.current) return;
     setNotice(null);
@@ -285,6 +308,7 @@ export function PostEditorClient({
           `/api/admin/posts/${initialPost.id}`,
           payload,
         );
+        setPublishedAt(updated.publishedAt);
         lastCleanSnapshotRef.current = JSON.stringify({
           ...payload,
           title: payload.title || "Untitled",
@@ -352,6 +376,8 @@ export function PostEditorClient({
   }
 
   async function uploadMediaToEditor(file: File) {
+    if (uploadingRef.current) return;
+    uploadingRef.current = true;
     setUploading(true);
     setNotice(null);
     try {
@@ -374,11 +400,14 @@ export function PostEditorClient({
         text: getApiErrorMessage(err, "媒体上传失败"),
       });
     } finally {
+      uploadingRef.current = false;
       setUploading(false);
     }
   }
 
   async function uploadCoverImage(file: File) {
+    if (uploadingRef.current) return;
+    uploadingRef.current = true;
     setUploading(true);
     setNotice(null);
     try {
@@ -394,6 +423,7 @@ export function PostEditorClient({
         text: getApiErrorMessage(err, "封面上传失败"),
       });
     } finally {
+      uploadingRef.current = false;
       setUploading(false);
     }
   }
@@ -436,6 +466,7 @@ export function PostEditorClient({
     tags: string[];
     status: PostStatus;
     isPinned: boolean;
+    publishedAt?: string | null;
     scheduledAt: string | null;
   }) {
     setKind(fields.kind);
@@ -449,6 +480,9 @@ export function PostEditorClient({
     setTagsText(fields.tags.join(", "));
     setStatus(fields.status);
     setIsPinned(fields.isPinned);
+    if (fields.publishedAt !== undefined) {
+      setPublishedAt(fields.publishedAt);
+    }
     setScheduledAt(toDatetimeLocalValue(fields.scheduledAt));
   }
 
@@ -691,7 +725,7 @@ export function PostEditorClient({
         />
 
         <span className="admin-help admin-num" style={{ marginLeft: "auto" }}>
-          {metrics.wordCount.toLocaleString()} 字 · 约 {metrics.readingTime} 分钟
+          {metrics.wordCount.toLocaleString("zh-CN")} 字 · 约 {metrics.readingTime} 分钟
         </span>
       </div>
 

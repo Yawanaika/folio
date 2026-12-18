@@ -20,6 +20,10 @@ export default async function AdminAlbumDetailPage({
   }
 
   return (
-    <AlbumDetailClient initialAlbum={data.album} initialPhotos={data.photos} />
+    <AlbumDetailClient
+      key={data.album.id}
+      initialAlbum={data.album}
+      initialPhotos={data.photos}
+    />
   );
 }

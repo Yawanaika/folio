@@ -1,6 +1,7 @@
 "use client";
 
 import { KeyRound, Save, Trash2 } from "lucide-react";
+import { formatDateTime as formatAdminDateTime } from "@/lib/admin-api";
 import {
   ANIME_MEDIA_TYPES,
   ANIME_MEDIA_TYPE_LABELS,
@@ -15,9 +16,7 @@ import {
 
 function formatDateTime(iso: string | null): string {
   if (!iso) return "尚未同步";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("zh-CN", { hour12: false });
+  return formatAdminDateTime(iso);
 }
 
 export function AnimeSyncTab({

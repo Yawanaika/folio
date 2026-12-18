@@ -79,33 +79,33 @@ export function AnalyticsAdminClient({
         <div className="admin-stat-card">
           <div className="admin-stat-label">累计有效访问 (PV)</div>
           <div className="admin-stat-value">
-            {summary.totalViews.toLocaleString()}
+            {summary.totalViews.toLocaleString("zh-CN")}
           </div>
           <div className="admin-stat-hint">
-            近 {summary.days} 天 {summary.rangeViews.toLocaleString()} PV
+            近 {summary.days} 天 {summary.rangeViews.toLocaleString("zh-CN")} PV
           </div>
         </div>
         <div className="admin-stat-card">
           <div className="admin-stat-label">累计独立访客 (UV)</div>
           <div className="admin-stat-value">
-            {summary.totalVisitors.toLocaleString()}
+            {summary.totalVisitors.toLocaleString("zh-CN")}
           </div>
           <div className="admin-stat-hint">
-            近 {summary.days} 天 {summary.rangeVisitors.toLocaleString()} UV
+            近 {summary.days} 天 {summary.rangeVisitors.toLocaleString("zh-CN")} UV
           </div>
         </div>
         <div className="admin-stat-card">
           <div className="admin-stat-label">今日访问 (PV / UV)</div>
           <div className="admin-stat-value">
-            {summary.todayViews.toLocaleString()} /{" "}
-            {summary.todayVisitors.toLocaleString()}
+            {summary.todayViews.toLocaleString("zh-CN")} /{" "}
+            {summary.todayVisitors.toLocaleString("zh-CN")}
           </div>
           <div className="admin-stat-hint">按路径与日访客去重统计</div>
         </div>
         <div className="admin-stat-card">
           <div className="admin-stat-label">近 {summary.days} 天总命中</div>
           <div className="admin-stat-value">
-            {summary.rangeHits.toLocaleString()}
+            {summary.rangeHits.toLocaleString("zh-CN")}
           </div>
           <div className="admin-stat-hint">含同日重复刷新页面的请求</div>
         </div>

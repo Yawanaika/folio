@@ -250,7 +250,12 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
           deleteRemote: action === "delete" ? deleteRemote : false,
         },
       );
-      await loadPage(page);
+      const nextPage =
+        action === "delete" && res.affected >= data.items.length && page > 1
+          ? page - 1
+          : page;
+      setPage(nextPage);
+      await loadPage(nextPage);
       if (action === "blur") {
         setNotice({
           type: "ok",
@@ -303,7 +308,9 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
       const res = await adminApi.delete<{ id: number; remoteDeleted: boolean }>(
         `/api/admin/media/${item.id}${suffix}`,
       );
-      await loadPage(page);
+      const nextPage = data.items.length <= 1 && page > 1 ? page - 1 : page;
+      setPage(nextPage);
+      await loadPage(nextPage);
       setNotice({
         type: "ok",
         text: res.remoteDeleted

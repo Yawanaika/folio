@@ -85,7 +85,9 @@ export function PostsTableClient({
     setError(null);
     try {
       await adminApi.delete(`/api/admin/posts/${id}`);
-      await loadPosts({ page, kind, status, q });
+      const nextPage = data.items.length <= 1 && page > 1 ? page - 1 : page;
+      setPage(nextPage);
+      await loadPosts({ page: nextPage, kind, status, q });
     } catch (err) {
       setError(getApiErrorMessage(err, "删除失败"));
     } finally {
@@ -218,7 +220,9 @@ export function PostsTableClient({
                           className="admin-mono"
                           style={{ fontSize: 11, color: "var(--ink-muted)" }}
                         >
-                          /{item.kind === "note" ? "notes" : "posts"}/{item.slug}
+                          {item.kind === "page"
+                            ? `/${item.slug}`
+                            : `/${item.kind === "note" ? "notes" : "posts"}/${item.slug}`}
                         </div>
                       </td>
                       <td className="admin-nowrap">
@@ -252,7 +256,7 @@ export function PostsTableClient({
                         <span className={st.cls}>{st.label}</span>
                       </td>
                       <td className="admin-num">
-                        {item.wordCount.toLocaleString()}
+                        {item.wordCount.toLocaleString("zh-CN")}
                       </td>
                       <td className="admin-num">
                         {item.views} / {item.likes}
