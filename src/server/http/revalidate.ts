@@ -16,6 +16,7 @@ export function revalidateContent(slug?: string): void {
   safeRevalidatePath("/archive");
   safeRevalidatePath("/search");
   safeRevalidatePath("/rss.xml");
+  safeRevalidatePath("/feed.json");
   safeRevalidatePath("/sitemap.xml");
   if (slug) {
     safeRevalidatePath(`/posts/${slug}`);
@@ -35,6 +36,7 @@ export function revalidateTaxonomy(): void {
 export function revalidateSiteSettings(): void {
   safeRevalidatePath("/", "layout");
   safeRevalidatePath("/rss.xml");
+  safeRevalidatePath("/feed.json");
 }
 
 export function revalidatePhotos(): void {
@@ -99,4 +101,5 @@ export function revalidateMediaProtection(): void {
   safeRevalidatePath("/memos");
   safeRevalidatePath("/photos");
   safeRevalidatePath("/rss.xml");
+  safeRevalidatePath("/feed.json");
 }

@@ -126,6 +126,12 @@ export function CommentSection({
 
   const [content, setContent] = useState("");
   const [honeypot, setHoneypot] = useState("");
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string>(
+    initialData?.turnstileSiteKey ?? "",
+  );
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const turnstileBoxRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
   const [replyTo, setReplyTo] = useState<{ id: number; name: string } | null>(
     null,
   );
@@ -175,6 +181,9 @@ export function CommentSection({
       const data = (await res.json()) as CommentListResult;
       setItems(data.items ?? []);
       setTotal(data.total ?? 0);
+      if (data.turnstileSiteKey !== undefined) {
+        setTurnstileSiteKey(data.turnstileSiteKey);
+      }
       onCountChangeRef.current?.(data.total ?? 0);
     } catch {
       // Preserve currently rendered comments on transient refresh failure
@@ -199,6 +208,9 @@ export function CommentSection({
         if (data) {
           setItems(data.items ?? []);
           setTotal(data.total ?? 0);
+          if (data.turnstileSiteKey !== undefined) {
+            setTurnstileSiteKey(data.turnstileSiteKey);
+          }
           onCountChangeRef.current?.(data.total ?? 0);
         }
         setLoading(false);
@@ -254,6 +266,7 @@ export function CommentSection({
               }),
           content: content.trim(),
           honeypot,
+          ...(turnstileToken ? { turnstileToken } : {}),
         }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -267,6 +280,14 @@ export function CommentSection({
           text: data?.error?.message || "提交失败，请稍后重试",
         });
         return;
+      }
+
+      if (turnstileWidgetIdRef.current) {
+        const win = window as unknown as {
+          turnstile?: { reset?: (id: string) => void };
+        };
+        win.turnstile?.reset?.(turnstileWidgetIdRef.current);
+        setTurnstileToken("");
       }
 
       if (!isSignedIn) {
@@ -307,6 +328,65 @@ export function CommentSection({
       setSubmitting(false);
     }
   }
+
+  useEffect(() => {
+    if (!turnstileSiteKey || adminUser || !turnstileBoxRef.current) return;
+    let cancelled = false;
+    const renderWidget = () => {
+      if (cancelled || !turnstileBoxRef.current) return;
+      const win = window as unknown as {
+        turnstile?: {
+          render: (
+            el: HTMLElement,
+            opts: {
+              sitekey: string;
+              callback: (token: string) => void;
+              "expired-callback": () => void;
+            },
+          ) => string;
+          remove?: (id: string) => void;
+        };
+      };
+      if (!win.turnstile) return;
+      if (turnstileWidgetIdRef.current) {
+        win.turnstile.remove?.(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+      turnstileWidgetIdRef.current = win.turnstile.render(
+        turnstileBoxRef.current,
+        {
+          sitekey: turnstileSiteKey,
+          callback: (token: string) => setTurnstileToken(token),
+          "expired-callback": () => setTurnstileToken(""),
+        },
+      );
+    };
+
+    const existingScript = document.getElementById("folio-turnstile-script");
+    if (existingScript) {
+      renderWidget();
+    } else {
+      const script = document.createElement("script");
+      script.id = "folio-turnstile-script";
+      script.src =
+        "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      script.async = true;
+      script.defer = true;
+      script.onload = renderWidget;
+      document.head.appendChild(script);
+    }
+
+    return () => {
+      cancelled = true;
+      const win = window as unknown as {
+        turnstile?: { remove?: (id: string) => void };
+      };
+      if (turnstileWidgetIdRef.current) {
+        win.turnstile?.remove?.(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, [turnstileSiteKey, adminUser]);
 
   function renderProviderLoginButtons(compactStyle = false) {
     const returnTo = currentReturnTo();
@@ -613,6 +693,14 @@ export function CommentSection({
             onChange={(e) => setContent(e.target.value)}
             aria-label="评论内容"
           />
+
+          {turnstileSiteKey && !adminUser ? (
+            <div
+              ref={turnstileBoxRef}
+              style={{ marginTop: 8, marginBottom: 4 }}
+              aria-label="人机验证"
+            />
+          ) : null}
 
           <div className="comment-form-footer">
             <span className="comment-form-hint">

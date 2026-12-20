@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { renderMarkdownWithToc } from "@/server/markdown";
+import { getPublicSiteUrl } from "@/server/env";
+import { renderMarkdownWithTocCached } from "@/server/markdown";
 import { getPostsService, postSlugSchema } from "@/server/modules/posts";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
   loadSafePublicSettings,
+  toAbsoluteSiteUrl,
 } from "@/server/modules/settings";
 import { ArticleReader } from "../../_components/ArticleReader";
+import { JsonLd } from "../../_components/JsonLd";
 import { postHref } from "../../_components/format";
 
 export const dynamic = "force-dynamic";
@@ -61,10 +64,60 @@ export default async function NoteDetailPage({
   }
 
   const linkKinds = new Map(note.outboundLinks.map((l) => [l.slug, l.kind]));
-  const { html, toc } = await renderMarkdownWithToc(
+  const linkKey = note.outboundLinks.map((l) => `${l.slug}:${l.kind}`).join(",");
+  const { html, toc } = await renderMarkdownWithTocCached(
+    `note:${note.id}:${note.updatedAt}:${linkKey}`,
     note.content,
     (targetSlug) => postHref(linkKinds.get(targetSlug) ?? "post", targetSlug),
   );
 
-  return <ArticleReader post={note} html={html} toc={toc} />;
+  const settings = loadSafePublicSettings();
+  const siteUrl = getPublicSiteUrl();
+  const pageUrl = `${siteUrl}/notes/${encodeURIComponent(note.slug)}`;
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BlogPosting",
+        headline: note.title,
+        description: note.summary || extractPlainExcerpt(note.content),
+        url: pageUrl,
+        datePublished: note.publishedAt ?? note.createdAt,
+        dateModified: note.updatedAt,
+        wordCount: note.wordCount,
+        inLanguage: settings.language || "zh-CN",
+        author: {
+          "@type": "Person",
+          name: settings.author || settings.title,
+          url: siteUrl,
+        },
+        ...(note.cover
+          ? { image: toAbsoluteSiteUrl(note.cover, siteUrl) }
+          : {}),
+        ...(note.tags.length > 0
+          ? { keywords: note.tags.map((t) => t.name).join(", ") }
+          : {}),
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "首页", item: siteUrl },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: "笔记",
+            item: `${siteUrl}/notes`,
+          },
+          { "@type": "ListItem", position: 3, name: note.title, item: pageUrl },
+        ],
+      },
+    ],
+  };
+
+  return (
+    <>
+      <JsonLd data={jsonLd} />
+      <ArticleReader post={note} html={html} toc={toc} />
+    </>
+  );
 }

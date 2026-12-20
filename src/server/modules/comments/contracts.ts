@@ -58,6 +58,7 @@ export const createCommentInput = z.object({
     .min(1, "评论内容不能为空")
     .max(2000, "评论内容不能超过 2000 字"),
   honeypot: z.string().max(200).optional().default(""),
+  turnstileToken: z.string().trim().max(2048).optional(),
 });
 
 export const adminReplyCommentInput = z.object({
@@ -69,10 +70,63 @@ export const updateCommentStatusInput = z.object({
   status: commentStatusSchema,
 });
 
+export const batchCommentActionInput = z.discriminatedUnion("action", [
+  z.object({
+    action: z.enum(["approve", "pending", "spam", "delete"]),
+    ids: z
+      .array(z.coerce.number().int().positive())
+      .min(1, "请至少选择一条评论")
+      .max(200, "单次批量操作最多支持 200 条"),
+  }),
+  z.object({
+    action: z.literal("purge_spam"),
+  }),
+]);
+
 export const commentModerationSettingsSchema = z.object({
   requireApproval: z.boolean().default(false),
   allowGuestComments: z.boolean().default(true),
+  blockedKeywords: z
+    .array(z.string().trim().min(1).max(60))
+    .max(200)
+    .default([]),
+  maxLinks: z.coerce.number().int().min(0).max(20).default(3),
+  turnstileEnabled: z.boolean().default(false),
+  turnstileSiteKey: z.string().trim().max(200).default(""),
 });
+
+export const updateCommentNotificationConfigInput = z.object({
+  emailEnabled: z.boolean().default(false),
+  emailProvider: z.enum(["resend", "webhook"]).default("resend"),
+  emailEndpoint: z.string().trim().max(400).default(""),
+  emailApiKey: z.string().trim().max(256).optional(),
+  emailFrom: z.string().trim().max(160).default(""),
+  emailFromName: z.string().trim().max(80).default(""),
+  emailReplyTo: z.string().trim().max(160).default(""),
+  turnstileSecretKey: z.string().trim().max(256).optional(),
+  clearTurnstileSecret: z.boolean().optional(),
+});
+
+export type BatchCommentActionInput = z.infer<typeof batchCommentActionInput>;
+export type UpdateCommentNotificationConfigInput = z.infer<
+  typeof updateCommentNotificationConfigInput
+>;
+
+export interface CommentNotificationConfigView {
+  emailEnabled: boolean;
+  emailProvider: "resend" | "webhook";
+  emailEndpoint: string;
+  emailApiKeyConfigured: boolean;
+  emailFrom: string;
+  emailFromName: string;
+  emailReplyTo: string;
+  turnstileSecretConfigured: boolean;
+}
+
+export interface BatchCommentResult {
+  action: string;
+  affected: number;
+}
 
 export type CreateCommentInput = z.infer<typeof createCommentInput>;
 export type CommentModerationSettings = z.infer<
@@ -160,6 +214,7 @@ export interface AdminCommentDto {
 export interface CommentListResult {
   items: PublicCommentDto[];
   total: number;
+  turnstileSiteKey?: string;
 }
 
 export interface AdminCommentListResult {

@@ -50,7 +50,7 @@ describe("GET /api/auth/github/callback", () => {
     const { GET } = await import("./route");
     const response = await GET(
       new Request(
-        "https://blog.yawanaika.com/api/auth/github/callback?code=gh-code&state=nonce-123",
+        "https://blog.example.com/api/auth/github/callback?code=gh-code&state=nonce-123",
         {
           headers: {
             cookie: `${OAUTH_STATE_COOKIE}=${encodeURIComponent(stateToken)}`,

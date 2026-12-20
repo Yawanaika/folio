@@ -42,7 +42,7 @@ interface MediaClientProps {
   imagebed: ImagebedSettingsView;
 }
 
-type MediaFilterKey = "all" | "image" | "video" | "blurred";
+type MediaFilterKey = "all" | "image" | "video" | "blurred" | "orphans";
 
 export function MediaClient({ initialData, imagebed }: MediaClientProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -91,6 +91,34 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
     nextQuery: string = activeQuery,
   ) {
     const reqId = ++pageReqIdRef.current;
+    if (nextFilter === "orphans") {
+      try {
+        const res = await adminApi.get<{ total: number; items: MediaDto[] }>(
+          "/api/admin/media/orphans",
+        );
+        if (reqId === pageReqIdRef.current) {
+          setData({
+            items: res.items,
+            total: res.total,
+            page: 1,
+            size: Math.max(24, res.total),
+            totalPages: 1,
+          });
+          setPage(1);
+          setFilterKey("orphans");
+          setSelectedIds(new Set());
+        }
+      } catch (err) {
+        if (reqId === pageReqIdRef.current) {
+          setNotice({
+            type: "error",
+            text: getApiErrorMessage(err, "检测未引用媒体失败"),
+          });
+        }
+      }
+      return;
+    }
+
     const qs = new URLSearchParams({
       page: String(targetPage),
       size: "24",
@@ -273,9 +301,42 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
         });
       }
     } catch (err) {
+      const msg = getApiErrorMessage(err, "批量操作失败");
+      if (
+        action === "delete" &&
+        msg.includes("引用") &&
+        window.confirm(`${msg}\n\n是否忽略引用警告并强制删除？`)
+      ) {
+        try {
+          const res = await adminApi.post<MediaBatchResult>(
+            "/api/admin/media/batch",
+            {
+              ids,
+              action: "delete",
+              deleteRemote,
+              force: true,
+            },
+          );
+          const nextPage =
+            res.affected >= data.items.length && page > 1 ? page - 1 : page;
+          setPage(nextPage);
+          await loadPage(nextPage);
+          setNotice({
+            type: "ok",
+            text: `已强制删除 ${res.affected} 项记录${res.remoteDeleted > 0 ? `，同步清理远端 ${res.remoteDeleted} 项` : ""}`,
+          });
+          return;
+        } catch (forceErr) {
+          setNotice({
+            type: "error",
+            text: getApiErrorMessage(forceErr, "强制批量删除失败"),
+          });
+          return;
+        }
+      }
       setNotice({
         type: "error",
-        text: getApiErrorMessage(err, "批量操作失败"),
+        text: msg,
       });
     } finally {
       setBatchBusy(false);
@@ -318,9 +379,37 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
           : "已删除本地媒体记录",
       });
     } catch (err) {
+      const msg = getApiErrorMessage(err, "删除失败");
+      if (
+        msg.includes("引用") &&
+        window.confirm(`${msg}\n\n确认忽略引用并强制删除？`)
+      ) {
+        try {
+          const suffix = deleteRemote ? "?deleteRemote=1&force=1" : "?force=1";
+          const res = await adminApi.delete<{ id: number; remoteDeleted: boolean }>(
+            `/api/admin/media/${item.id}${suffix}`,
+          );
+          const nextPage = data.items.length <= 1 && page > 1 ? page - 1 : page;
+          setPage(nextPage);
+          await loadPage(nextPage);
+          setNotice({
+            type: "ok",
+            text: res.remoteDeleted
+              ? "已强制删除本地记录与图床远端文件"
+              : "已强制删除本地媒体记录",
+          });
+          return;
+        } catch (forceErr) {
+          setNotice({
+            type: "error",
+            text: getApiErrorMessage(forceErr, "强制删除失败"),
+          });
+          return;
+        }
+      }
       setNotice({
         type: "error",
-        text: getApiErrorMessage(err, "删除失败"),
+        text: msg,
       });
     }
   }
@@ -509,13 +598,41 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
               { key: "image", label: "仅图片" },
               { key: "video", label: "仅视频" },
               { key: "blurred", label: "已模糊保护" },
+              { key: "orphans", label: "未引用孤儿" },
             ] as const
           ).map((tab) => (
             <button
               key={tab.key}
               type="button"
               className={`admin-btn admin-btn-sm${filterKey === tab.key ? " admin-btn-primary" : ""}`}
-              onClick={() => void loadPage(1, tab.key, activeQuery)}
+              onClick={() => {
+                if (tab.key === "orphans") {
+                  setFilterKey("orphans");
+                  setSelectedIds(new Set());
+                  void adminApi
+                    .get<{ total: number; items: MediaDto[] }>(
+                      "/api/admin/media/orphans",
+                    )
+                    .then((res) => {
+                      setData({
+                        items: res.items,
+                        total: res.total,
+                        page: 1,
+                        size: Math.max(24, res.total),
+                        totalPages: 1,
+                      });
+                      setPage(1);
+                    })
+                    .catch((err) => {
+                      setNotice({
+                        type: "error",
+                        text: getApiErrorMessage(err, "检测未引用媒体失败"),
+                      });
+                    });
+                } else {
+                  void loadPage(1, tab.key, activeQuery);
+                }
+              }}
             >
               {tab.label}
             </button>

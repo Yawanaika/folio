@@ -253,6 +253,48 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
       });
     });
 
+    // 3. Heading anchor click-to-copy link
+    const headings = proseEl.querySelectorAll<HTMLElement>("h2[id], h3[id], h4[id]");
+    headings.forEach((heading) => {
+      if (heading.dataset.folioAnchor === "1") return;
+      const id = heading.id;
+      if (!id) return;
+      heading.dataset.folioAnchor = "1";
+
+      const anchorBtn = document.createElement("button");
+      anchorBtn.type = "button";
+      anchorBtn.className = "prose-heading-anchor";
+      anchorBtn.setAttribute("aria-label", "复制章节锚点链接");
+      anchorBtn.title = "复制章节链接";
+      anchorBtn.textContent = "#";
+
+      let resetTimer: number | null = null;
+      const onAnchorClick = () => {
+        const shareUrl = `${window.location.origin}${window.location.pathname}#${encodeURIComponent(id)}`;
+        void copyTextToClipboard(shareUrl).then((ok) => {
+          if (!ok) return;
+          anchorBtn.textContent = "✓";
+          anchorBtn.classList.add("copied");
+          if (resetTimer) window.clearTimeout(resetTimer);
+          resetTimer = window.setTimeout(() => {
+            anchorBtn.textContent = "#";
+            anchorBtn.classList.remove("copied");
+            resetTimer = null;
+          }, 1400);
+        });
+      };
+
+      anchorBtn.addEventListener("click", onAnchorClick);
+      heading.appendChild(anchorBtn);
+
+      cleanups.push(() => {
+        if (resetTimer) window.clearTimeout(resetTimer);
+        anchorBtn.removeEventListener("click", onAnchorClick);
+        anchorBtn.remove();
+        delete heading.dataset.folioAnchor;
+      });
+    });
+
     return () => {
       for (const fn of cleanups) {
         fn();

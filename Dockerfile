@@ -29,8 +29,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build && rm -rf /app/.next/cache
 
 FROM base AS runner
+ARG FOLIO_VERSION=0.1.0
+ARG FOLIO_GIT_SHA=""
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV FOLIO_VERSION=$FOLIO_VERSION
+ENV FOLIO_GIT_SHA=$FOLIO_GIT_SHA
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 ENV DATABASE_PATH=/data/folio.db
@@ -41,6 +45,7 @@ COPY --from=builder --chown=node:node /app/.next ./.next
 COPY --from=builder --chown=node:node /app/package.json ./package.json
 COPY --from=builder --chown=node:node /app/next.config.mjs ./next.config.mjs
 COPY --from=builder --chown=node:node /app/src/server/db ./src/server/db
+COPY --from=builder --chown=node:node /app/src/server/storage ./src/server/storage
 COPY --from=builder --chown=node:node /app/src/server/auth/password.ts ./src/server/auth/password.ts
 COPY --from=builder --chown=node:node /app/scripts ./scripts
 COPY --chown=node:node docker-entrypoint.sh ./docker-entrypoint.sh

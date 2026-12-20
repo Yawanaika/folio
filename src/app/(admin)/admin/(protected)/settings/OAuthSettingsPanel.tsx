@@ -54,7 +54,7 @@ const PROVIDER_HINTS: Record<
     idPlaceholder: "my_folio_bot",
     secretLabel: "Bot Token",
     secretPlaceholder: "123456789:AAH...",
-    guide: "在 @BotFather 执行 /setdomain 绑定本站域名（如 blog.yawanaika.com）",
+    guide: "在 @BotFather 执行 /setdomain 绑定本站域名（如 blog.example.com）",
   },
   linuxdo: {
     idLabel: "Client ID",

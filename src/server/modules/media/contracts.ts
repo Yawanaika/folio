@@ -30,6 +30,7 @@ export const batchMediaInput = z.object({
     .max(200, "单次批量操作最多支持 200 项"),
   action: z.enum(["blur", "unblur", "delete"]),
   deleteRemote: z.boolean().default(false),
+  force: z.boolean().default(false),
 });
 
 export type UpdateMediaInput = z.infer<typeof updateMediaInput>;

@@ -44,8 +44,14 @@ export async function DELETE(
       const deleteRemote =
         url.searchParams.get("deleteRemote") === "1" ||
         url.searchParams.get("deleteRemote") === "true";
+      const force =
+        url.searchParams.get("force") === "1" ||
+        url.searchParams.get("force") === "true";
 
-      const result = await getMediaService().delete(id, { deleteRemote });
+      const result = await getMediaService().delete(id, {
+        deleteRemote,
+        force,
+      });
       revalidateMediaProtection();
       return result;
     },

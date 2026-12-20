@@ -42,6 +42,33 @@ export function CommentsAdminClient({
   );
   const [statusFilter, setStatusFilter] = useState<"" | CommentStatus>("");
   const [targetFilter, setTargetFilter] = useState<"" | CommentTargetType>("");
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [blockedKeywordsText, setBlockedKeywordsText] = useState(
+    (initialData.settings.blockedKeywords ?? []).join("\n"),
+  );
+  const [maxLinks, setMaxLinks] = useState(
+    String(initialData.settings.maxLinks ?? 3),
+  );
+  const [turnstileEnabled, setTurnstileEnabled] = useState(
+    Boolean(initialData.settings.turnstileEnabled),
+  );
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState(
+    initialData.settings.turnstileSiteKey ?? "",
+  );
+  const [turnstileSecretKey, setTurnstileSecretKey] = useState("");
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [emailProvider, setEmailProvider] = useState<"resend" | "webhook">(
+    "resend",
+  );
+  const [emailEndpoint, setEmailEndpoint] = useState("");
+  const [emailApiKey, setEmailApiKey] = useState("");
+  const [emailFrom, setEmailFrom] = useState("");
+  const [emailFromName, setEmailFromName] = useState("");
+  const [emailReplyTo, setEmailReplyTo] = useState("");
+  const [notifLoaded, setNotifLoaded] = useState(false);
+  const [savingAdvanced, setSavingAdvanced] = useState(false);
   const [replyingId, setReplyingId] = useState<number | null>(null);
   const [replyContent, setReplyContent] = useState("");
   const [replyBusy, setReplyBusy] = useState(false);
@@ -83,7 +110,17 @@ export function CommentsAdminClient({
   }) {
     setNotice(null);
     try {
-      await adminApi.put("/api/admin/comments/settings", next);
+      const blockedKeywords = blockedKeywordsText
+        .split(/[\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await adminApi.put("/api/admin/comments/settings", {
+        ...next,
+        blockedKeywords,
+        maxLinks: Number.parseInt(maxLinks, 10) || 0,
+        turnstileEnabled,
+        turnstileSiteKey: turnstileSiteKey.trim(),
+      });
       setRequireApproval(next.requireApproval);
       setAllowGuestComments(next.allowGuestComments);
       setNotice({
@@ -148,6 +185,136 @@ export function CommentsAdminClient({
       });
     } finally {
       setReplyBusy(false);
+    }
+  }
+
+  function toggleSelect(id: number) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    if (selectedIds.size === items.length && items.length > 0) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(items.map((item) => item.id)));
+    }
+  }
+
+  async function onBatchAction(
+    action: "approve" | "spam" | "delete" | "purge_spam",
+  ) {
+    if (batchBusy) return;
+    const ids = Array.from(selectedIds);
+    if (action !== "purge_spam" && ids.length === 0) return;
+
+    if (action === "delete" && !window.confirm(`确认批量删除选中的 ${ids.length} 条评论？`)) {
+      return;
+    }
+    if (action === "purge_spam" && !window.confirm("确认永久清空全部垃圾评论？此操作不可撤销。")) {
+      return;
+    }
+
+    setBatchBusy(true);
+    setNotice(null);
+    try {
+      const payload =
+        action === "purge_spam" ? { action } : { action, ids };
+      const res = await adminApi.post<{ affected: number }>(
+        "/api/admin/comments/batch",
+        payload,
+      );
+      setSelectedIds(new Set());
+      await refresh();
+      setNotice({
+        type: "ok",
+        text:
+          action === "purge_spam"
+            ? `已清空 ${res.affected} 条垃圾评论`
+            : `批量操作完成，共处理 ${res.affected} 条评论`,
+      });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "批量操作失败"),
+      });
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function toggleAdvancedPanel() {
+    const next = !advancedOpen;
+    setAdvancedOpen(next);
+    if (next && !notifLoaded) {
+      try {
+        const cfg = await adminApi.get<{
+          emailEnabled: boolean;
+          emailProvider: "resend" | "webhook";
+          emailEndpoint: string;
+          emailFrom: string;
+          emailFromName: string;
+          emailReplyTo: string;
+        }>("/api/admin/comments/notifications");
+        setEmailEnabled(cfg.emailEnabled);
+        setEmailProvider(cfg.emailProvider);
+        setEmailEndpoint(cfg.emailEndpoint);
+        setEmailFrom(cfg.emailFrom);
+        setEmailFromName(cfg.emailFromName);
+        setEmailReplyTo(cfg.emailReplyTo);
+        setNotifLoaded(true);
+      } catch {
+        // Ignore if session doesn't have cookie privilege
+      }
+    }
+  }
+
+  async function onSaveAdvanced(e: SubmitEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setSavingAdvanced(true);
+    setNotice(null);
+    try {
+      const blockedKeywords = blockedKeywordsText
+        .split(/[\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      await adminApi.put("/api/admin/comments/settings", {
+        requireApproval,
+        allowGuestComments,
+        blockedKeywords,
+        maxLinks: Number.parseInt(maxLinks, 10) || 0,
+        turnstileEnabled,
+        turnstileSiteKey: turnstileSiteKey.trim(),
+      });
+
+      await adminApi.put("/api/admin/comments/notifications", {
+        emailEnabled,
+        emailProvider,
+        emailEndpoint: emailEndpoint.trim(),
+        ...(emailApiKey.trim() ? { emailApiKey: emailApiKey.trim() } : {}),
+        emailFrom: emailFrom.trim(),
+        emailFromName: emailFromName.trim(),
+        emailReplyTo: emailReplyTo.trim(),
+        ...(turnstileSecretKey.trim()
+          ? { turnstileSecretKey: turnstileSecretKey.trim() }
+          : {}),
+      });
+
+      setEmailApiKey("");
+      setTurnstileSecretKey("");
+      setNotice({ type: "ok", text: "反垃圾策略与回复邮件通知配置已保存" });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "保存高级评论设置失败"),
+      });
+    } finally {
+      setSavingAdvanced(false);
     }
   }
 
@@ -229,10 +396,211 @@ export function CommentsAdminClient({
           <option value="memo">碎碎念</option>
           <option value="photo">照片墙</option>
         </select>
+
+        <button
+          type="button"
+          className="admin-btn admin-btn-sm"
+          onClick={() => void toggleAdvancedPanel()}
+        >
+          {advancedOpen ? "收起反垃圾与邮件通知设置" : "反垃圾与邮件回复通知"}
+        </button>
+
+        <button
+          type="button"
+          className="admin-btn admin-btn-sm admin-btn-danger"
+          disabled={batchBusy}
+          onClick={() => void onBatchAction("purge_spam")}
+        >
+          一键清空垃圾评论
+        </button>
+
+        {selectedIds.size > 0 ? (
+          <div style={{ display: "inline-flex", gap: 6, marginLeft: "auto", flexWrap: "wrap" }}>
+            <span className="admin-help" style={{ alignSelf: "center" }}>
+              已选 {selectedIds.size} 条
+            </span>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              disabled={batchBusy}
+              onClick={() => void onBatchAction("approve")}
+            >
+              批量通过
+            </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              disabled={batchBusy}
+              onClick={() => void onBatchAction("spam")}
+            >
+              批量标垃圾
+            </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm admin-btn-danger"
+              disabled={batchBusy}
+              onClick={() => void onBatchAction("delete")}
+            >
+              批量删除
+            </button>
+          </div>
+        ) : null}
       </div>
 
+      {advancedOpen ? (
+        <section className="admin-card" style={{ marginBottom: 16 }}>
+          <h2 className="admin-card-title">反垃圾策略、Turnstile 与回复邮件通知</h2>
+          <form
+            onSubmit={onSaveAdvanced}
+            style={{ display: "flex", flexDirection: "column", gap: 12 }}
+          >
+            <div className="admin-grid-2">
+              <div className="admin-field">
+                <label className="admin-label">敏感词黑名单（每行或逗号分隔，命中自动标垃圾）</label>
+                <textarea
+                  className="admin-textarea"
+                  rows={3}
+                  value={blockedKeywordsText}
+                  onChange={(e) => setBlockedKeywordsText(e.target.value)}
+                  placeholder="例如：博彩&#10;代开发票"
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">单条评论允许的最大外链数（0=不限，超限自动待审）</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={20}
+                  className="admin-input"
+                  value={maxLinks}
+                  onChange={(e) => setMaxLinks(e.target.value)}
+                />
+                <label className="admin-checkbox" style={{ marginTop: 10 }}>
+                  <input
+                    type="checkbox"
+                    checked={turnstileEnabled}
+                    onChange={(e) => setTurnstileEnabled(e.target.checked)}
+                  />
+                  <span>启用 Cloudflare Turnstile 人机验证</span>
+                </label>
+                {turnstileEnabled ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+                    <input
+                      className="admin-input"
+                      placeholder="Turnstile Site Key"
+                      value={turnstileSiteKey}
+                      onChange={(e) => setTurnstileSiteKey(e.target.value)}
+                    />
+                    <input
+                      type="password"
+                      className="admin-input"
+                      placeholder="Turnstile Secret Key（留空保持原密钥）"
+                      value={turnstileSecretKey}
+                      onChange={(e) => setTurnstileSecretKey(e.target.value)}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div style={{ borderTop: "1px solid var(--admin-border)", paddingTop: 12 }}>
+              <label className="admin-checkbox" style={{ marginBottom: 10 }}>
+                <input
+                  type="checkbox"
+                  checked={emailEnabled}
+                  onChange={(e) => setEmailEnabled(e.target.checked)}
+                />
+                <span>开启评论回复邮件通知（访客留有邮箱且未退订时发送）</span>
+              </label>
+              <div className="admin-grid-2">
+                <div className="admin-field">
+                  <label className="admin-label">发送通道</label>
+                  <select
+                    className="admin-select"
+                    value={emailProvider}
+                    onChange={(e) =>
+                      setEmailProvider(e.target.value as "resend" | "webhook")
+                    }
+                  >
+                    <option value="resend">Resend API（推荐）</option>
+                    <option value="webhook">自定义邮件网关 Webhook</option>
+                  </select>
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label">API Key / Bearer Token</label>
+                  <input
+                    type="password"
+                    className="admin-input"
+                    value={emailApiKey}
+                    onChange={(e) => setEmailApiKey(e.target.value)}
+                    placeholder="留空保持现有密钥"
+                  />
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label">发件人邮箱</label>
+                  <input
+                    className="admin-input"
+                    value={emailFrom}
+                    onChange={(e) => setEmailFrom(e.target.value)}
+                    placeholder="noreply@example.com"
+                  />
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label">发件人名称（选填）</label>
+                  <input
+                    className="admin-input"
+                    value={emailFromName}
+                    onChange={(e) => setEmailFromName(e.target.value)}
+                    placeholder="Folio 书房"
+                  />
+                </div>
+                <div className="admin-field">
+                  <label className="admin-label">Reply-To（选填）</label>
+                  <input
+                    className="admin-input"
+                    value={emailReplyTo}
+                    onChange={(e) => setEmailReplyTo(e.target.value)}
+                    placeholder="owner@example.com"
+                  />
+                </div>
+                {emailProvider === "webhook" ? (
+                  <div className="admin-field">
+                    <label className="admin-label">自定义 Webhook URL</label>
+                    <input
+                      className="admin-input"
+                      value={emailEndpoint}
+                      onChange={(e) => setEmailEndpoint(e.target.value)}
+                      placeholder="https://mail-relay.example.com/send"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="admin-actions">
+              <button
+                type="submit"
+                className="admin-btn admin-btn-primary"
+                disabled={savingAdvanced}
+              >
+                {savingAdvanced ? "保存中…" : "保存高级策略与邮件设置"}
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
       <section className="admin-card">
-        <h2 className="admin-card-title">评论列表 ({items.length})</h2>
+        <h2 className="admin-card-title">
+          <label className="admin-checkbox" style={{ cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={items.length > 0 && selectedIds.size === items.length}
+              onChange={toggleSelectAll}
+            />
+            <span>评论列表 ({items.length})</span>
+          </label>
+        </h2>
         {items.length === 0 ? (
           <div className="admin-empty">当前筛选条件下暂无评论。</div>
         ) : (
@@ -243,6 +611,12 @@ export function CommentsAdminClient({
                 <div key={item.id} className="admin-comment-card">
                   <div className="admin-comment-head">
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <input
+                        type="checkbox"
+                        aria-label={`选择评论 #${item.id}`}
+                        checked={selectedIds.has(item.id)}
+                        onChange={() => toggleSelect(item.id)}
+                      />
                       <strong>{item.authorName}</strong>
                       {item.isAdmin ? (
                         <span className="admin-badge admin-badge-ok">博主</span>

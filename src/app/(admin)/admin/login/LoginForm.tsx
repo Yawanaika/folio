@@ -17,6 +17,8 @@ export function LoginForm({
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [totpCode, setTotpCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
 
@@ -39,13 +41,31 @@ export function LoginForm({
     setError(null);
     setSubmitting(true);
     try {
-      await adminApi.post("/api/auth/login", { username, password });
+      if (challengeToken) {
+        await adminApi.post("/api/auth/login", {
+          challengeToken,
+          totpCode: totpCode.trim(),
+        });
+        router.replace("/admin");
+        router.refresh();
+        return;
+      }
+
+      const res = await adminApi.post<{
+        requiresTotp?: boolean;
+        challengeToken?: string;
+      }>("/api/auth/login", { username, password });
+
+      if (res?.requiresTotp && res.challengeToken) {
+        setChallengeToken(res.challengeToken);
+        setTotpCode("");
+        return;
+      }
+
       router.replace("/admin");
       router.refresh();
     } catch (err) {
-      setError(
-        getApiErrorMessage(err, "登录失败，请稍后重试"),
-      );
+      setError(getApiErrorMessage(err, "登录失败，请稍后重试"));
     } finally {
       setSubmitting(false);
     }
@@ -66,46 +86,91 @@ export function LoginForm({
           </div>
         ) : null}
 
-        <div className="admin-field">
-          <label className="admin-label" htmlFor="admin-username">
-            用户名
-          </label>
-          <input
-            id="admin-username"
-            className="admin-input"
-            type="text"
-            autoComplete="username"
-            required
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="admin"
-          />
-        </div>
+        {challengeToken ? (
+          <>
+            <div className="admin-field">
+              <label className="admin-label" htmlFor="admin-totp">
+                两步验证码或一次性恢复码
+              </label>
+              <input
+                id="admin-totp"
+                className="admin-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                autoFocus
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                placeholder="6 位动态码或 XXXX-XXXX 恢复码"
+              />
+            </div>
 
-        <div className="admin-field">
-          <label className="admin-label" htmlFor="admin-password">
-            密码
-          </label>
-          <input
-            id="admin-password"
-            className="admin-input"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="••••••••••••"
-          />
-        </div>
+            <button
+              type="submit"
+              className="admin-btn admin-btn-primary"
+              disabled={submitting}
+              style={{ width: "100%", height: 38, marginTop: 4 }}
+            >
+              {submitting ? "验证中…" : "完成两步验证"}
+            </button>
+            <button
+              type="button"
+              className="admin-btn"
+              onClick={() => {
+                setChallengeToken(null);
+                setTotpCode("");
+                setError(null);
+              }}
+              style={{ width: "100%", height: 36 }}
+            >
+              返回密码输入
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="admin-field">
+              <label className="admin-label" htmlFor="admin-username">
+                用户名
+              </label>
+              <input
+                id="admin-username"
+                className="admin-input"
+                type="text"
+                autoComplete="username"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="admin"
+              />
+            </div>
 
-        <button
-          type="submit"
-          className="admin-btn admin-btn-primary"
-          disabled={submitting}
-          style={{ width: "100%", height: 38, marginTop: 4 }}
-        >
-          {submitting ? "登录中…" : "登录管理后台"}
-        </button>
+            <div className="admin-field">
+              <label className="admin-label" htmlFor="admin-password">
+                密码
+              </label>
+              <input
+                id="admin-password"
+                className="admin-input"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••••••"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="admin-btn admin-btn-primary"
+              disabled={submitting}
+              style={{ width: "100%", height: 38, marginTop: 4 }}
+            >
+              {submitting ? "登录中…" : "登录管理后台"}
+            </button>
+          </>
+        )}
       </form>
 
       {providers.length > 0 ? (

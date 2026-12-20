@@ -24,6 +24,10 @@ import {
 } from "@/server/storage/image";
 import { invalidateBlurredPreviewCache } from "./blur";
 import {
+  scanMediaReferences,
+  type MediaReferenceDto,
+} from "./references";
+import {
   batchMediaInput,
   syncMediaInput,
   updateMediaInput,
@@ -288,6 +292,25 @@ export function createMediaService(
       }
 
       // action === "delete"
+      if (!input.force) {
+        const refMap = scanMediaReferences(db, rows);
+        const referenced = rows.filter(
+          (row) => (refMap.get(row.id)?.length ?? 0) > 0,
+        );
+        if (referenced.length > 0) {
+          const sample = referenced
+            .slice(0, 3)
+            .map((row) => {
+              const refs = refMap.get(row.id) ?? [];
+              return `${row.remotePath}（被 ${refs[0]?.label ?? "站内内容"} 等 ${refs.length} 处引用）`;
+            })
+            .join("；");
+          throw errors.conflict(
+            `选中的 ${referenced.length} 项媒体正在被站内内容引用：${sample}。如需强制删除请再次确认。`,
+          );
+        }
+      }
+
       const config = input.deleteRemote ? imagebed.getRuntimeConfig() : null;
       let affected = 0;
       let remoteDeleted = 0;
@@ -457,12 +480,44 @@ export function createMediaService(
       return summary;
     },
 
+    getReferences(id: number): MediaReferenceDto[] {
+      const existing = db.select().from(media).where(eq(media.id, id)).get();
+      if (!existing) throw errors.notFound("媒体记录不存在");
+      return scanMediaReferences(db, [existing]).get(id) ?? [];
+    },
+
+    listOrphans(): MediaDto[] {
+      const allRows = db
+        .select()
+        .from(media)
+        .orderBy(desc(media.createdAt), desc(media.id))
+        .all();
+      const refMap = scanMediaReferences(db, allRows);
+      const rewriteUrl = createPublicMediaRewriter(db);
+      return allRows
+        .filter((row) => (refMap.get(row.id)?.length ?? 0) === 0)
+        .map((row) => toDto(row, rewriteUrl));
+    },
+
     async delete(
       id: number,
-      options: { deleteRemote?: boolean } = {},
+      options: { deleteRemote?: boolean; force?: boolean } = {},
     ): Promise<{ id: number; remoteDeleted: boolean }> {
       const existing = db.select().from(media).where(eq(media.id, id)).get();
       if (!existing) throw errors.notFound("媒体记录不存在");
+
+      if (!options.force) {
+        const refs = scanMediaReferences(db, [existing]).get(id) ?? [];
+        if (refs.length > 0) {
+          const labels = refs
+            .slice(0, 3)
+            .map((r) => r.label)
+            .join("、");
+          throw errors.conflict(
+            `该媒体正在被站内内容引用（共 ${refs.length} 处：${labels}），删除将导致断图。如需强制删除请确认。`,
+          );
+        }
+      }
 
       let remoteDeleted = false;
       if (options.deleteRemote && existing.storage === "imagebed") {

@@ -10,6 +10,8 @@ import {
   OAUTH_SESSION_TTL_SECONDS,
   OAUTH_STATE_JWT_AUDIENCE,
   OAUTH_STATE_TTL_SECONDS,
+  TOTP_CHALLENGE_JWT_AUDIENCE,
+  TOTP_CHALLENGE_TTL_SECONDS,
 } from "./constants";
 
 export interface AdminTokenClaims {
@@ -217,6 +219,63 @@ export async function verifyOAuthStateToken(
         typeof payload.codeVerifier === "string"
           ? payload.codeVerifier
           : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface TotpChallengeClaims {
+  sub: string;
+  username: string;
+  ver: number;
+  purpose: "totp_challenge";
+}
+
+export async function signTotpChallengeToken(payload: {
+  userId: number;
+  username: string;
+  tokenVersion: number;
+}): Promise<string> {
+  return new SignJWT({
+    username: payload.username,
+    ver: payload.tokenVersion,
+    purpose: "totp_challenge",
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer(ADMIN_JWT_ISSUER)
+    .setAudience(TOTP_CHALLENGE_JWT_AUDIENCE)
+    .setSubject(String(payload.userId))
+    .setIssuedAt()
+    .setExpirationTime(`${TOTP_CHALLENGE_TTL_SECONDS}s`)
+    .sign(getAuthSecret());
+}
+
+export async function verifyTotpChallengeToken(
+  token: string,
+): Promise<TotpChallengeClaims | null> {
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, getAuthSecret(), {
+      algorithms: ["HS256"],
+      issuer: ADMIN_JWT_ISSUER,
+      audience: TOTP_CHALLENGE_JWT_AUDIENCE,
+    });
+    if (
+      payload.purpose !== "totp_challenge" ||
+      typeof payload.sub !== "string" ||
+      typeof payload.username !== "string" ||
+      typeof payload.ver !== "number" ||
+      !Number.isSafeInteger(payload.ver) ||
+      payload.ver < 1
+    ) {
+      return null;
+    }
+    return {
+      sub: payload.sub,
+      username: payload.username,
+      ver: payload.ver,
+      purpose: "totp_challenge",
     };
   } catch {
     return null;

@@ -53,12 +53,27 @@ type PaletteOption =
       external: boolean;
     };
 
+const HIT_BADGE_MAP: Record<string, string> = {
+  post: "文章",
+  note: "笔记",
+  page: "页面",
+  bookmark: "书签",
+  memo: "动态",
+  project: "项目",
+  anime: "动漫",
+  album: "相册",
+  game: "游戏",
+};
+
 function hitToOption(hit: SearchHit): PaletteOption {
   const isBookmark = hit.kind === "bookmark";
   const href =
     isBookmark && hit.url
       ? hit.url
-      : postHref(hit.kind === "note" ? "note" : "post", hit.slug);
+      : hit.kind === "post" || hit.kind === "note"
+        ? postHref(hit.kind, hit.slug)
+        : hit.url || "/";
+  const badge = HIT_BADGE_MAP[hit.kind] ?? "内容";
   return {
     id: `hit-${hit.kind}-${hit.id}`,
     group: "hit",
@@ -66,8 +81,8 @@ function hitToOption(hit: SearchHit): PaletteOption {
     subtitle:
       isBookmark && hit.url
         ? hostnameOf(hit.url)
-        : hit.category || (hit.kind === "note" ? "笔记" : "文章"),
-    badge: isBookmark ? "书签" : hit.kind === "note" ? "笔记" : "文章",
+        : hit.category || badge,
+    badge,
     date: formatEditorialDate(hit.publishedAt),
     snippetHtml: hit.snippet || "",
     href,

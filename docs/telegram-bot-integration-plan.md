@@ -26,7 +26,7 @@
    - 推送消息附带内联操作按钮：`[✅ 通过]`、`[🚫 标为垃圾]`、`[🗑 删除]`（带二次确认）、`[🔗 打开页面]`。
    - 支持在 Telegram 中直接**引用回复**该推送消息（或使用 `/reply <评论ID> <内容>`），以博主身份回复对应访客评论；回复待审评论时自动审核通过。
 4. **`folio-status` 纳入 `doro-bot` 运行监控**
-   - 在 `status.yawanaika.com` 增加 `bot`（`机器人 · doro-bot`）监控项，覆盖 90 天可用率条、24h 响应延迟趋势、自动故障事件与恢复通知、RSS 与 `/badge/bot.svg` 徽章。
+   - 在 `status.example.com` 增加 `bot`（`机器人 · doro-bot`）监控项，覆盖 90 天可用率条、24h 响应延迟趋势、自动故障事件与恢复通知、RSS 与 `/badge/bot.svg` 徽章。
 
 ---
 
@@ -49,10 +49,10 @@ flowchart TB
         FolioDB[("data/folio.db\nSQLite WAL")] --- Folio
     end
 
-    Folio -->|"HTTPS 上传/删除媒体"| ImgBed["CloudFlare-ImgBed\n(img.yawanaika.com)"]
+    Folio -->|"HTTPS 上传/删除媒体"| ImgBed["CloudFlare-ImgBed\n(img.example.com)"]
 
     subgraph CF ["Cloudflare Edge"]
-        Status["folio-status Worker\n(status.yawanaika.com, 每 2 分钟 Cron)"]
+        Status["folio-status Worker\n(status.example.com, 每 2 分钟 Cron)"]
         StatusDB[("Cloudflare D1")] --- Status
     end
 
@@ -169,7 +169,7 @@ Folio 管理后台 `/admin/settings` 提供 **「Telegram Bot 联动（doro-bot�
       "albumTitle": "",
       "albumSlug": "",
       "href": "/posts/nextjs-16#comment-42",
-      "url": "https://blog.yawanaika.com/posts/nextjs-16#comment-42",
+      "url": "https://blog.example.com/posts/nextjs-16#comment-42",
       "thumbnailUrl": ""
     },
     "parent": {
@@ -245,12 +245,12 @@ Folio 管理后台 `/admin/settings` 提供 **「Telegram Bot 联动（doro-bot�
 
 | 方案 | 架构路径 | 优点 | 缺点 |
 | :--- | :--- | :--- | :--- |
-| **路径 A（推荐，独立解耦）** | `folio-status` → CF Tunnel → `yika` Caddy（`bot-health.yawanaika.com`）→ `http://doro-bot:8090/internal/health` | `folio` 容器升级/重启时**不会误报** `doro-bot` 宕机；Caddy 仅白名单放行 `GET/HEAD /internal/health`，其余路径直接 `respond 404`；配合 `Bearer BOT_HEALTH_TOKEN` 或 CF Access Service Token | 需在 CF 增加一条 DNS + Tunnel Ingress 规则和 6 行 Caddyfile |
-| **路径 B（零新域名）** | `folio-status` → `https://blog.yawanaika.com/api/bot/health`（Folio 代理）→ `http://doro-bot:8090/internal/health` | 不需要新增 DNS / Tunnel / Caddy 配置 | `folio` 容器重启或故障时会连带导致 `bot` 探测异常 |
+| **路径 A（推荐，独立解耦）** | `folio-status` → CF Tunnel → `yika` Caddy（`bot-health.example.com`）→ `http://doro-bot:8090/internal/health` | `folio` 容器升级/重启时**不会误报** `doro-bot` 宕机；Caddy 仅白名单放行 `GET/HEAD /internal/health`，其余路径直接 `respond 404`；配合 `Bearer BOT_HEALTH_TOKEN` 或 CF Access Service Token | 需在 CF 增加一条 DNS + Tunnel Ingress 规则和 6 行 Caddyfile |
+| **路径 B（零新域名）** | `folio-status` → `https://blog.example.com/api/bot/health`（Folio 代理）→ `http://doro-bot:8090/internal/health` | 不需要新增 DNS / Tunnel / Caddy 配置 | `folio` 容器重启或故障时会连带导致 `bot` 探测异常 |
 
 > **Caddyfile 示例（路径 A）**：
 > ```caddyfile
-> http://bot-health.yawanaika.com {
+> http://bot-health.example.com {
 >     @health {
 >         method GET HEAD
 >         path /internal/health
@@ -465,7 +465,7 @@ HEALTH_CHECK_TOKEN=<与 folio-status BOT_HEALTH_TOKEN 相同>
 **`folio-status` 新增：**
 
 - `wrangler.jsonc` `vars`：
-  - `BOT_HEALTH_URL`: `"https://bot-health.yawanaika.com/internal/health"`（路径 A）或 `"https://blog.yawanaika.com/api/bot/health"`（路径 B）
+  - `BOT_HEALTH_URL`: `"https://bot-health.example.com/internal/health"`（路径 A）或 `"https://blog.example.com/api/bot/health"`（路径 B）
   - `BOT_DISPLAY_URL`: `""`（留空不暴露域名，或填 `https://t.me/<你的bot用户名>`）
 - Secrets（`wrangler secret put`）：
   - `BOT_HEALTH_TOKEN`（与 `doro-bot` 的 `HEALTH_CHECK_TOKEN` 一致）
@@ -485,5 +485,5 @@ HEALTH_CHECK_TOKEN=<与 folio-status BOT_HEALTH_TOKEN 相同>
 
 ## 7. 已确认评审结论
 
-1. **`folio-status` 探活 `doro-bot` 的路径**：采用 **路径 A**（独立探活域名如 `bot-health.yawanaika.com`，Caddy 仅白名单放行 `GET/HEAD /internal/health` + `Authorization: Bearer <BOT_HEALTH_TOKEN>`，与 `folio` 进程解耦；`folio` 侧不新增代理探活端点）。
+1. **`folio-status` 探活 `doro-bot` 的路径**：采用 **路径 A**（独立探活域名如 `bot-health.example.com`，Caddy 仅白名单放行 `GET/HEAD /internal/health` + `Authorization: Bearer <BOT_HEALTH_TOKEN>`，与 `folio` 进程解耦；`folio` 侧不新增代理探活端点）。
 2. **`folio-status` 页面上 `bot` 的展示链接（`BOT_DISPLAY_URL`）**：留空 `""`，公开状态页仅显示纯文本标签 `Telegram Bot`，不对外暴露探活域名或链接。

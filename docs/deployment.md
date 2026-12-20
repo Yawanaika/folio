@@ -166,6 +166,43 @@ docker compose exec -T folio ./scripts/maintenance.sh
 30 3 * * * cd /home/ubuntu/services/folio && docker compose exec -T folio ./scripts/maintenance.sh >> /home/ubuntu/services/folio/maintenance.log 2>&1
 ```
 
+### Cloudflare R2 异地加密热备与失败告警
+
+在 Cloudflare Dashboard 开启 R2 后，创建一个专用存储桶（例如 `folio-backups`）并签发具备该桶「对象读写」权限的 R2 API Token，将以下环境变量填入 `.env`（或在管理后台 `/admin/settings` 的「数据备份与导入导出」卡片中加密配置）：
+
+```bash
+R2_BACKUP_ENABLED=1
+R2_ACCOUNT_ID=<你的 32 位 Cloudflare Account ID>
+R2_BUCKET=folio-backups
+R2_ACCESS_KEY_ID=<R2 Access Key ID>
+R2_SECRET_ACCESS_KEY=<R2 Secret Access Key>
+R2_PREFIX=folio-backups/
+R2_RETENTION_DAYS=30
+# 可选：为上传至 R2 的备份启用 AES-256-GCM 静态加密
+R2_ENCRYPT_KEY=<任意强口令>
+
+# 可选：备份失败或自动更新回滚告警（Telegram 或自定义 Webhook）
+TELEGRAM_ALERT_BOT_TOKEN=
+TELEGRAM_ALERT_CHAT_ID=
+ALERT_WEBHOOK_URL=
+ALERT_WEBHOOK_SECRET=
+```
+
+常用异地备份/恢复命令：
+
+```bash
+# 本地热备 + Gzip（可选加密）上传至 R2 + 清理超过保留天数的云端旧快照（始终保留最新 3 份）
+docker compose exec -T folio pnpm db:backup:r2
+
+# 列出 R2 云端备份快照
+docker compose exec -T folio pnpm db:restore:r2 --list
+
+# 拉取最新一份 R2 快照并自动解密/解压/校验 SHA-256 到 /backups
+docker compose exec -T folio pnpm db:restore:r2 --latest
+```
+
+配置好 R2 后，每日定时执行的 `./scripts/maintenance.sh` 会自动追加 `--r2` 完成异地同步；任务失败或 `auto-update.sh` 触发回滚时会立即发送告警通知。
+
 ### 冷备与恢复
 
 冷备整目录：

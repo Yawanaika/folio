@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { getPublicSiteUrl } from "@/server/env";
 import { getExternalLinksService } from "@/server/modules/external-links";
 import {
   DEFAULT_EXTERNAL_LINKS_MENU_CONFIG,
@@ -11,6 +12,7 @@ import {
   loadSafePublicSettings,
 } from "@/server/modules/settings";
 import { EditorialFontLoader } from "./_components/EditorialFontLoader";
+import { JsonLd } from "./_components/JsonLd";
 import { MusicPlayerProvider } from "./_components/MusicPlayerContext";
 import { SiteFooter } from "./_components/SiteFooter";
 import { SiteHeader } from "./_components/SiteHeader";
@@ -49,10 +51,46 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
   const externalLinks = loadExternalLinks();
   const initialStats = loadSiteStats();
 
-  const currentYear = new Date().getFullYear();
+  const currentYear = new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    timeZone: "Asia/Shanghai",
+  }).format(new Date());
+  const siteUrl = getPublicSiteUrl();
+  const sameAs = settings.hero.socials
+    .filter((s) => s.enabled && /^https?:\/\//i.test(s.url))
+    .map((s) => s.url);
+
+  const siteJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        name: settings.title,
+        url: siteUrl,
+        description: settings.subtitle,
+        inLanguage: settings.language || "zh-CN",
+        potentialAction: {
+          "@type": "SearchAction",
+          target: `${siteUrl}/search?q={search_term_string}`,
+          "query-input": "required name=search_term_string",
+        },
+      },
+      {
+        "@type": "Person",
+        name: settings.author || settings.title,
+        url: siteUrl,
+        ...(settings.hero.bio ? { description: settings.hero.bio } : {}),
+        ...(sameAs.length > 0 ? { sameAs } : {}),
+      },
+    ],
+  };
 
   return (
     <div className="site-root">
+      <a href="#main-content" className="skip-to-content">
+        跳至正文
+      </a>
+      <JsonLd data={siteJsonLd} />
       <EditorialFontLoader />
       <div className="site-margin-folio" aria-hidden="true">
         <span>FOLIO</span>
@@ -70,7 +108,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
             heroEnabled={settings.hero.enabled}
             signature={settings.hero.signature}
           />
-          <main className="site-main">
+          <main id="main-content" className="site-main" tabIndex={-1}>
             <div className="site-container">{children}</div>
           </main>
           <SiteFooter

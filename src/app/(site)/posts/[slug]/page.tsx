@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
-import { renderMarkdownWithToc } from "@/server/markdown";
+import { getPublicSiteUrl } from "@/server/env";
+import { renderMarkdownWithTocCached } from "@/server/markdown";
 import { getPostsService, postSlugSchema } from "@/server/modules/posts";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
   loadSafePublicSettings,
+  toAbsoluteSiteUrl,
 } from "@/server/modules/settings";
 import { ArticleReader } from "../../_components/ArticleReader";
+import { JsonLd } from "../../_components/JsonLd";
 import { postHref } from "../../_components/format";
 
 export const dynamic = "force-dynamic";
@@ -65,10 +68,60 @@ export default async function PostDetailPage({
   }
 
   const linkKinds = new Map(post.outboundLinks.map((l) => [l.slug, l.kind]));
-  const { html, toc } = await renderMarkdownWithToc(
+  const linkKey = post.outboundLinks.map((l) => `${l.slug}:${l.kind}`).join(",");
+  const { html, toc } = await renderMarkdownWithTocCached(
+    `post:${post.id}:${post.updatedAt}:${linkKey}`,
     post.content,
     (targetSlug) => postHref(linkKinds.get(targetSlug) ?? "post", targetSlug),
   );
 
-  return <ArticleReader post={post} html={html} toc={toc} />;
+  const settings = loadSafePublicSettings();
+  const siteUrl = getPublicSiteUrl();
+  const pageUrl = `${siteUrl}/posts/${encodeURIComponent(post.slug)}`;
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BlogPosting",
+        headline: post.title,
+        description: post.summary || extractPlainExcerpt(post.content),
+        url: pageUrl,
+        datePublished: post.publishedAt ?? post.createdAt,
+        dateModified: post.updatedAt,
+        wordCount: post.wordCount,
+        inLanguage: settings.language || "zh-CN",
+        author: {
+          "@type": "Person",
+          name: settings.author || settings.title,
+          url: siteUrl,
+        },
+        ...(post.cover
+          ? { image: toAbsoluteSiteUrl(post.cover, siteUrl) }
+          : {}),
+        ...(post.tags.length > 0
+          ? { keywords: post.tags.map((t) => t.name).join(", ") }
+          : {}),
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "首页", item: siteUrl },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: "文章",
+            item: `${siteUrl}/posts`,
+          },
+          { "@type": "ListItem", position: 3, name: post.title, item: pageUrl },
+        ],
+      },
+    ],
+  };
+
+  return (
+    <>
+      <JsonLd data={jsonLd} />
+      <ArticleReader post={post} html={html} toc={toc} />
+    </>
+  );
 }

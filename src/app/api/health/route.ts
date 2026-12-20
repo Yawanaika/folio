@@ -6,7 +6,8 @@ import { env } from "@/server/env";
 
 export const dynamic = "force-dynamic";
 
-const VERSION = "0.1.0";
+const VERSION = process.env.FOLIO_VERSION?.trim() || "0.1.0";
+const GIT_SHA = process.env.FOLIO_GIT_SHA?.trim() || null;
 
 function isAuthConfigured(): boolean {
   return Boolean(env.AUTH_SECRET && env.AUTH_SECRET.length >= 32);
@@ -53,6 +54,7 @@ export async function GET(request: Request) {
         auth: isAuthConfigured() ? "ok" : "missing",
         readOnly: env.SITE_READ_ONLY,
         version: VERSION,
+        gitSha: GIT_SHA,
         uptimeSeconds: Math.round(process.uptime()),
         dbSizeBytes: getDatabaseSizeBytes(),
       },
@@ -67,6 +69,7 @@ export async function GET(request: Request) {
         auth: isAuthConfigured() ? "ok" : "missing",
         readOnly: env.SITE_READ_ONLY,
         version: VERSION,
+        gitSha: GIT_SHA,
         uptimeSeconds: Math.round(process.uptime()),
         dbSizeBytes: null,
       },

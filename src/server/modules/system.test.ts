@@ -72,6 +72,8 @@ describe("settings, audit, auth, and admin route guard", () => {
         username: "admin",
         password: "initial-strong-pass-123",
       });
+      expect(loginOk.requiresTotp).toBe(false);
+      if (loginOk.requiresTotp) throw new Error("unexpected totp");
       expect(loginOk.user.username).toBe("admin");
       expect(loginOk.token.length).toBeGreaterThan(20);
 
@@ -90,6 +92,8 @@ describe("settings, audit, auth, and admin route guard", () => {
         username: "admin",
         password: "rotated-strong-pass-456",
       });
+      expect(relogin.requiresTotp).toBe(false);
+      if (relogin.requiresTotp) throw new Error("unexpected totp");
       expect(relogin.user.id).toBe(admin.id);
 
       const audit = createAuditService(db);

@@ -10,6 +10,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const baseEntries: MetadataRoute.Sitemap = [
     { url: `${siteUrl}/`, changeFrequency: "daily", priority: 1 },
     { url: `${siteUrl}/posts`, changeFrequency: "daily", priority: 0.9 },
+    { url: `${siteUrl}/notes`, changeFrequency: "daily", priority: 0.85 },
     { url: `${siteUrl}/projects`, changeFrequency: "weekly", priority: 0.7 },
     { url: `${siteUrl}/memos`, changeFrequency: "daily", priority: 0.8 },
     { url: `${siteUrl}/bookmarks`, changeFrequency: "weekly", priority: 0.7 },
@@ -25,7 +26,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   ];
 
   try {
-    const posts = getPostsService().listAllPublishedForFeeds(500);
+    const posts = getPostsService().listAllPublishedForSitemap();
     const postEntries: MetadataRoute.Sitemap = posts.map((item) => ({
       url: `${siteUrl}${item.kind === "note" ? "/notes/" : "/posts/"}${encodeURIComponent(item.slug)}`,
       lastModified: new Date(item.updatedAt),

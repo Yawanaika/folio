@@ -20,9 +20,12 @@ import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import type { OAuthPublicUser } from "@/server/modules/oauth/contracts";
 import { createSettingsService } from "@/server/modules/settings/service";
 import {
+  batchCommentActionInput,
   commentModerationSettingsSchema,
   type AdminCommentDto,
   type AdminCommentListResult,
+  type BatchCommentActionInput,
+  type BatchCommentResult,
   type CommentListResult,
   type CommentModerationSettings,
   type CommentParentSummary,
@@ -184,11 +187,11 @@ export function createCommentsService(db: AppDatabase) {
         .from(siteSetting)
         .where(eq(siteSetting.key, COMMENT_SETTINGS_KEY))
         .get();
-      if (!row) return { requireApproval: false, allowGuestComments: true };
+      if (!row) return commentModerationSettingsSchema.parse({});
       const parsed = commentModerationSettingsSchema.safeParse(row.valueJson);
       return parsed.success
         ? parsed.data
-        : { requireApproval: false, allowGuestComments: true };
+        : commentModerationSettingsSchema.parse({});
     },
 
     saveModerationSettings(
@@ -397,11 +400,24 @@ export function createCommentsService(db: AppDatabase) {
       }
 
       const settings = this.getModerationSettings();
-      const status: CommentStatus = isBotHoneypot
+      const lowerContent = `${authorName}\n${input.content}`.toLowerCase();
+      const hitBlockedKeyword =
+        !context.isAdmin &&
+        settings.blockedKeywords.some((kw) => {
+          const clean = kw.trim().toLowerCase();
+          return clean.length > 0 && lowerContent.includes(clean);
+        });
+      const linkMatches = input.content.match(/https?:\/\/\S+/gi) ?? [];
+      const exceededLinks =
+        !context.isAdmin &&
+        settings.maxLinks > 0 &&
+        linkMatches.length > settings.maxLinks;
+
+      const status: CommentStatus = isBotHoneypot || hitBlockedKeyword
         ? "spam"
         : context.isAdmin
           ? "approved"
-          : settings.requireApproval
+          : settings.requireApproval || exceededLinks
             ? "pending"
             : "approved";
 
@@ -1044,6 +1060,78 @@ export function createCommentsService(db: AppDatabase) {
               .where(eq(memo.id, existing.targetId))
               .run();
           }
+        },
+        { behavior: "immediate" },
+      );
+    },
+
+    batchAction(rawInput: BatchCommentActionInput): BatchCommentResult {
+      const input = batchCommentActionInput.parse(rawInput);
+
+      return db.transaction(
+        (tx) => {
+          const targets =
+            input.action === "purge_spam"
+              ? tx
+                  .select({
+                    id: comment.id,
+                    targetType: comment.targetType,
+                    targetId: comment.targetId,
+                  })
+                  .from(comment)
+                  .where(eq(comment.status, "spam"))
+                  .all()
+              : tx
+                  .select({
+                    id: comment.id,
+                    targetType: comment.targetType,
+                    targetId: comment.targetId,
+                  })
+                  .from(comment)
+                  .where(inArray(comment.id, [...new Set(input.ids)]))
+                  .all();
+
+          if (targets.length === 0) {
+            return { action: input.action, affected: 0 };
+          }
+
+          const targetIds = targets.map((t) => t.id);
+          const memoIds = new Set(
+            targets
+              .filter((t) => t.targetType === "memo" && t.targetId > 0)
+              .map((t) => t.targetId),
+          );
+
+          if (input.action === "delete" || input.action === "purge_spam") {
+            tx.delete(comment).where(inArray(comment.id, targetIds)).run();
+          } else {
+            const nextStatus: CommentStatus =
+              input.action === "approve" ? "approved" : input.action;
+            tx.update(comment)
+              .set({ status: nextStatus, updatedAt: new Date() })
+              .where(inArray(comment.id, targetIds))
+              .run();
+          }
+
+          for (const memoId of memoIds) {
+            const totalRow = tx
+              .select({ total: count() })
+              .from(comment)
+              .where(
+                and(
+                  eq(comment.targetType, "memo"),
+                  eq(comment.targetId, memoId),
+                  eq(comment.status, "approved"),
+                ),
+              )
+              .get();
+            tx.update(memo)
+              .set({ commentCount: totalRow?.total ?? 0 })
+              .where(eq(memo.id, memoId))
+              .run();
+          }
+
+          return { action: input.action, affected: targets.length };
         },
         { behavior: "immediate" },
       );

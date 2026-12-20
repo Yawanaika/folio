@@ -61,7 +61,7 @@ function validateSegments(segments: string[]): string | null {
 
 /**
  * Same-origin media proxy fallback for local development or non-Cloudflare
- * deployments. In production on `blog.yawanaika.com`, Cloudflare Worker
+ * deployments. In production on `blog.example.com`, Cloudflare Worker
  * `folio-media-proxy` intercepts `/m/*` directly at the edge via Service Binding.
  */
 async function proxyMediaRequest(

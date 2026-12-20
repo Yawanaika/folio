@@ -7,6 +7,7 @@ import {
 } from "@/lib/media-blur";
 import type { AppDatabase } from "@/server/db/client";
 import { media } from "@/server/db/schema";
+import { bumpMarkdownCacheRevision } from "@/server/markdown/cache";
 import {
   readPublicMediaRewriteConfig,
   rewriteToPublicMediaUrl,
@@ -317,6 +318,7 @@ export function setCachedBlurredPreview(key: string, buffer: Buffer): void {
 }
 
 export function invalidateBlurredPreviewCache(mediaId?: number): void {
+  bumpMarkdownCacheRevision();
   if (mediaId === undefined) {
     blurPreviewCache.clear();
     blurCacheTotalBytes = 0;

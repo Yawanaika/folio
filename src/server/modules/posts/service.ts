@@ -27,6 +27,7 @@ import {
   postRevision,
   postTag,
   tag,
+  type PostKind,
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
@@ -608,11 +609,93 @@ export function createPostsService(db: AppDatabase) {
         next = nextRow ? toLinkRef(nextRow) : null;
       }
 
+      let related: PostLinkRef[] = [];
+      if (row.kind !== "page") {
+        const excludeIds = new Set<number>([
+          row.id,
+          ...outboundRows.map((r) => r.id),
+          ...backlinkRows.map((r) => r.id),
+          ...(prev ? [prev.id] : []),
+          ...(next ? [next.id] : []),
+        ]);
+        const currentTagIds = summary.tags.map((t) => t.id);
+        const scores = new Map<number, number>();
+
+        if (currentTagIds.length > 0) {
+          const sharedTagRows = db
+            .select({ postId: postTag.postId })
+            .from(postTag)
+            .where(inArray(postTag.tagId, currentTagIds))
+            .all();
+          for (const tr of sharedTagRows) {
+            if (excludeIds.has(tr.postId)) continue;
+            scores.set(tr.postId, (scores.get(tr.postId) ?? 0) + 3);
+          }
+        }
+
+        if (row.categoryId !== null) {
+          const sameCatRows = db
+            .select({ id: post.id })
+            .from(post)
+            .where(
+              and(
+                eq(post.status, "published"),
+                eq(post.categoryId, row.categoryId),
+                inArray(post.kind, ["post", "note"]),
+                ne(post.id, row.id),
+              ),
+            )
+            .limit(20)
+            .all();
+          for (const cr of sameCatRows) {
+            if (excludeIds.has(cr.id)) continue;
+            scores.set(cr.id, (scores.get(cr.id) ?? 0) + 1);
+          }
+        }
+
+        const candidateIds = [...scores.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 12)
+          .map(([id]) => id);
+
+        if (candidateIds.length > 0) {
+          const relRows = db
+            .select({
+              id: post.id,
+              kind: post.kind,
+              title: post.title,
+              slug: post.slug,
+              summary: post.summary,
+              publishedAt: post.publishedAt,
+            })
+            .from(post)
+            .where(
+              and(
+                inArray(post.id, candidateIds),
+                eq(post.status, "published"),
+                inArray(post.kind, ["post", "note"]),
+              ),
+            )
+            .all();
+          related = relRows
+            .sort((a, b) => {
+              const diff = (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0);
+              if (diff !== 0) return diff;
+              return (
+                (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0)
+              );
+            })
+            .slice(0, 4)
+            .map(toLinkRef);
+        }
+      }
+
       return {
         ...summary,
         content: row.content,
         outboundLinks: outboundRows.map(toLinkRef),
         backlinks: backlinkRows.map(toLinkRef),
+        related,
         prev,
         next,
       };
@@ -639,6 +722,33 @@ export function createPostsService(db: AppDatabase) {
         backlinks: [],
         prev: null,
         next: null,
+      }));
+    },
+
+    listAllPublishedForSitemap(): Array<{
+      slug: string;
+      kind: PostKind;
+      updatedAt: string;
+    }> {
+      this.publishDueScheduledPosts();
+
+      const rows = db
+        .select({
+          slug: post.slug,
+          kind: post.kind,
+          updatedAt: post.updatedAt,
+        })
+        .from(post)
+        .where(
+          and(eq(post.status, "published"), inArray(post.kind, ["post", "note"])),
+        )
+        .orderBy(desc(post.publishedAt), desc(post.id))
+        .all();
+
+      return rows.map((row) => ({
+        slug: row.slug,
+        kind: row.kind,
+        updatedAt: row.updatedAt.toISOString(),
       }));
     },
 

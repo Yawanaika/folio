@@ -9,6 +9,7 @@ import {
   commentStatusSchema,
   commentTargetTypeSchema,
   getCommentsService,
+  notifyCommentReplyEmailAsync,
 } from "@/server/modules/comments";
 
 export const dynamic = "force-dynamic";
@@ -65,6 +66,7 @@ export async function POST(request: Request) {
         admin.displayName || admin.username,
       );
       revalidateComments();
+      notifyCommentReplyEmailAsync(created.id, input.parentId);
       return Response.json(created, { status: 201 });
     },
     { request },

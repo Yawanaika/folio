@@ -12,3 +12,5 @@ export const OAUTH_JWT_AUDIENCE = "folio:oauth";
 export const OAUTH_STATE_JWT_AUDIENCE = "folio:oauth:state";
 export const OAUTH_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 export const OAUTH_STATE_TTL_SECONDS = 10 * 60; // 10 minutes
+export const TOTP_CHALLENGE_JWT_AUDIENCE = "folio:totp:challenge";
+export const TOTP_CHALLENGE_TTL_SECONDS = 5 * 60; // 5 minutes

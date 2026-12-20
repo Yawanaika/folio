@@ -1,7 +1,9 @@
 import "server-only";
+import { createDb } from "@/server/db/client";
 import { escapeLikePattern } from "@/server/db/errors";
 import type { DatabaseConnection } from "@/server/db/open";
 import type { PostKind, PostMaturity } from "@/server/db/schema";
+import { createPostsService } from "@/server/modules/posts/service";
 import type { SearchHit, SearchQuery, SearchResult } from "./contracts";
 
 interface RawSearchRow {
@@ -145,6 +147,12 @@ export function createSearchService(sqlite: DatabaseConnection) {
     kind: "post" | "note" | undefined,
     limit: number,
   ): SearchHit[] {
+    try {
+      createPostsService(createDb(sqlite)).publishDueScheduledPosts();
+    } catch {
+      // Ignore promotion errors in read-only or restricted contexts.
+    }
+
     const kindClause = kind
       ? `AND p."kind" = ?`
       : `AND p."kind" IN ('post', 'note')`;
@@ -324,6 +332,243 @@ export function createSearchService(sqlite: DatabaseConnection) {
     return mapBookmarkRows(rows, q);
   }
 
+  function searchMemos(q: string, limit: number): SearchHit[] {
+    const tokens = splitLikeTokens(q);
+    if (tokens.length === 0 || limit <= 0) return [];
+    try {
+      const clauses = tokens.map(
+        () => `(m."content" LIKE ? ESCAPE '\\' OR m."tags" LIKE ? ESCAPE '\\')`,
+      );
+      const args = tokens.flatMap((token) => {
+        const p = `%${escapeLikePattern(token)}%`;
+        return [p, p];
+      });
+      const rows = sqlite
+        .prepare(
+          `SELECT m."id", m."content", m."created_at"
+           FROM "memo" AS m
+           WHERE m."is_public" = 1 AND ${clauses.join(" AND ")}
+           ORDER BY m."is_pinned" DESC, m."created_at" DESC
+           LIMIT ?`,
+        )
+        .all(...args, limit) as Array<{
+        id: number;
+        content: string;
+        created_at: number;
+      }>;
+      return rows.map((row) => {
+        const plain = stripMarkdownToPlainText(row.content);
+        const title = plain.slice(0, 48) + (plain.length > 48 ? "…" : "");
+        return {
+          id: row.id,
+          kind: "memo",
+          maturity: null,
+          title: title || `碎碎念 #${row.id}`,
+          slug: `memo-${row.id}`,
+          summary: plain.slice(0, 140),
+          snippet: buildHighlightedSnippet("", row.content, q),
+          publishedAt: new Date(row.created_at).toISOString(),
+          url: `/memos#memo-${row.id}`,
+          category: "碎碎念",
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  function searchProjects(q: string, limit: number): SearchHit[] {
+    const tokens = splitLikeTokens(q);
+    if (tokens.length === 0 || limit <= 0) return [];
+    try {
+      const clauses = tokens.map(
+        () =>
+          `(p."title" LIKE ? ESCAPE '\\' OR p."tagline" LIKE ? ESCAPE '\\' OR p."description" LIKE ? ESCAPE '\\' OR p."tech_stack" LIKE ? ESCAPE '\\')`,
+      );
+      const args = tokens.flatMap((token) => {
+        const p = `%${escapeLikePattern(token)}%`;
+        return [p, p, p, p];
+      });
+      const rows = sqlite
+        .prepare(
+          `SELECT p."id", p."title", p."slug", p."tagline", p."description", p."tech_stack", p."updated_at"
+           FROM "project" AS p
+           WHERE p."is_visible" = 1 AND ${clauses.join(" AND ")}
+           ORDER BY p."is_featured" DESC, p."sort_order" ASC, p."id" DESC
+           LIMIT ?`,
+        )
+        .all(...args, limit) as Array<{
+        id: number;
+        title: string;
+        slug: string;
+        tagline: string;
+        description: string;
+        tech_stack: string;
+        updated_at: number;
+      }>;
+      return rows.map((row) => ({
+        id: row.id,
+        kind: "project",
+        maturity: null,
+        title: row.title,
+        slug: row.slug,
+        summary: row.tagline || row.description,
+        snippet: buildHighlightedSnippet(
+          row.tagline,
+          `${row.description} ${row.tech_stack}`,
+          q,
+        ),
+        publishedAt: new Date(row.updated_at).toISOString(),
+        url: "/projects",
+        category: row.tech_stack || "项目",
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  function searchAnime(q: string, limit: number): SearchHit[] {
+    const tokens = splitLikeTokens(q);
+    if (tokens.length === 0 || limit <= 0) return [];
+    try {
+      const clauses = tokens.map(
+        () =>
+          `(a."name" LIKE ? ESCAPE '\\' OR a."name_cn" LIKE ? ESCAPE '\\' OR a."short_summary" LIKE ? ESCAPE '\\' OR a."custom_note" LIKE ? ESCAPE '\\' OR a."user_tags_json" LIKE ? ESCAPE '\\')`,
+      );
+      const args = tokens.flatMap((token) => {
+        const p = `%${escapeLikePattern(token)}%`;
+        return [p, p, p, p, p];
+      });
+      const rows = sqlite
+        .prepare(
+          `SELECT a."subject_id", a."name", a."name_cn", a."short_summary", a."custom_note", a."status", a."updated_at"
+           FROM "anime_item" AS a
+           WHERE a."hidden" = 0 AND a."is_private" = 0 AND ${clauses.join(" AND ")}
+           ORDER BY a."pinned" DESC, a."updated_at" DESC
+           LIMIT ?`,
+        )
+        .all(...args, limit) as Array<{
+        subject_id: number;
+        name: string;
+        name_cn: string;
+        short_summary: string;
+        custom_note: string;
+        status: string;
+        updated_at: number;
+      }>;
+      return rows.map((row) => ({
+        id: row.subject_id,
+        kind: "anime",
+        maturity: null,
+        title: row.name_cn || row.name,
+        slug: String(row.subject_id),
+        summary: row.custom_note || row.short_summary,
+        snippet: buildHighlightedSnippet(
+          row.custom_note,
+          `${row.name} ${row.short_summary}`,
+          q,
+        ),
+        publishedAt: new Date(row.updated_at).toISOString(),
+        url: "/anime",
+        category: "动漫藏馆",
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  function searchAlbums(q: string, limit: number): SearchHit[] {
+    const tokens = splitLikeTokens(q);
+    if (tokens.length === 0 || limit <= 0) return [];
+    try {
+      const clauses = tokens.map(
+        () => `(a."title" LIKE ? ESCAPE '\\' OR a."description" LIKE ? ESCAPE '\\')`,
+      );
+      const args = tokens.flatMap((token) => {
+        const p = `%${escapeLikePattern(token)}%`;
+        return [p, p];
+      });
+      const rows = sqlite
+        .prepare(
+          `SELECT a."id", a."title", a."slug", a."description", a."updated_at"
+           FROM "album" AS a
+           WHERE a."is_public" = 1 AND ${clauses.join(" AND ")}
+           ORDER BY a."sort_order" ASC, a."id" DESC
+           LIMIT ?`,
+        )
+        .all(...args, limit) as Array<{
+        id: number;
+        title: string;
+        slug: string;
+        description: string;
+        updated_at: number;
+      }>;
+      return rows.map((row) => ({
+        id: row.id,
+        kind: "album",
+        maturity: null,
+        title: row.title,
+        slug: row.slug,
+        summary: row.description,
+        snippet: buildHighlightedSnippet(row.description, row.title, q),
+        publishedAt: new Date(row.updated_at).toISOString(),
+        url: "/photos",
+        category: "相册",
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  function searchGames(q: string, limit: number): SearchHit[] {
+    const tokens = splitLikeTokens(q).map((t) => t.toLowerCase());
+    if (tokens.length === 0 || limit <= 0) return [];
+    try {
+      const row = sqlite
+        .prepare(`SELECT "value_json" FROM "site_setting" WHERE "key" = ?`)
+        .get("private.games.steam_cache") as { value_json?: string } | undefined;
+      if (!row?.value_json) return [];
+      const parsed = JSON.parse(row.value_json) as {
+        snapshot?: {
+          topPlayed?: Array<{ appid: number; name: string; playtimeHours?: number }>;
+          recentGames?: Array<{ appid: number; name: string; playtimeHours?: number }>;
+        };
+      };
+      const seen = new Set<number>();
+      const pool = [
+        ...(parsed.snapshot?.recentGames ?? []),
+        ...(parsed.snapshot?.topPlayed ?? []),
+      ].filter((g) => {
+        if (!g || typeof g.appid !== "number" || seen.has(g.appid)) return false;
+        seen.add(g.appid);
+        return true;
+      });
+      const matched = pool
+        .filter((g) => {
+          const name = (g.name ?? "").toLowerCase();
+          return tokens.every((tok) => name.includes(tok));
+        })
+        .slice(0, limit);
+      return matched.map((g) => ({
+        id: g.appid,
+        kind: "game",
+        maturity: null,
+        title: g.name,
+        slug: String(g.appid),
+        summary:
+          typeof g.playtimeHours === "number"
+            ? `Steam 累计游玩 ${g.playtimeHours.toFixed(1)} 小时`
+            : "Steam 游戏档案",
+        snippet: buildHighlightedSnippet(g.name, g.name, q),
+        publishedAt: null,
+        url: "/games",
+        category: "游戏档案",
+      }));
+    } catch {
+      return [];
+    }
+  }
+
   return {
     search(params: SearchQuery): SearchResult {
       const cleanQ = sanitizeSearchText(params.q);
@@ -332,41 +577,75 @@ export function createSearchService(sqlite: DatabaseConnection) {
 
       if (params.kind === "bookmark") {
         const items = searchBookmarks(cleanQ, ftsQuery, params.limit);
-        return {
-          query: cleanQ,
-          strategy,
-          total: items.length,
-          items,
-        };
+        return { query: cleanQ, strategy, total: items.length, items };
+      }
+
+      if (params.kind === "memo") {
+        const items = searchMemos(cleanQ, params.limit);
+        return { query: cleanQ, strategy: "like", total: items.length, items };
+      }
+
+      if (params.kind === "project") {
+        const items = searchProjects(cleanQ, params.limit);
+        return { query: cleanQ, strategy: "like", total: items.length, items };
+      }
+
+      if (params.kind === "anime") {
+        const items = searchAnime(cleanQ, params.limit);
+        return { query: cleanQ, strategy: "like", total: items.length, items };
+      }
+
+      if (params.kind === "album") {
+        const items = searchAlbums(cleanQ, params.limit);
+        return { query: cleanQ, strategy: "like", total: items.length, items };
+      }
+
+      if (params.kind === "game") {
+        const items = searchGames(cleanQ, params.limit);
+        return { query: cleanQ, strategy: "like", total: items.length, items };
       }
 
       if (params.kind === "article") {
         const items = searchPosts(cleanQ, ftsQuery, undefined, params.limit);
-        return {
-          query: cleanQ,
-          strategy,
-          total: items.length,
-          items,
-        };
+        return { query: cleanQ, strategy, total: items.length, items };
       }
 
       if (params.kind === "post" || params.kind === "note") {
         const items = searchPosts(cleanQ, ftsQuery, params.kind, params.limit);
-        return {
-          query: cleanQ,
-          strategy,
-          total: items.length,
-          items,
-        };
+        return { query: cleanQ, strategy, total: items.length, items };
       }
 
       const postHits = searchPosts(cleanQ, ftsQuery, undefined, params.limit);
-      const remaining = Math.max(0, params.limit - postHits.length);
+      let remaining = Math.max(0, params.limit - postHits.length);
       const bookmarkHits =
         remaining > 0
-          ? searchBookmarks(cleanQ, ftsQuery, Math.min(remaining, 15))
+          ? searchBookmarks(cleanQ, ftsQuery, Math.min(remaining, 10))
           : [];
-      const merged = [...postHits, ...bookmarkHits].slice(0, params.limit);
+      remaining = Math.max(0, remaining - bookmarkHits.length);
+      const memoHits =
+        remaining > 0 ? searchMemos(cleanQ, Math.min(remaining, 8)) : [];
+      remaining = Math.max(0, remaining - memoHits.length);
+      const projectHits =
+        remaining > 0 ? searchProjects(cleanQ, Math.min(remaining, 6)) : [];
+      remaining = Math.max(0, remaining - projectHits.length);
+      const animeHits =
+        remaining > 0 ? searchAnime(cleanQ, Math.min(remaining, 6)) : [];
+      remaining = Math.max(0, remaining - animeHits.length);
+      const albumHits =
+        remaining > 0 ? searchAlbums(cleanQ, Math.min(remaining, 4)) : [];
+      remaining = Math.max(0, remaining - albumHits.length);
+      const gameHits =
+        remaining > 0 ? searchGames(cleanQ, Math.min(remaining, 4)) : [];
+
+      const merged = [
+        ...postHits,
+        ...bookmarkHits,
+        ...memoHits,
+        ...projectHits,
+        ...animeHits,
+        ...albumHits,
+        ...gameHits,
+      ].slice(0, params.limit);
 
       return {
         query: cleanQ,

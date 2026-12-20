@@ -71,12 +71,12 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
                 <>
                   <span className="meta-sep">/</span>
                   <span>
-                    {post.wordCount.toLocaleString()} 字 · 约 {post.readingTime} 分钟
+                    {post.wordCount.toLocaleString("zh-CN")} 字 · 约 {post.readingTime} 分钟
                   </span>
                 </>
               ) : null}
               <span className="meta-sep">/</span>
-              <span>{post.views.toLocaleString()} 次阅读</span>
+              <span>{post.views.toLocaleString("zh-CN")} 次阅读</span>
             </div>
           </header>
 
@@ -154,6 +154,28 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
                     </ul>
                   </div>
                 ) : null}
+              </section>
+            ) : null}
+
+            {post.related && post.related.length > 0 ? (
+              <section className="related-posts-section" aria-label="相关阅读">
+                <h2 className="backlinks-title">相关阅读</h2>
+                <div className="related-posts-grid">
+                  {post.related.map((ref) => (
+                    <Link
+                      key={ref.id}
+                      href={postHref(ref.kind, ref.slug)}
+                      className="related-post-card"
+                    >
+                      <span className="related-post-title">{ref.title}</span>
+                      {ref.summary ? (
+                        <span className="related-post-summary">
+                          {ref.summary}
+                        </span>
+                      ) : null}
+                    </Link>
+                  ))}
+                </div>
               </section>
             ) : null}
 

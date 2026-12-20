@@ -159,6 +159,7 @@ export interface PostDetailDto extends PostSummaryDto {
   content: string;
   outboundLinks: PostLinkRef[];
   backlinks: PostLinkRef[];
+  related?: PostLinkRef[];
   prev: PostLinkRef | null;
   next: PostLinkRef | null;
 }

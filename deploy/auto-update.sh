@@ -41,8 +41,27 @@ log() {
     printf '%s\n' "$msg"
 }
 
+notify_alert() {
+    local level="$1"
+    local text="$2"
+    if [[ -n "${TELEGRAM_ALERT_BOT_TOKEN:-}" && -n "${TELEGRAM_ALERT_CHAT_ID:-}" ]]; then
+        curl -fsS --max-time 8 -X POST \
+            "https://api.telegram.org/bot${TELEGRAM_ALERT_BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${TELEGRAM_ALERT_CHAT_ID}" \
+            --data-urlencode "text=[${level}] Folio 自动更新: ${text}" \
+            >/dev/null 2>&1 || true
+    fi
+    if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
+        curl -fsS --max-time 8 -X POST "${ALERT_WEBHOOK_URL}" \
+            -H "content-type: application/json" \
+            -d "{\"source\":\"folio-auto-update\",\"level\":\"${level}\",\"message\":\"${text//\"/\\\"}\"}" \
+            >/dev/null 2>&1 || true
+    fi
+}
+
 die() {
     log "error: $*"
+    notify_alert "ERROR" "$*"
     exit 1
 }
 

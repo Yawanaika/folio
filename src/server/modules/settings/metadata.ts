@@ -147,7 +147,19 @@ export function buildShareMetadata(
     options.ogTitle?.trim() ||
     options.title?.trim() ||
     defaultTitle;
-  const shareImage = resolveShareImage(settings, siteUrl, options.image);
+  const resolvedShareImage = resolveShareImage(
+    settings,
+    siteUrl,
+    options.image,
+  );
+  const dynamicOgParams = new URLSearchParams({
+    title: ogTitle.slice(0, 120),
+    subtitle: resolvedDescription.slice(0, 140),
+    kicker: options.article?.section || (options.type === "article" ? "ESSAY" : "FOLIO"),
+  });
+  const shareImage =
+    resolvedShareImage ??
+    toAbsoluteSiteUrl(`/api/og?${dynamicOgParams.toString()}`, siteUrl);
   const twitterHandle = extractTwitterHandleFromSettings(settings);
   const ogImages = shareImage
     ? [
@@ -210,6 +222,7 @@ export function buildShareMetadata(
       ? {
           types: {
             "application/rss+xml": toAbsoluteSiteUrl("/rss.xml", siteUrl),
+            "application/feed+json": toAbsoluteSiteUrl("/feed.json", siteUrl),
           },
         }
       : {}),

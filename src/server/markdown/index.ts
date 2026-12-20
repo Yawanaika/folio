@@ -13,6 +13,10 @@ import {
   createSiteMediaRewriter,
   type SiteMediaRewriter,
 } from "@/server/modules/media/blur";
+import {
+  getCachedMarkdown,
+  setCachedMarkdown,
+} from "./cache";
 
 export interface TocEntry {
   level: 2 | 3;
@@ -307,6 +311,223 @@ function rehypeRewriteMediaUrls(
   };
 }
 
+const CALLOUT_META: Record<string, { label: string; kind: string }> = {
+  NOTE: { label: "注记", kind: "note" },
+  TIP: { label: "提示", kind: "tip" },
+  IMPORTANT: { label: "要点", kind: "important" },
+  WARNING: { label: "注意", kind: "warning" },
+  CAUTION: { label: "警示", kind: "caution" },
+};
+
+/**
+ * Upgrades Obsidian / GitHub Alerts blockquotes (`> [!NOTE] ...`) into
+ * styled `<aside class="prose-callout prose-callout-note">` nodes after
+ * sanitization so no raw author HTML can sneak through.
+ */
+function rehypeCallouts() {
+  return (tree: HastNode) => {
+    const walk = (node: HastNode) => {
+      if (node.type === "element" && node.tagName === "blockquote" && node.children) {
+        const firstParagraph = node.children.find(
+          (child) => child.type === "element" && child.tagName === "p",
+        );
+        const firstText = firstParagraph?.children?.[0];
+        if (
+          firstParagraph &&
+          firstText &&
+          firstText.type === "text" &&
+          typeof firstText.value === "string"
+        ) {
+          const match = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\n]+))?(?:\n([\s\S]*))?$/i.exec(
+            firstText.value.trimStart(),
+          );
+          if (match) {
+            const typeKey = match[1]!.toUpperCase();
+            const meta = CALLOUT_META[typeKey] ?? CALLOUT_META.NOTE!;
+            const customTitle = match[2]?.trim() || meta.label;
+            const remainder = match[3] ?? "";
+
+            if (remainder) {
+              firstText.value = remainder;
+            } else {
+              firstParagraph.children = firstParagraph.children!.slice(1);
+              // Drop leading <br> if present
+              if (
+                firstParagraph.children[0]?.type === "element" &&
+                firstParagraph.children[0]?.tagName === "br"
+              ) {
+                firstParagraph.children = firstParagraph.children.slice(1);
+              }
+            }
+
+            const bodyChildren = node.children.filter(
+              (child) =>
+                !(
+                  child === firstParagraph &&
+                  (!firstParagraph.children || firstParagraph.children.length === 0)
+                ),
+            );
+
+            node.tagName = "aside";
+            node.properties = {
+              className: ["prose-callout", `prose-callout-${meta.kind}`],
+              "data-callout": meta.kind,
+            };
+            node.children = [
+              {
+                type: "element",
+                tagName: "div",
+                properties: { className: ["prose-callout-title"] },
+                children: [{ type: "text", value: customTitle }],
+              },
+              {
+                type: "element",
+                tagName: "div",
+                properties: { className: ["prose-callout-body"] },
+                children: bodyChildren,
+              },
+            ];
+          }
+        }
+      }
+      node.children?.forEach(walk);
+    };
+    walk(tree);
+  };
+}
+
+/**
+ * Adds `target="_blank" rel="noopener noreferrer"` to external `http(s)://` links.
+ */
+function rehypeExternalLinks() {
+  return (tree: HastNode) => {
+    const walk = (node: HastNode) => {
+      if (
+        node.type === "element" &&
+        node.tagName === "a" &&
+        typeof node.properties?.href === "string" &&
+        /^https?:\/\//i.test(node.properties.href)
+      ) {
+        node.properties.target = "_blank";
+        node.properties.rel = "noopener noreferrer";
+      }
+      node.children?.forEach(walk);
+    };
+    walk(tree);
+  };
+}
+
+const LATEX_SYMBOLS: Array<[RegExp, string]> = [
+  [/\\alpha(?![A-Za-z])/g, "α"],
+  [/\\beta(?![A-Za-z])/g, "β"],
+  [/\\gamma(?![A-Za-z])/g, "γ"],
+  [/\\delta(?![A-Za-z])/g, "δ"],
+  [/\\epsilon(?![A-Za-z])|\\varepsilon(?![A-Za-z])/g, "ε"],
+  [/\\theta(?![A-Za-z])/g, "θ"],
+  [/\\lambda(?![A-Za-z])/g, "λ"],
+  [/\\mu(?![A-Za-z])/g, "μ"],
+  [/\\pi(?![A-Za-z])/g, "π"],
+  [/\\sigma(?![A-Za-z])/g, "σ"],
+  [/\\omega(?![A-Za-z])/g, "ω"],
+  [/\\Omega(?![A-Za-z])/g, "Ω"],
+  [/\\Delta(?![A-Za-z])/g, "Δ"],
+  [/\\Sigma(?![A-Za-z])|\\sum(?![A-Za-z])/g, "∑"],
+  [/\\prod(?![A-Za-z])/g, "∏"],
+  [/\\int(?![A-Za-z])/g, "∫"],
+  [/\\infty(?![A-Za-z])/g, "∞"],
+  [/\\le(?![A-Za-z])|\\leq(?![A-Za-z])/g, "≤"],
+  [/\\ge(?![A-Za-z])|\\geq(?![A-Za-z])/g, "≥"],
+  [/\\neq(?![A-Za-z])|\\ne(?![A-Za-z])/g, "≠"],
+  [/\\approx(?![A-Za-z])/g, "≈"],
+  [/\\times(?![A-Za-z])/g, "×"],
+  [/\\cdot(?![A-Za-z])/g, "·"],
+  [/\\pm(?![A-Za-z])/g, "±"],
+  [/\\to(?![A-Za-z])|\\rightarrow(?![A-Za-z])/g, "→"],
+  [/\\leftarrow(?![A-Za-z])/g, "←"],
+  [/\\Rightarrow(?![A-Za-z])/g, "⇒"],
+  [/\\in(?![A-Za-z])/g, "∈"],
+  [/\\subset(?![A-Za-z])/g, "⊂"],
+  [/\\forall(?![A-Za-z])/g, "∀"],
+  [/\\exists(?![A-Za-z])/g, "∃"],
+  [/\\partial(?![A-Za-z])/g, "∂"],
+  [/\\nabla(?![A-Za-z])/g, "∇"],
+];
+
+function formatSimpleLatex(expr: string): string {
+  let out = expr.trim();
+  out = out.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1) / ($2)");
+  out = out.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
+  for (const [pattern, glyph] of LATEX_SYMBOLS) {
+    out = out.replace(pattern, glyph);
+  }
+  out = out.replace(/\\(?:text|mathrm|mathbf)\{([^{}]+)\}/g, "$1");
+  return out;
+}
+
+/**
+ * Lightweight, XSS-safe server-side math formatter for `$$...$$` and inline `$...$`
+ * expressions inside sanitized prose text nodes (skips `<code>` / `<pre>`).
+ */
+function rehypeMathExpressions() {
+  return (tree: HastNode) => {
+    const walk = (node: HastNode, insideCode: boolean) => {
+      const nextCode =
+        insideCode ||
+        (node.type === "element" &&
+          (node.tagName === "code" || node.tagName === "pre"));
+      if (nextCode || !node.children) return;
+
+      const updated: HastNode[] = [];
+      for (const child of node.children) {
+        if (child.type === "text" && typeof child.value === "string" && child.value.includes("$")) {
+          const text = child.value;
+          const regex = /(\$\$[\s\S]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$)/g;
+          let lastIdx = 0;
+          let matched = false;
+          let m: RegExpExecArray | null;
+          while ((m = regex.exec(text)) !== null) {
+            const token = m[0];
+            // Skip plain currency like "$100 and $200" unless it has math operators/LaTeX
+            const isBlock = token.startsWith("$$") && token.endsWith("$$");
+            const inner = isBlock ? token.slice(2, -2) : token.slice(1, -1);
+            if (
+              !isBlock &&
+              !/[\\^_=+\-*/<>]|alpha|beta|gamma|sum|int|frac|sqrt/.test(inner)
+            ) {
+              continue;
+            }
+            matched = true;
+            if (m.index > lastIdx) {
+              updated.push({ type: "text", value: text.slice(lastIdx, m.index) });
+            }
+            updated.push({
+              type: "element",
+              tagName: isBlock ? "div" : "span",
+              properties: {
+                className: [isBlock ? "prose-math-block" : "prose-math-inline"],
+                role: "math",
+                "aria-label": inner.trim(),
+              },
+              children: [{ type: "text", value: formatSimpleLatex(inner) }],
+            });
+            lastIdx = m.index + token.length;
+          }
+          if (matched) {
+            if (lastIdx < text.length) {
+              updated.push({ type: "text", value: text.slice(lastIdx) });
+            }
+            continue;
+          }
+        }
+        walk(child, nextCode);
+        updated.push(child);
+      }
+      node.children = updated;
+    };
+    walk(tree, false);
+  };
+}
+
 function createPipeline(
   toc?: TocEntry[],
   resolveMediaUrl?: (url: string) => string,
@@ -319,6 +540,9 @@ function createPipeline(
     .use(remarkGfm)
     .use(remarkRehype)
     .use(rehypeSanitize)
+    .use(rehypeCallouts)
+    .use(rehypeExternalLinks)
+    .use(rehypeMathExpressions)
     .use(rehypeVideoEmbeds)
     .use(rehypeRewriteMediaUrls, rewriteUrl, resolveBlurred)
     .use(rehypeHeadingAnchors, toc)
@@ -353,6 +577,19 @@ export async function renderMarkdownWithToc(
   );
   const file = await createPipeline(toc, resolveMediaUrl).process(prepared);
   return { html: String(file), toc };
+}
+
+export async function renderMarkdownWithTocCached(
+  cacheKey: string,
+  markdown: string,
+  resolveWikiLink: (slug: string) => string = (slug) => `/posts/${slug}`,
+): Promise<RenderedMarkdown> {
+  if (!markdown) return { html: "", toc: [] };
+  const cached = getCachedMarkdown<RenderedMarkdown>(cacheKey);
+  if (cached) return cached;
+  const rendered = await renderMarkdownWithToc(markdown, resolveWikiLink);
+  setCachedMarkdown(cacheKey, rendered);
+  return rendered;
 }
 
 /**

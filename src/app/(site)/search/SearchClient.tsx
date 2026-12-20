@@ -5,13 +5,38 @@ import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "reac
 import type { SearchResult } from "@/server/modules/search/contracts";
 import { formatEditorialDate, hostnameOf, postHref } from "../_components/format";
 
-type SearchFilterKind = "" | "article" | "bookmark";
+type SearchFilterKind =
+  | ""
+  | "article"
+  | "bookmark"
+  | "memo"
+  | "project"
+  | "anime"
+  | "album"
+  | "game";
 
 const KIND_TABS: Array<{ key: SearchFilterKind; label: string }> = [
   { key: "", label: "全部" },
-  { key: "article", label: "文章" },
+  { key: "article", label: "文章/笔记" },
+  { key: "memo", label: "碎碎念" },
   { key: "bookmark", label: "书签" },
+  { key: "project", label: "项目" },
+  { key: "anime", label: "动漫" },
+  { key: "album", label: "相册" },
+  { key: "game", label: "游戏" },
 ];
+
+const KIND_LABELS: Record<string, string> = {
+  post: "长文",
+  note: "笔记",
+  page: "页面",
+  bookmark: "书签",
+  memo: "碎碎念",
+  project: "项目",
+  anime: "动漫",
+  album: "相册",
+  game: "游戏",
+};
 
 export function SearchClient({ initialQuery }: { initialQuery: string }) {
   const [query, setQuery] = useState(initialQuery);
@@ -121,7 +146,7 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
         <input
           type="search"
           className="search-input"
-          placeholder="输入关键词检索文章、笔记与书签…"
+          placeholder="输入关键词检索文章、笔记、碎碎念、书签、项目、动漫与相册…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label="站内搜索"
@@ -155,16 +180,21 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
           </p>
 
           {result.items.length === 0 ? (
-            <div className="empty-sheet">未找到匹配的文章或书签，换个关键词试试。</div>
+            <div className="empty-sheet">未找到匹配的站内内容，换个关键词试试。</div>
           ) : (
             <ul className="entry-list">
               {result.items.map((item) => {
-                const isBookmark = item.kind === "bookmark";
+                const isExternalBookmark = item.kind === "bookmark" && Boolean(item.url);
+                const internalHref =
+                  item.kind === "post" || item.kind === "note"
+                    ? postHref(item.kind, item.slug)
+                    : item.url || "/";
+                const kindLabel = KIND_LABELS[item.kind] ?? "内容";
                 return (
                   <li key={`${item.kind}-${item.id}`} className="entry-item">
                     <div>
                       <h2 className="entry-title">
-                        {isBookmark && item.url ? (
+                        {isExternalBookmark && item.url ? (
                           <a
                             href={item.url}
                             target="_blank"
@@ -173,14 +203,7 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
                             {item.title} ↗
                           </a>
                         ) : (
-                          <Link
-                            href={postHref(
-                              item.kind === "note" ? "note" : "post",
-                              item.slug,
-                            )}
-                          >
-                            {item.title}
-                          </Link>
+                          <Link href={internalHref}>{item.title}</Link>
                         )}
                       </h2>
                       {item.snippet ? (
@@ -191,11 +214,11 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
                       ) : null}
                       <div className="meta-line">
                         <span>
-                          {isBookmark
-                            ? `书签${item.category ? ` · ${item.category}` : ""}`
-                            : "文章"}
+                          {item.category && item.category !== kindLabel
+                            ? `${kindLabel} · ${item.category}`
+                            : kindLabel}
                         </span>
-                        {isBookmark && item.url ? (
+                        {isExternalBookmark && item.url ? (
                           <>
                             <span className="meta-sep">/</span>
                             <span>{hostnameOf(item.url)}</span>

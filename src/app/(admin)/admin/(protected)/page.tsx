@@ -67,7 +67,7 @@ export default function AdminDashboardPage() {
         <div className="admin-stat-card">
           <div className="admin-stat-label">累计字数</div>
           <div className="admin-stat-value">
-            {stats.totalWords.toLocaleString()}
+            {stats.totalWords.toLocaleString("zh-CN")}
           </div>
           <div className="admin-stat-hint">
             {stats.categoryCount} 分类 · {stats.tagCount} 标签
@@ -76,12 +76,12 @@ export default function AdminDashboardPage() {
         <Link href="/admin/analytics" className="admin-stat-card">
           <div className="admin-stat-label">全站访问 PV / UV</div>
           <div className="admin-stat-value">
-            {siteViews.totalViews.toLocaleString()}
+            {siteViews.totalViews.toLocaleString("zh-CN")}
           </div>
           <div className="admin-stat-hint">
-            累计 {siteViews.totalVisitors.toLocaleString()} 访客 · 今日{" "}
-            {siteViews.todayViews.toLocaleString()} PV /{" "}
-            {siteViews.todayVisitors.toLocaleString()} UV
+            累计 {siteViews.totalVisitors.toLocaleString("zh-CN")} 访客 · 今日{" "}
+            {siteViews.todayViews.toLocaleString("zh-CN")} PV /{" "}
+            {siteViews.todayVisitors.toLocaleString("zh-CN")} UV
           </div>
         </Link>
         <Link href="/admin/comments" className="admin-stat-card">
@@ -89,7 +89,7 @@ export default function AdminDashboardPage() {
           <div className="admin-stat-value">{memoTotal}</div>
           <div className="admin-stat-hint">
             待审评论 {commentsOverview.pendingCount} 条 · 文章赞{" "}
-            {stats.totalLikes.toLocaleString()}
+            {stats.totalLikes.toLocaleString("zh-CN")}
           </div>
         </Link>
         <div className="admin-stat-card">

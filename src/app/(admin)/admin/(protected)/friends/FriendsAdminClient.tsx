@@ -1,10 +1,13 @@
 "use client";
 
 import { useRef, useState, type SubmitEvent } from "react";
-import { ImagePlus, Plus, Trash2 } from "lucide-react";
-import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
+import { Activity, ImagePlus, Plus, Trash2 } from "lucide-react";
+import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
-import type { FriendLinkDto } from "@/server/modules/friends/contracts";
+import type {
+  FriendHealthCheckSummary,
+  FriendLinkDto,
+} from "@/server/modules/friends/contracts";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import {
   AdminNoticeBanner,
@@ -25,8 +28,32 @@ export function FriendsAdminClient({
   const [category, setCategory] = useState("友邻");
   const [sortOrder, setSortOrder] = useState("0");
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
+
+  async function onCheckHealth() {
+    setChecking(true);
+    setNotice(null);
+    try {
+      const summary = await adminApi.post<FriendHealthCheckSummary>(
+        "/api/admin/friends/check",
+        {},
+      );
+      setItems(summary.items);
+      setNotice({
+        type: "ok",
+        text: `友链巡检完成：共 ${summary.total} 条，正常 ${summary.healthy} 条，异常 ${summary.unhealthy} 条。`,
+      });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "友链巡检失败"),
+      });
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function refresh() {
     const res = await adminApi.get<{ items: FriendLinkDto[] }>(
@@ -222,7 +249,18 @@ export function FriendsAdminClient({
       </section>
 
       <section className="admin-card">
-        <h2 className="admin-card-title">友链名录 ({items.length})</h2>
+        <h2 className="admin-card-title">
+          <span>友链名录 ({items.length})</span>
+          <button
+            type="button"
+            className="admin-btn admin-btn-sm"
+            disabled={checking || items.length === 0}
+            onClick={() => void onCheckHealth()}
+          >
+            <Activity size={13} />
+            <span>{checking ? "巡检中…" : "一键健康巡检"}</span>
+          </button>
+        </h2>
         {items.length === 0 ? (
           <div className="admin-empty">暂无友链。</div>
         ) : (
@@ -233,6 +271,7 @@ export function FriendsAdminClient({
                   <th>站点 / 网址</th>
                   <th>分组</th>
                   <th>状态</th>
+                  <th>连通性</th>
                   <th>排序</th>
                   <th style={{ textAlign: "right" }}>操作</th>
                 </tr>
@@ -267,6 +306,29 @@ export function FriendsAdminClient({
                           {item.isVisible ? "展示" : "隐藏"}
                         </span>
                       </button>
+                    </td>
+                    <td>
+                      {item.lastCheckedAt ? (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span
+                            className={
+                              item.lastCheckOk
+                                ? "admin-badge admin-badge-ok"
+                                : "admin-badge admin-badge-warn"
+                            }
+                            title={item.lastCheckError || undefined}
+                          >
+                            {item.lastCheckOk
+                              ? `正常 (${item.lastStatusCode ?? 200})`
+                              : item.lastCheckError || "异常"}
+                          </span>
+                          <span className="admin-help" style={{ fontSize: 11 }}>
+                            {formatDateTime(item.lastCheckedAt)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="admin-help">未巡检</span>
+                      )}
                     </td>
                     <td className="admin-num">{item.sortOrder}</td>
                     <td style={{ textAlign: "right" }}>

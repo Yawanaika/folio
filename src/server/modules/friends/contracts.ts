@@ -57,6 +57,17 @@ export interface FriendLinkDto {
   category: string;
   sortOrder: number;
   isVisible: boolean;
+  lastCheckedAt: string | null;
+  lastStatusCode: number | null;
+  lastCheckOk: boolean | null;
+  lastCheckError: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface FriendHealthCheckSummary {
+  total: number;
+  healthy: number;
+  unhealthy: number;
+  items: FriendLinkDto[];
 }

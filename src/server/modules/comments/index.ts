@@ -12,4 +12,12 @@ export {
   notifyCommentCreatedAsync,
   signCommentWebhook,
 } from "./notify";
+export {
+  buildUnsubscribeToken,
+  createCommentMailerStore,
+  dispatchReplyEmail,
+  notifyCommentReplyEmailAsync,
+  verifyUnsubscribeToken,
+} from "./mailer";
+export { verifyTurnstileToken } from "./turnstile";
 export { createCommentsService } from "./service";

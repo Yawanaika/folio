@@ -55,3 +55,8 @@ export const comment = sqliteTable(
     index("idx_comment_oauth_account").on(t.oauthAccountId),
   ],
 );
+
+export const commentEmailOptout = sqliteTable("comment_email_optout", {
+  emailHash: text("email_hash").primaryKey(),
+  createdAt: createdAt(),
+});

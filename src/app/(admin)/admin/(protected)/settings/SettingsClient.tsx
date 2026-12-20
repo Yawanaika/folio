@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import type { TotpStatusDto } from "@/server/modules/auth/contracts";
+import type { R2BackupSettingsView } from "@/server/modules/backup/contracts";
 import type { BotSettingsView } from "@/server/modules/bot/contracts";
 import type { ImagebedSettingsView } from "@/server/modules/imagebed/contracts";
 import type {
@@ -15,11 +17,13 @@ import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
+import { BackupAndPortabilityCard } from "./BackupAndPortabilityCard";
 import { BotSettingsCard } from "./BotSettingsCard";
 import { HeroSettingsCard } from "./HeroSettingsCard";
 import { ImagebedSettingsCard } from "./ImagebedSettingsCard";
 import { NavTabsSettingsCard } from "./NavTabsSettingsCard";
 import { OAuthSettingsPanel } from "./OAuthSettingsPanel";
+import { SecurityTwoFactorCard } from "./SecurityTwoFactorCard";
 import { ShareCardSettings } from "./ShareCardSettings";
 import { SiteIdentityAndPasswordCards } from "./SiteIdentityAndPasswordCards";
 
@@ -27,6 +31,8 @@ interface SettingsClientProps {
   initialSite: PublicSiteSettings;
   initialImagebed: ImagebedSettingsView;
   initialBot: BotSettingsView;
+  initialTotp: TotpStatusDto;
+  initialBackup: R2BackupSettingsView;
   initialOAuthProviders: OAuthProviderSettingsView[];
   initialAdminBindings: OAuthAdminBindingDto[];
   siteUrl: string;
@@ -36,6 +42,8 @@ export function SettingsClient({
   initialSite,
   initialImagebed,
   initialBot,
+  initialTotp,
+  initialBackup,
   initialOAuthProviders,
   initialAdminBindings,
   siteUrl,
@@ -123,6 +131,13 @@ export function SettingsClient({
         />
 
         <BotSettingsCard initialBot={initialBot} onNotice={setNotice} />
+
+        <SecurityTwoFactorCard initialStatus={initialTotp} onNotice={setNotice} />
+
+        <BackupAndPortabilityCard
+          initialBackup={initialBackup}
+          onNotice={setNotice}
+        />
       </div>
     </div>
   );

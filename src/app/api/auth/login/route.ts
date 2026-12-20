@@ -14,14 +14,29 @@ export async function POST(request: Request) {
       enforceRateLimit(request, rateLimits.login);
 
       const input = await parseJsonBody(request, loginInput);
-      const { user, token } = await getAuthService().login(input);
+      const result = await getAuthService().login(input);
+
+      if (result.requiresTotp) {
+        return Response.json(
+          {
+            requiresTotp: true,
+            challengeToken: result.challengeToken,
+          },
+          {
+            status: 200,
+            headers: {
+              "cache-control": "no-store",
+            },
+          },
+        );
+      }
 
       return Response.json(
-        { user },
+        { user: result.user },
         {
           status: 200,
           headers: {
-            "set-cookie": buildAdminCookieHeader(token),
+            "set-cookie": buildAdminCookieHeader(result.token),
             "cache-control": "no-store",
           },
         },

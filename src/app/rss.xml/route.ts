@@ -1,4 +1,6 @@
 import { getPublicSiteUrl } from "@/server/env";
+import { renderMarkdown } from "@/server/markdown";
+import { getMemosService } from "@/server/modules/memos";
 import { getPostsService } from "@/server/modules/posts";
 import { getSettingsService } from "@/server/modules/settings";
 import { extractPlainExcerpt } from "@/server/modules/settings/metadata";
@@ -16,48 +18,130 @@ function escapeXml(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
-export async function GET() {
+function wrapCdata(html: string): string {
+  // Escape ]]> inside CDATA safely
+  const safe = html
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
+    .replace(/]]>/g, "]]]]><![CDATA[>");
+  return `<![CDATA[${safe}]]>`;
+}
+
+function absolutizeHtmlMediaUrls(html: string, siteUrl: string): string {
+  const base = siteUrl.replace(/\/+$/, "");
+  return html.replace(
+    /\b(src|href)="(\/[^"]*)"/g,
+    (_m, attr: string, rel: string) => `${attr}="${base}${rel}"`,
+  );
+}
+
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const kindFilter = url.searchParams.get("kind");
+  const includeFull = url.searchParams.get("full") !== "0";
+
   const siteUrl = getPublicSiteUrl();
   const settings = getSettingsService().getPublic();
-  const posts = getPostsService().listAllPublishedForFeeds(50);
 
-  const itemsXml = posts
-    .map((item) => {
-      const prefix = item.kind === "note" ? "/notes/" : "/posts/";
-      const link = `${siteUrl}${prefix}${encodeURIComponent(item.slug)}`;
-      const pubDate = new Date(
-        item.publishedAt ?? item.createdAt,
-      ).toUTCString();
-      const description =
-        item.summary || extractPlainExcerpt(item.content, 280);
-      const categoriesXml = item.tags
-        .map((t) => `<category>${escapeXml(t.name)}</category>`)
-        .join("");
+  let itemsXml = "";
 
-      return [
-        "  <item>",
-        `    <title>${escapeXml(item.title)}</title>`,
-        `    <link>${escapeXml(link)}</link>`,
-        `    <guid isPermaLink="true">${escapeXml(link)}</guid>`,
-        `    <pubDate>${pubDate}</pubDate>`,
-        `    <description>${escapeXml(description)}</description>`,
-        categoriesXml ? `    ${categoriesXml}` : "",
-        "  </item>",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    })
-    .join("\n");
+  if (kindFilter === "memo") {
+    const memos = getMemosService().listPublic({ page: 1, size: 50 }).items;
+    itemsXml = (
+      await Promise.all(
+        memos.map(async (memo) => {
+          const link = `${siteUrl}/memos#memo-${memo.id}`;
+          const pubDate = new Date(memo.createdAt).toUTCString();
+          const excerpt = extractPlainExcerpt(memo.content, 240);
+          const title = excerpt.slice(0, 60) || `碎碎念 #${memo.id}`;
+          const rendered = includeFull
+            ? absolutizeHtmlMediaUrls(await renderMarkdown(memo.content), siteUrl)
+            : "";
+          const categoriesXml = memo.tags
+            .split(/[,，\s]+/)
+            .map((t) => t.replace(/^#/, "").trim())
+            .filter(Boolean)
+            .map((t) => `<category>${escapeXml(t)}</category>`)
+            .join("");
+
+          return [
+            "  <item>",
+            `    <title>${escapeXml(title)}</title>`,
+            `    <link>${escapeXml(link)}</link>`,
+            `    <guid isPermaLink="true">${escapeXml(link)}</guid>`,
+            `    <pubDate>${pubDate}</pubDate>`,
+            `    <description>${escapeXml(excerpt)}</description>`,
+            rendered
+              ? `    <content:encoded>${wrapCdata(rendered)}</content:encoded>`
+              : "",
+            categoriesXml ? `    ${categoriesXml}` : "",
+            "  </item>",
+          ]
+            .filter(Boolean)
+            .join("\n");
+        }),
+      )
+    ).join("\n");
+  } else {
+    const allPosts = getPostsService().listAllPublishedForFeeds(50);
+    const posts =
+      kindFilter === "post" || kindFilter === "note"
+        ? allPosts.filter((p) => p.kind === kindFilter)
+        : allPosts;
+
+    itemsXml = (
+      await Promise.all(
+        posts.map(async (item) => {
+          const prefix = item.kind === "note" ? "/notes/" : "/posts/";
+          const link = `${siteUrl}${prefix}${encodeURIComponent(item.slug)}`;
+          const pubDate = new Date(
+            item.publishedAt ?? item.createdAt,
+          ).toUTCString();
+          const description =
+            item.summary || extractPlainExcerpt(item.content, 280);
+          const rendered = includeFull
+            ? absolutizeHtmlMediaUrls(
+                await renderMarkdown(item.content),
+                siteUrl,
+              )
+            : "";
+          const categoriesXml = item.tags
+            .map((t) => `<category>${escapeXml(t.name)}</category>`)
+            .join("");
+
+          return [
+            "  <item>",
+            `    <title>${escapeXml(item.title)}</title>`,
+            `    <link>${escapeXml(link)}</link>`,
+            `    <guid isPermaLink="true">${escapeXml(link)}</guid>`,
+            `    <pubDate>${pubDate}</pubDate>`,
+            `    <description>${escapeXml(description)}</description>`,
+            rendered
+              ? `    <content:encoded>${wrapCdata(rendered)}</content:encoded>`
+              : "",
+            categoriesXml ? `    ${categoriesXml}` : "",
+            "  </item>",
+          ]
+            .filter(Boolean)
+            .join("\n");
+        }),
+      )
+    ).join("\n");
+  }
+
+  const selfHref =
+    kindFilter === "post" || kindFilter === "note" || kindFilter === "memo"
+      ? `${siteUrl}/rss.xml?kind=${encodeURIComponent(kindFilter)}`
+      : `${siteUrl}/rss.xml`;
 
   const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/">',
     "<channel>",
     `  <title>${escapeXml(settings.title)}</title>`,
     `  <link>${escapeXml(siteUrl)}</link>`,
     `  <description>${escapeXml(settings.subtitle)}</description>`,
     `  <language>${escapeXml(settings.language)}</language>`,
-    `  <atom:link href="${escapeXml(`${siteUrl}/rss.xml`)}" rel="self" type="application/rss+xml" />`,
+    `  <atom:link href="${escapeXml(selfHref)}" rel="self" type="application/rss+xml" />`,
     itemsXml,
     "</channel>",
     "</rss>",
