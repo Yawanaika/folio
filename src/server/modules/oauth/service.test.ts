@@ -1,10 +1,14 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { hashPassword } from "@/server/auth/password";
 import { verifyAdminToken, verifyOAuthToken } from "@/server/auth/session";
+import { generateTotpCode } from "@/server/auth/totp";
 import { createDb } from "@/server/db/client";
 import { runMigrations } from "@/server/db/migrate";
 import { openDatabase } from "@/server/db/open";
 import { user as userTable } from "@/server/db/schema";
+import { createAuthService } from "@/server/modules/auth";
 import { createCommentsService } from "@/server/modules/comments";
 import { createOAuthService } from "./service";
 
@@ -219,7 +223,9 @@ describe("unified multi-provider OAuth service", () => {
         stateCookieToken: ldAdminStart.stateToken,
       });
       expect(ldAdminRes.intent).toBe("admin");
-      if (ldAdminRes.intent !== "admin") throw new Error("unexpected");
+      if (ldAdminRes.intent !== "admin" || ldAdminRes.requiresTotp) {
+        throw new Error("unexpected");
+      }
       const adminClaims = await verifyAdminToken(ldAdminRes.adminToken);
       expect(adminClaims?.username).toBe("admin");
 
@@ -394,6 +400,194 @@ describe("unified multi-provider OAuth service", () => {
       expect(steamBindOutcome.user.profileUrl).toBe(
         "https://steamcommunity.com/id/tenno_op/",
       );
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("requires TOTP 2FA and respects lockout when logging into admin via OAuth or Telegram", async () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const passwordHash = await hashPassword("SuperSecret123!");
+      const admin = db
+        .insert(userTable)
+        .values({
+          username: "admin",
+          passwordHash,
+          displayName: "站长",
+          isAdmin: true,
+        })
+        .returning()
+        .get()!;
+
+      const mockFetch: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url === "https://connect.linux.do/oauth2/token") {
+          return new Response(
+            JSON.stringify({ access_token: "ld-token-2fa" }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url === "https://connect.linux.do/api/user") {
+          return new Response(
+            JSON.stringify({
+              id: 7788,
+              username: "owner_ld",
+              name: "Owner LD",
+              email: "owner@linux.do",
+              avatar_template: "/user_avatar/linux.do/owner_ld/{size}/1.png",
+              trust_level: 3,
+              active: true,
+              silenced: false,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      };
+
+      const oauth = createOAuthService(db, {
+        siteUrl: "https://blog.example.com",
+        fetchImpl: mockFetch,
+      });
+      const auth = createAuthService(db);
+
+      const botToken = "654321:TEST_TELEGRAM_2FA_TOKEN";
+      oauth.saveProviderSettings("linuxdo", {
+        enabled: true,
+        clientId: "ld-client-id",
+        clientSecret: "ld-client-secret",
+        clearClientSecret: false,
+        callbackUrl: "",
+      });
+      oauth.saveProviderSettings("telegram", {
+        enabled: true,
+        clientId: "@folio_2fa_bot",
+        clientSecret: botToken,
+        clearClientSecret: false,
+        callbackUrl: "",
+      });
+
+      // Bind LINUX DO and Telegram to admin
+      const bindStart = await oauth.createAuthorizationRequest({
+        provider: "linuxdo",
+        intent: "bind_admin",
+        returnTo: "/admin/settings#oauth",
+      });
+      const bindNonce = new URL(bindStart.authorizeUrl).searchParams.get("state")!;
+      await oauth.completeOAuthCallback({
+        provider: "linuxdo",
+        code: "code-bind",
+        state: bindNonce,
+        stateCookieToken: bindStart.stateToken,
+        currentAdminId: admin.id,
+      });
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const validTg = signTelegramPayload(
+        {
+          id: 989898,
+          first_name: "OwnerTG",
+          username: "owner_tg",
+          auth_date: nowSec,
+        },
+        botToken,
+      );
+      await oauth.completeTelegramAuth({
+        payload: validTg as never,
+        intent: "bind_admin",
+        returnTo: "/admin/settings#oauth",
+        currentAdminId: admin.id,
+        nowSeconds: nowSec,
+      });
+
+      // Enable TOTP 2FA on admin
+      const setup = auth.beginTotpSetup(admin.id, "Folio");
+      const nowMs = Date.now();
+      const enableCode = generateTotpCode(setup.secret, nowMs);
+      await auth.enableTotp(
+        admin.id,
+        {
+          secret: setup.secret,
+          code: enableCode,
+          currentPassword: "SuperSecret123!",
+        },
+        nowMs,
+      );
+
+      // OAuth admin login must require TOTP challenge instead of issuing adminToken
+      const ldStart = await oauth.createAuthorizationRequest({
+        provider: "linuxdo",
+        intent: "admin",
+        returnTo: "/admin/posts",
+      });
+      const ldNonce = new URL(ldStart.authorizeUrl).searchParams.get("state")!;
+      const ldOutcome = await oauth.completeOAuthCallback({
+        provider: "linuxdo",
+        code: "code-login",
+        state: ldNonce,
+        stateCookieToken: ldStart.stateToken,
+      });
+      expect(ldOutcome.intent).toBe("admin");
+      if (ldOutcome.intent !== "admin" || !ldOutcome.requiresTotp) {
+        throw new Error("expected requiresTotp=true");
+      }
+      expect(ldOutcome.provider).toBe("linuxdo");
+      expect(ldOutcome.returnTo).toBe("/admin/posts");
+      expect("adminToken" in ldOutcome).toBe(false);
+
+      // Inspect pending challenge
+      const pending = await auth.inspectTotpChallenge(ldOutcome.challengeToken, nowMs);
+      expect(pending).toEqual({
+        username: "admin",
+        provider: "linuxdo",
+        returnTo: "/admin/posts",
+      });
+
+      // Completing 2FA with valid TOTP code issues admin token and preserves returnTo
+      const completed = await auth.login(
+        {
+          challengeToken: ldOutcome.challengeToken,
+          totpCode: generateTotpCode(setup.secret, nowMs),
+        },
+        nowMs,
+      );
+      expect(completed.requiresTotp).toBe(false);
+      if (completed.requiresTotp) throw new Error("unexpected");
+      expect(completed.returnTo).toBe("/admin/posts");
+      const verified = await verifyAdminToken(completed.token);
+      expect(verified?.username).toBe("admin");
+
+      // Telegram admin login must also require TOTP challenge
+      const tgOutcome = await oauth.completeTelegramAuth({
+        payload: validTg as never,
+        intent: "admin",
+        returnTo: "/admin/settings",
+        nowSeconds: nowSec,
+      });
+      expect(tgOutcome.intent).toBe("admin");
+      if (tgOutcome.intent !== "admin" || !tgOutcome.requiresTotp) {
+        throw new Error("expected Telegram admin login to require TOTP");
+      }
+      expect(tgOutcome.provider).toBe("telegram");
+      expect(tgOutcome.returnTo).toBe("/admin/settings");
+
+      // Locked admin account cannot bypass lockout via OAuth
+      db.update(userTable)
+        .set({ lockedUntil: new Date(Date.now() + 10 * 60_000) })
+        .where(eq(userTable.id, admin.id))
+        .run();
+
+      await expect(
+        oauth.completeTelegramAuth({
+          payload: validTg as never,
+          intent: "admin",
+          returnTo: "/admin",
+          nowSeconds: nowSec,
+        }),
+      ).rejects.toThrow(/账号已临时锁定/);
     } finally {
       sqlite.close();
     }

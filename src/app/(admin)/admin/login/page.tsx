@@ -1,8 +1,16 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
+import { TOTP_CHALLENGE_COOKIE } from "@/server/auth/constants";
 import { getAdminSession } from "@/server/auth/guard";
-import { getOAuthService, type OAuthPublicProviderInfo } from "@/server/modules/oauth";
+import { getAuthService } from "@/server/modules/auth";
+import {
+  getOAuthService,
+  OAUTH_PROVIDER_LABELS,
+  type OAuthProvider,
+  type OAuthPublicProviderInfo,
+} from "@/server/modules/oauth";
 import { loadAdminBrand } from "../_lib/brand-server";
 import { resolveAdminBrandStrokeWidth } from "../_lib/constants";
 import { LoginForm } from "./LoginForm";
@@ -30,6 +38,26 @@ export default async function AdminLoginPage({
   const sp = await searchParams;
   const initialError =
     typeof sp.oauth_error === "string" ? sp.oauth_error : null;
+
+  const cookieStore = await cookies();
+  let pendingChallenge = null;
+  try {
+    pendingChallenge = await getAuthService().inspectTotpChallenge(
+      cookieStore.get(TOTP_CHALLENGE_COOKIE)?.value,
+    );
+  } catch {
+    pendingChallenge = null;
+  }
+  const initialTotpChallenge = pendingChallenge
+    ? {
+        providerLabel:
+          pendingChallenge.provider &&
+          pendingChallenge.provider in OAUTH_PROVIDER_LABELS
+            ? OAUTH_PROVIDER_LABELS[pendingChallenge.provider as OAuthProvider]
+            : pendingChallenge.provider,
+        returnTo: pendingChallenge.returnTo,
+      }
+    : null;
 
   const brand = loadAdminBrand();
   const enabledProviders = loadEnabledOAuthProviders();
@@ -77,7 +105,11 @@ export default async function AdminLoginPage({
             请验证管理员身份以进入写作与内容管理台
           </p>
         </div>
-        <LoginForm providers={enabledProviders} initialError={initialError} />
+        <LoginForm
+          providers={enabledProviders}
+          initialError={initialError}
+          initialTotpChallenge={initialTotpChallenge}
+        />
       </div>
       <Link href="/" className="admin-login-back">
         ← 返回前台书房

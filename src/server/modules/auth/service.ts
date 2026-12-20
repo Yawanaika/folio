@@ -19,11 +19,13 @@ import type { AppDatabase } from "@/server/db/client";
 import { user } from "@/server/db/schema";
 import { env } from "@/server/env";
 import { errors } from "@/server/http/errors";
+import { sanitizeReturnTo } from "@/server/modules/oauth/contracts";
 import type {
   AdminProfileDto,
   ChangePasswordInput,
   LoginInput,
   LoginResult,
+  PendingTotpChallengeInfo,
   TotpSetupDto,
   TotpStatusDto,
 } from "./contracts";
@@ -129,7 +131,7 @@ export function createAuthService(db: AppDatabase) {
       if ("challengeToken" in input) {
         const claims = await verifyTotpChallengeToken(input.challengeToken);
         if (!claims) {
-          throw errors.unauthorized("两步验证会话已过期，请重新输入用户名和密码");
+          throw errors.unauthorized("两步验证会话已过期，请重新登录");
         }
         const userId = Number(claims.sub);
         const account = Number.isSafeInteger(userId)
@@ -155,7 +157,12 @@ export function createAuthService(db: AppDatabase) {
           username: account.username,
           tokenVersion: account.tokenVersion,
         });
-        return { requiresTotp: false, user: toProfile(account), token };
+        return {
+          requiresTotp: false,
+          user: toProfile(account),
+          token,
+          returnTo: sanitizeReturnTo(claims.returnTo, "/admin"),
+        };
       }
 
       const account = db
@@ -411,6 +418,34 @@ export function createAuthService(db: AppDatabase) {
         tokenVersion: nextVersion,
       });
       return { token };
+    },
+
+    async inspectTotpChallenge(
+      challengeToken: string | null | undefined,
+      nowMs = Date.now(),
+    ): Promise<PendingTotpChallengeInfo | null> {
+      if (!challengeToken) return null;
+      const claims = await verifyTotpChallengeToken(challengeToken);
+      if (!claims) return null;
+      const userId = Number(claims.sub);
+      if (!Number.isSafeInteger(userId)) return null;
+      const account = db.select().from(user).where(eq(user.id, userId)).get();
+      if (
+        !account ||
+        !account.isAdmin ||
+        !account.totpEnabled ||
+        account.tokenVersion !== claims.ver
+      ) {
+        return null;
+      }
+      if ((account.lockedUntil?.getTime() ?? 0) > nowMs) {
+        return null;
+      }
+      return {
+        username: account.username,
+        provider: claims.provider ?? null,
+        returnTo: sanitizeReturnTo(claims.returnTo, "/admin"),
+      };
     },
 
     revokeSessions(userId: number): void {

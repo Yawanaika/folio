@@ -13,6 +13,14 @@ export const loginInput = z.union([
   }),
 ]);
 
+export const loginRouteInput = z.union([
+  z.object({
+    useChallengeCookie: z.literal(true),
+    totpCode: z.string().trim().min(6, "请输入 6 位验证码或恢复码").max(32),
+  }),
+  loginInput,
+]);
+
 export const changePasswordInput = z.object({
   currentPassword: z.string().min(1, "请输入当前密码").max(128),
   newPassword: z
@@ -71,8 +79,15 @@ export type LoginResult =
       requiresTotp: false;
       user: AdminProfileDto;
       token: string;
+      returnTo?: string;
     }
   | {
       requiresTotp: true;
       challengeToken: string;
     };
+
+export interface PendingTotpChallengeInfo {
+  username: string;
+  provider: string | null;
+  returnTo: string;
+}

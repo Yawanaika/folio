@@ -3,6 +3,7 @@ import { OAUTH_STATE_COOKIE } from "@/server/auth/constants";
 import {
   buildAdminCookieHeader,
   buildOAuthCookieHeader,
+  buildTotpChallengeCookieHeader,
   clearOAuthStateCookieHeader,
   readCookieFromRequest,
 } from "@/server/auth/cookies";
@@ -17,10 +18,12 @@ import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
 import { assertWritable } from "@/server/http/write-guard";
 import {
   getOAuthService,
+  OAUTH_PROVIDER_LABELS,
   oauthLoginIntentSchema,
   oauthProviderSchema,
   sanitizeReturnTo,
   telegramAuthPayloadSchema,
+  type OAuthCallbackOutcome,
 } from "@/server/modules/oauth";
 
 export const dynamic = "force-dynamic";
@@ -48,12 +51,22 @@ function buildRedirectUrl(pathOrRelative: string, query?: Record<string, string>
 }
 
 function buildOAuthOutcomeResponse(
-  outcome:
-    | { intent: "visitor"; returnTo: string; token: string }
-    | { intent: "admin"; returnTo: string; adminToken: string }
-    | { intent: "bind_admin"; returnTo: string },
+  outcome: OAuthCallbackOutcome,
   boundProvider: string,
 ): Response {
+  if (outcome.intent === "admin" && outcome.requiresTotp) {
+    const headers = new Headers({
+      Location: buildRedirectUrl("/admin/login"),
+      "Cache-Control": "no-store",
+    });
+    headers.append("Set-Cookie", clearOAuthStateCookieHeader());
+    headers.append(
+      "Set-Cookie",
+      buildTotpChallengeCookieHeader(outcome.challengeToken),
+    );
+    return new Response(null, { status: 302, headers });
+  }
+
   const headers = new Headers({
     Location: buildRedirectUrl(
       outcome.returnTo,
@@ -224,6 +237,22 @@ export async function POST(
       });
       if (outcome.intent === "visitor") {
         headers.append("Set-Cookie", buildOAuthCookieHeader(outcome.token));
+      } else if (outcome.intent === "admin" && outcome.requiresTotp) {
+        headers.append(
+          "Set-Cookie",
+          buildTotpChallengeCookieHeader(outcome.challengeToken),
+        );
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            intent: "admin",
+            requiresTotp: true,
+            provider: outcome.provider,
+            providerLabel: OAUTH_PROVIDER_LABELS[outcome.provider],
+            returnTo: outcome.returnTo,
+          }),
+          { status: 200, headers },
+        );
       } else if (outcome.intent === "admin") {
         headers.append("Set-Cookie", buildAdminCookieHeader(outcome.adminToken));
       }
@@ -234,7 +263,7 @@ export async function POST(
           intent: outcome.intent,
           returnTo: outcome.returnTo,
           ...(outcome.intent === "admin"
-            ? { adminUser: outcome.adminUser }
+            ? { requiresTotp: false, adminUser: outcome.adminUser }
             : { user: outcome.user }),
         }),
         { status: 200, headers },

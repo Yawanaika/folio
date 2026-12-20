@@ -7,20 +7,31 @@ import { TelegramLoginButton } from "@/components/TelegramLoginButton";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import type { OAuthPublicProviderInfo } from "@/server/modules/oauth/contracts";
 
+export interface InitialTotpChallenge {
+  providerLabel: string | null;
+  returnTo: string;
+}
+
 export function LoginForm({
   providers = [],
   initialError = null,
+  initialTotpChallenge = null,
 }: {
   providers?: OAuthPublicProviderInfo[];
   initialError?: string | null;
+  initialTotpChallenge?: InitialTotpChallenge | null;
 }) {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [cookieChallenge, setCookieChallenge] =
+    useState<InitialTotpChallenge | null>(initialTotpChallenge);
   const [totpCode, setTotpCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
+
+  const inTotpStep = Boolean(challengeToken || cookieChallenge);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -41,12 +52,14 @@ export function LoginForm({
     setError(null);
     setSubmitting(true);
     try {
-      if (challengeToken) {
-        await adminApi.post("/api/auth/login", {
-          challengeToken,
-          totpCode: totpCode.trim(),
-        });
-        router.replace("/admin");
+      if (challengeToken || cookieChallenge) {
+        const res = await adminApi.post<{ returnTo?: string }>(
+          "/api/auth/login",
+          challengeToken
+            ? { challengeToken, totpCode: totpCode.trim() }
+            : { useChallengeCookie: true, totpCode: totpCode.trim() },
+        );
+        router.replace(res?.returnTo || cookieChallenge?.returnTo || "/admin");
         router.refresh();
         return;
       }
@@ -86,8 +99,19 @@ export function LoginForm({
           </div>
         ) : null}
 
-        {challengeToken ? (
+        {inTotpStep ? (
           <>
+            {cookieChallenge?.providerLabel ? (
+              <div
+                className="admin-banner admin-banner-ok"
+                style={{ marginBottom: 0 }}
+              >
+                <span>
+                  已通过 {cookieChallenge.providerLabel} 验证身份，请输入两步验证码或恢复码完成登录
+                </span>
+              </div>
+            ) : null}
+
             <div className="admin-field">
               <label className="admin-label" htmlFor="admin-totp">
                 两步验证码或一次性恢复码
@@ -117,14 +141,19 @@ export function LoginForm({
             <button
               type="button"
               className="admin-btn"
-              onClick={() => {
+              disabled={submitting}
+              onClick={async () => {
+                if (cookieChallenge) {
+                  await adminApi.delete("/api/auth/login").catch(() => {});
+                }
                 setChallengeToken(null);
+                setCookieChallenge(null);
                 setTotpCode("");
                 setError(null);
               }}
               style={{ width: "100%", height: 36 }}
             >
-              返回密码输入
+              返回登录方式选择
             </button>
           </>
         ) : (
@@ -173,7 +202,7 @@ export function LoginForm({
         )}
       </form>
 
-      {providers.length > 0 ? (
+      {providers.length > 0 && !inTotpStep ? (
         <div className="admin-login-oauth">
           <div className="admin-login-divider">
             <span>或使用已绑定的第三方账号登录</span>
@@ -195,6 +224,15 @@ export function LoginForm({
                   onSuccess={() => {
                     router.replace("/admin");
                     router.refresh();
+                  }}
+                  onRequiresTotp={(info) => {
+                    setError(null);
+                    setChallengeToken(null);
+                    setTotpCode("");
+                    setCookieChallenge({
+                      providerLabel: info.providerLabel,
+                      returnTo: info.returnTo,
+                    });
                   }}
                   onError={(msg) => setError(msg)}
                 />

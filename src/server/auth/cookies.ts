@@ -7,6 +7,8 @@ import {
   OAUTH_SESSION_TTL_SECONDS,
   OAUTH_STATE_COOKIE,
   OAUTH_STATE_TTL_SECONDS,
+  TOTP_CHALLENGE_COOKIE,
+  TOTP_CHALLENGE_TTL_SECONDS,
 } from "./constants";
 
 function serializeCookie(
@@ -112,6 +114,26 @@ export function clearOAuthStateCookieHeader(): string {
     httpOnly: true,
     sameSite: "Lax",
     path: "/api/auth",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function buildTotpChallengeCookieHeader(token: string): string {
+  return serializeCookie(TOTP_CHALLENGE_COOKIE, token, {
+    maxAge: TOTP_CHALLENGE_TTL_SECONDS,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/",
+    secure: env.NODE_ENV === "production",
+  });
+}
+
+export function clearTotpChallengeCookieHeader(): string {
+  return serializeCookie(TOTP_CHALLENGE_COOKIE, "", {
+    maxAge: 0,
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/",
     secure: env.NODE_ENV === "production",
   });
 }

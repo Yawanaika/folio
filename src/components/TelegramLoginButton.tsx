@@ -122,6 +122,7 @@ export function TelegramLoginButton({
   className = "",
   iconSize = 14,
   onSuccess,
+  onRequiresTotp,
   onError,
 }: {
   botId?: string;
@@ -131,6 +132,11 @@ export function TelegramLoginButton({
   className?: string;
   iconSize?: number;
   onSuccess?: () => void;
+  onRequiresTotp?: (info: {
+    provider: string;
+    providerLabel: string;
+    returnTo: string;
+  }) => void;
   onError?: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -167,11 +173,28 @@ export function TelegramLoginButton({
         });
         const data = (await res.json().catch(() => null)) as {
           ok?: boolean;
+          requiresTotp?: boolean;
+          provider?: string;
+          providerLabel?: string;
           returnTo?: string;
           error?: { message?: string };
         } | null;
         if (!res.ok) {
           onError?.(data?.error?.message || "Telegram 登录失败，请稍后重试");
+          return;
+        }
+        if (data?.requiresTotp) {
+          if (onRequiresTotp) {
+            onRequiresTotp({
+              provider: data.provider || "telegram",
+              providerLabel: data.providerLabel || "Telegram",
+              returnTo: data.returnTo || returnTo || "/admin",
+            });
+          } else {
+            window.location.assign(
+              new URL("/admin/login", window.location.origin).toString(),
+            );
+          }
           return;
         }
         if (onSuccess) {
@@ -185,7 +208,7 @@ export function TelegramLoginButton({
         setBusy(false);
       }
     },
-    [intent, onError, onSuccess, returnTo],
+    [intent, onError, onRequiresTotp, onSuccess, returnTo],
   );
 
   function openTelegramPopup() {

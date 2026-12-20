@@ -230,17 +230,23 @@ export interface TotpChallengeClaims {
   username: string;
   ver: number;
   purpose: "totp_challenge";
+  provider?: string;
+  returnTo?: string;
 }
 
 export async function signTotpChallengeToken(payload: {
   userId: number;
   username: string;
   tokenVersion: number;
+  provider?: string;
+  returnTo?: string;
 }): Promise<string> {
   return new SignJWT({
     username: payload.username,
     ver: payload.tokenVersion,
     purpose: "totp_challenge",
+    ...(payload.provider ? { provider: payload.provider } : {}),
+    ...(payload.returnTo ? { returnTo: payload.returnTo } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuer(ADMIN_JWT_ISSUER)
@@ -276,6 +282,14 @@ export async function verifyTotpChallengeToken(
       username: payload.username,
       ver: payload.ver,
       purpose: "totp_challenge",
+      provider:
+        typeof payload.provider === "string" && payload.provider
+          ? payload.provider
+          : undefined,
+      returnTo:
+        typeof payload.returnTo === "string" && payload.returnTo
+          ? payload.returnTo
+          : undefined,
     };
   } catch {
     return null;

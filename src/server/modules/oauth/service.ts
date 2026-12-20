@@ -7,6 +7,7 @@ import {
   signAdminToken,
   signOAuthStateToken,
   signOAuthToken,
+  signTotpChallengeToken,
   verifyGithubToken,
   verifyOAuthStateToken,
   verifyOAuthToken,
@@ -79,8 +80,17 @@ export type OAuthCallbackOutcome =
     }
   | {
       intent: "admin";
+      requiresTotp: false;
       adminUser: { id: number; username: string; displayName: string };
       adminToken: string;
+      returnTo: string;
+    }
+  | {
+      intent: "admin";
+      requiresTotp: true;
+      adminUser: { id: number; username: string; displayName: string };
+      challengeToken: string;
+      provider: OAuthProvider;
       returnTo: string;
     };
 
@@ -353,6 +363,42 @@ export function createOAuthService(
       if (!adminRow || !adminRow.isAdmin) {
         throw errors.forbidden("关联的管理员账号无效或已被禁用");
       }
+
+      const nowMs = Date.now();
+      const lockedUntilMs = adminRow.lockedUntil?.getTime() ?? 0;
+      if (lockedUntilMs > nowMs) {
+        const retryAfterMs = lockedUntilMs - nowMs;
+        const mins = Math.max(1, Math.ceil(retryAfterMs / 60_000));
+        throw errors.rateLimited(
+          `连续登录失败次数过多，账号已临时锁定，请约 ${mins} 分钟后重试`,
+          retryAfterMs,
+        );
+      }
+
+      const safeReturnTo = sanitizeReturnTo(returnTo, "/admin");
+
+      if (adminRow.totpEnabled) {
+        const challengeToken = await signTotpChallengeToken({
+          userId: adminRow.id,
+          username: adminRow.username,
+          tokenVersion: adminRow.tokenVersion,
+          provider: account.provider,
+          returnTo: safeReturnTo,
+        });
+        return {
+          intent: "admin",
+          requiresTotp: true,
+          adminUser: {
+            id: adminRow.id,
+            username: adminRow.username,
+            displayName: adminRow.displayName,
+          },
+          challengeToken,
+          provider: account.provider as OAuthProvider,
+          returnTo: safeReturnTo,
+        };
+      }
+
       const adminToken = await signAdminToken({
         userId: adminRow.id,
         username: adminRow.username,
@@ -360,13 +406,14 @@ export function createOAuthService(
       });
       return {
         intent: "admin",
+        requiresTotp: false,
         adminUser: {
           id: adminRow.id,
           username: adminRow.username,
           displayName: adminRow.displayName,
         },
         adminToken,
-        returnTo: sanitizeReturnTo(returnTo, "/admin"),
+        returnTo: safeReturnTo,
       };
     }
 
