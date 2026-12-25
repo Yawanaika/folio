@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "node:crypto";
-import { and, asc, count, desc, eq, gt, inArray, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, ne } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import {
   album,
@@ -69,38 +70,26 @@ export function createCommentsService(db: AppDatabase) {
     avatar: string;
     hasExplicitSiteAuthor: boolean;
   } {
-    const publicSettings = createSettingsService(db).getPublic();
-    const explicitAuthorRow = db
-      .select({ valueJson: siteSetting.valueJson })
-      .from(siteSetting)
-      .where(eq(siteSetting.key, "site.author"))
-      .get();
-    const hasExplicitSiteAuthor =
-      typeof explicitAuthorRow?.valueJson === "string" &&
-      explicitAuthorRow.valueJson.trim().length > 0;
-    return {
-      name: publicSettings.author.trim(),
-      avatar: publicSettings.hero.avatar.trim(),
-      hasExplicitSiteAuthor,
-    };
-  }
-
-  function syncMemoCommentCount(memoId: number): void {
-    const totalRow = db
-      .select({ total: count() })
-      .from(comment)
-      .where(
-        and(
-          eq(comment.targetType, "memo"),
-          eq(comment.targetId, memoId),
-          eq(comment.status, "approved"),
-        ),
-      )
-      .get();
-    db.update(memo)
-      .set({ commentCount: totalRow?.total ?? 0 })
-      .where(eq(memo.id, memoId))
-      .run();
+    return getDbCache(db).getOrCompute(
+      ["settings", "media"],
+      "comments:ownerProfile",
+      () => {
+        const publicSettings = createSettingsService(db).getPublic();
+        const explicitAuthorRow = db
+          .select({ valueJson: siteSetting.valueJson })
+          .from(siteSetting)
+          .where(eq(siteSetting.key, "site.author"))
+          .get();
+        const hasExplicitSiteAuthor =
+          typeof explicitAuthorRow?.valueJson === "string" &&
+          explicitAuthorRow.valueJson.trim().length > 0;
+        return {
+          name: publicSettings.author.trim(),
+          avatar: publicSettings.hero.avatar.trim(),
+          hasExplicitSiteAuthor,
+        };
+      },
+    );
   }
 
   function isTargetPublic(
@@ -218,83 +207,153 @@ export function createCommentsService(db: AppDatabase) {
       targetId = 0,
     ): CommentListResult {
       const normalizedTargetId = targetType === "guestbook" ? 0 : targetId;
-      if (!isTargetPublic(targetType, normalizedTargetId)) {
-        return { items: [], total: 0 };
-      }
-      const rows = db
-        .select()
-        .from(comment)
-        .where(
-          and(
-            eq(comment.targetType, targetType),
-            eq(comment.targetId, normalizedTargetId),
-            eq(comment.status, "approved"),
-          ),
-        )
-        .orderBy(asc(comment.createdAt), asc(comment.id))
-        .limit(500)
-        .all();
+      const cacheKey = `comments:public:${targetType}:${normalizedTargetId}`;
 
-      const byId = new Map<number, PublicCommentDto>();
-      const roots: PublicCommentDto[] = [];
-      const owner = resolveOwnerProfile();
-      const rewriteMedia = createSiteMediaRewriter(db).rewrite;
-
-      for (const row of rows) {
-        const provider = normalizeProvider(row.authorProvider);
-        const isPureAdmin = row.isAdmin && !provider;
-        const resolvedName =
-          isPureAdmin && owner.hasExplicitSiteAuthor && owner.name
-            ? owner.name
-            : row.authorName;
-        const resolvedAvatar = isPureAdmin
-          ? owner.avatar || (row.authorAvatar ? rewriteMedia(row.authorAvatar) : "")
-          : row.authorAvatar
-            ? rewriteMedia(row.authorAvatar)
-            : "";
-
-        byId.set(row.id, {
-          id: row.id,
-          targetType: row.targetType,
-          targetId: row.targetId,
-          parentId: row.parentId ?? null,
-          authorName: resolvedName,
-          authorUrl: row.authorUrl,
-          authorAvatar: resolvedAvatar,
-          authorProvider: provider,
-          authorProfileUrl: row.authorProfileUrl,
-          avatarHash: row.avatarHash,
-          content: row.content,
-          isAdmin: row.isAdmin,
-          createdAt: row.createdAt.toISOString(),
-          replies: [],
-        });
-      }
-
-      let visibleCount = 0;
-      for (const dto of byId.values()) {
-        if (dto.parentId) {
-          const parentDto = byId.get(dto.parentId);
-          if (parentDto) {
-            parentDto.replies.push(dto);
-            visibleCount += 1;
+      return getDbCache(db).getOrCompute(
+        ["comments", "settings", "media", "posts", "memos", "albums"],
+        cacheKey,
+        () => {
+          if (!isTargetPublic(targetType, normalizedTargetId)) {
+            return { items: [], total: 0 };
           }
-          // Skip orphaned replies whose parent is pending/spam/deleted.
-        } else {
-          roots.push(dto);
-          visibleCount += 1;
-        }
-      }
 
-      // Guestbook shows newest top-level greetings first; inline discussions show chronological order
-      if (targetType === "guestbook") {
-        roots.reverse();
-      }
+          const owner = resolveOwnerProfile();
+          const rewriteMedia = createSiteMediaRewriter(db).rewrite;
 
-      return {
-        items: roots,
-        total: visibleCount,
-      };
+          const toPublicDto = (
+            row: typeof comment.$inferSelect,
+          ): PublicCommentDto => {
+            const provider = normalizeProvider(row.authorProvider);
+            const isPureAdmin = row.isAdmin && !provider;
+            const resolvedName =
+              isPureAdmin && owner.hasExplicitSiteAuthor && owner.name
+                ? owner.name
+                : row.authorName;
+            const resolvedAvatar = isPureAdmin
+              ? owner.avatar ||
+                (row.authorAvatar ? rewriteMedia(row.authorAvatar) : "")
+              : row.authorAvatar
+                ? rewriteMedia(row.authorAvatar)
+                : "";
+
+            return {
+              id: row.id,
+              targetType: row.targetType,
+              targetId: row.targetId,
+              parentId: row.parentId ?? null,
+              authorName: resolvedName,
+              authorUrl: row.authorUrl,
+              authorAvatar: resolvedAvatar,
+              authorProvider: provider,
+              authorProfileUrl: row.authorProfileUrl,
+              avatarHash: row.avatarHash,
+              content: row.content,
+              isAdmin: row.isAdmin,
+              createdAt: row.createdAt.toISOString(),
+              replies: [],
+            };
+          };
+
+          // Guestbook displays newest top-level greetings first: query newest 500
+          // roots directly so entries beyond #500 are never silently truncated.
+          if (targetType === "guestbook") {
+            const rootRows = db
+              .select()
+              .from(comment)
+              .where(
+                and(
+                  eq(comment.targetType, "guestbook"),
+                  eq(comment.targetId, 0),
+                  eq(comment.status, "approved"),
+                  isNull(comment.parentId),
+                ),
+              )
+              .orderBy(desc(comment.createdAt), desc(comment.id))
+              .limit(500)
+              .all();
+
+            const roots: PublicCommentDto[] = [];
+            const rootById = new Map<number, PublicCommentDto>();
+            for (const row of rootRows) {
+              const dto = toPublicDto(row);
+              roots.push(dto);
+              rootById.set(dto.id, dto);
+            }
+
+            let visibleCount = roots.length;
+            const rootIds = roots.map((r) => r.id);
+            for (let i = 0; i < rootIds.length; i += 500) {
+              const replyRows = db
+                .select()
+                .from(comment)
+                .where(
+                  and(
+                    eq(comment.targetType, "guestbook"),
+                    eq(comment.targetId, 0),
+                    eq(comment.status, "approved"),
+                    inArray(comment.parentId, rootIds.slice(i, i + 500)),
+                  ),
+                )
+                .orderBy(asc(comment.createdAt), asc(comment.id))
+                .all();
+              for (const replyRow of replyRows) {
+                const parentDto = replyRow.parentId
+                  ? rootById.get(replyRow.parentId)
+                  : undefined;
+                if (parentDto) {
+                  parentDto.replies.push(toPublicDto(replyRow));
+                  visibleCount += 1;
+                }
+              }
+            }
+
+            return {
+              items: roots,
+              total: visibleCount,
+            };
+          }
+
+          const rows = db
+            .select()
+            .from(comment)
+            .where(
+              and(
+                eq(comment.targetType, targetType),
+                eq(comment.targetId, normalizedTargetId),
+                eq(comment.status, "approved"),
+              ),
+            )
+            .orderBy(asc(comment.createdAt), asc(comment.id))
+            .limit(500)
+            .all();
+
+          const byId = new Map<number, PublicCommentDto>();
+          const roots: PublicCommentDto[] = [];
+          for (const row of rows) {
+            byId.set(row.id, toPublicDto(row));
+          }
+
+          let visibleCount = 0;
+          for (const dto of byId.values()) {
+            if (dto.parentId) {
+              const parentDto = byId.get(dto.parentId);
+              if (parentDto) {
+                parentDto.replies.push(dto);
+                visibleCount += 1;
+              }
+              // Skip orphaned replies whose parent is pending/spam/deleted.
+            } else {
+              roots.push(dto);
+              visibleCount += 1;
+            }
+          }
+
+          return {
+            items: roots,
+            total: visibleCount,
+          };
+        },
+      );
     },
 
     createPublic(
@@ -422,34 +481,61 @@ export function createCommentsService(db: AppDatabase) {
             : "approved";
 
       const now = new Date();
-      const created = db
-        .insert(comment)
-        .values({
-          targetType: input.targetType,
-          targetId: normalizedTargetId,
-          parentId,
-          oauthAccountId,
-          authorProvider,
-          authorProfileUrl,
-          authorName,
-          authorEmail,
-          authorUrl,
-          authorAvatar,
-          avatarHash: hashEmail(authorEmail),
-          content: input.content,
-          status,
-          isAdmin: Boolean(context.isAdmin),
-          visitorKey: context.visitorKey,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning()
-        .get();
-      if (!created) throw errors.internal("提交评论失败");
+      const created = db.transaction(
+        (tx) => {
+          const row = tx
+            .insert(comment)
+            .values({
+              targetType: input.targetType,
+              targetId: normalizedTargetId,
+              parentId,
+              oauthAccountId,
+              authorProvider,
+              authorProfileUrl,
+              authorName,
+              authorEmail,
+              authorUrl,
+              authorAvatar,
+              avatarHash: hashEmail(authorEmail),
+              content: input.content,
+              status,
+              isAdmin: Boolean(context.isAdmin),
+              visitorKey: context.visitorKey,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning()
+            .get();
+          if (!row) throw errors.internal("提交评论失败");
 
-      if (input.targetType === "memo" && status === "approved") {
-        syncMemoCommentCount(normalizedTargetId);
-      }
+          if (input.targetType === "memo" && status === "approved") {
+            const totalRow = tx
+              .select({ total: count() })
+              .from(comment)
+              .where(
+                and(
+                  eq(comment.targetType, "memo"),
+                  eq(comment.targetId, normalizedTargetId),
+                  eq(comment.status, "approved"),
+                ),
+              )
+              .get();
+            tx.update(memo)
+              .set({ commentCount: totalRow?.total ?? 0 })
+              .where(eq(memo.id, normalizedTargetId))
+              .run();
+          }
+
+          return row;
+        },
+        { behavior: "immediate" },
+      );
+
+      invalidateDbCache(
+        db,
+        input.targetType === "memo" ? ["comments", "memos"] : ["comments"],
+      );
+      const rewriteMedia = createSiteMediaRewriter(db).rewrite;
 
       return {
         status,
@@ -460,7 +546,9 @@ export function createCommentsService(db: AppDatabase) {
           parentId: created.parentId ?? null,
           authorName: created.authorName,
           authorUrl: created.authorUrl,
-          authorAvatar: created.authorAvatar,
+          authorAvatar: created.authorAvatar
+            ? rewriteMedia(created.authorAvatar)
+            : "",
           authorProvider: normalizeProvider(created.authorProvider),
           authorProfileUrl: created.authorProfileUrl,
           avatarHash: created.avatarHash,
@@ -745,13 +833,14 @@ export function createCommentsService(db: AppDatabase) {
     buildNotificationPayload(
       commentId: number,
       siteUrl: string,
+      options: { allowAdmin?: boolean } = {},
     ): CommentWebhookPayload | null {
       const row = db
         .select()
         .from(comment)
         .where(eq(comment.id, commentId))
         .get();
-      if (!row || row.status === "spam" || row.isAdmin) {
+      if (!row || row.status === "spam" || (row.isAdmin && !options.allowAdmin)) {
         return null;
       }
 
@@ -935,6 +1024,7 @@ export function createCommentsService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+      invalidateDbCache(db, ["comments", "memos"]);
     },
 
     replyAsAdmin(
@@ -960,15 +1050,25 @@ export function createCommentsService(db: AppDatabase) {
             .get();
           if (!parentRow) throw errors.notFound("被回复的评论不存在");
 
-          if (parentRow.status === "pending") {
-            tx.update(comment)
-              .set({ status: "approved", updatedAt: new Date() })
-              .where(eq(comment.id, parentRow.id))
-              .run();
-          }
-
           const rootParentId = parentRow.parentId ?? parentRow.id;
           const now = new Date();
+
+          // Ensure both the replied comment and its root parent are approved so
+          // the admin reply is never orphaned/hidden in public views.
+          const idsToApprove =
+            rootParentId !== parentRow.id
+              ? [parentRow.id, rootParentId]
+              : [parentRow.id];
+          tx.update(comment)
+            .set({ status: "approved", updatedAt: now })
+            .where(
+              and(
+                inArray(comment.id, idsToApprove),
+                ne(comment.status, "approved"),
+              ),
+            )
+            .run();
+
           const row = tx
             .insert(comment)
             .values({
@@ -1012,6 +1112,8 @@ export function createCommentsService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+
+      invalidateDbCache(db, ["comments", "memos"]);
 
       return {
         id: created.id,
@@ -1063,33 +1165,68 @@ export function createCommentsService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+      invalidateDbCache(db, ["comments", "memos"]);
     },
 
     batchAction(rawInput: BatchCommentActionInput): BatchCommentResult {
       const input = batchCommentActionInput.parse(rawInput);
 
-      return db.transaction(
+      const res = db.transaction(
         (tx) => {
-          const targets =
-            input.action === "purge_spam"
-              ? tx
-                  .select({
-                    id: comment.id,
-                    targetType: comment.targetType,
-                    targetId: comment.targetId,
-                  })
-                  .from(comment)
-                  .where(eq(comment.status, "spam"))
-                  .all()
-              : tx
-                  .select({
-                    id: comment.id,
-                    targetType: comment.targetType,
-                    targetId: comment.targetId,
-                  })
-                  .from(comment)
-                  .where(inArray(comment.id, [...new Set(input.ids)]))
-                  .all();
+          if (input.action === "purge_spam") {
+            const affectedMemos = tx
+              .selectDistinct({ targetId: comment.targetId })
+              .from(comment)
+              .where(
+                and(
+                  eq(comment.status, "spam"),
+                  eq(comment.targetType, "memo"),
+                  gt(comment.targetId, 0),
+                ),
+              )
+              .all();
+            const deleted = tx
+              .delete(comment)
+              .where(eq(comment.status, "spam"))
+              .run();
+            for (const row of affectedMemos) {
+              const totalRow = tx
+                .select({ total: count() })
+                .from(comment)
+                .where(
+                  and(
+                    eq(comment.targetType, "memo"),
+                    eq(comment.targetId, row.targetId),
+                    eq(comment.status, "approved"),
+                  ),
+                )
+                .get();
+              tx.update(memo)
+                .set({ commentCount: totalRow?.total ?? 0 })
+                .where(eq(memo.id, row.targetId))
+                .run();
+            }
+            return { action: input.action, affected: deleted.changes };
+          }
+
+          const uniqueIds = [...new Set(input.ids)];
+          const targets: Array<{
+            id: number;
+            targetType: CommentTargetType;
+            targetId: number;
+          }> = [];
+          for (let i = 0; i < uniqueIds.length; i += 500) {
+            const chunk = tx
+              .select({
+                id: comment.id,
+                targetType: comment.targetType,
+                targetId: comment.targetId,
+              })
+              .from(comment)
+              .where(inArray(comment.id, uniqueIds.slice(i, i + 500)))
+              .all();
+            targets.push(...chunk);
+          }
 
           if (targets.length === 0) {
             return { action: input.action, affected: 0 };
@@ -1102,15 +1239,22 @@ export function createCommentsService(db: AppDatabase) {
               .map((t) => t.targetId),
           );
 
-          if (input.action === "delete" || input.action === "purge_spam") {
-            tx.delete(comment).where(inArray(comment.id, targetIds)).run();
+          if (input.action === "delete") {
+            for (let i = 0; i < targetIds.length; i += 500) {
+              tx.delete(comment)
+                .where(inArray(comment.id, targetIds.slice(i, i + 500)))
+                .run();
+            }
           } else {
             const nextStatus: CommentStatus =
               input.action === "approve" ? "approved" : input.action;
-            tx.update(comment)
-              .set({ status: nextStatus, updatedAt: new Date() })
-              .where(inArray(comment.id, targetIds))
-              .run();
+            const now = new Date();
+            for (let i = 0; i < targetIds.length; i += 500) {
+              tx.update(comment)
+                .set({ status: nextStatus, updatedAt: now })
+                .where(inArray(comment.id, targetIds.slice(i, i + 500)))
+                .run();
+            }
           }
 
           for (const memoId of memoIds) {
@@ -1135,6 +1279,9 @@ export function createCommentsService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+
+      invalidateDbCache(db, ["comments", "memos"]);
+      return res;
     },
   };
 }

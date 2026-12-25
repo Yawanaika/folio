@@ -17,7 +17,10 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function GamesPage() {
-  const data = await getGamesService().getPublicView({ allowSync: true });
+  const data = await getGamesService().getPublicView({
+    allowSync: true,
+    ssrTimeoutMs: 2500,
+  });
 
   return (
     <div className="sheet-enter">

@@ -1,5 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
+import { getGlobalSingleton } from "@/server/cache/runtime-cache";
 import { errors } from "@/server/http/errors";
 import {
   buildProviderProfileUrl,
@@ -502,9 +503,14 @@ const STEAM_REQUIRED_SIGNED_FIELDS = [
   "assoc_handle",
 ] as const;
 
-const consumedSteamNonces = new Map<string, number>();
+function getConsumedSteamNonces(): Map<string, number> {
+  return getGlobalSingleton(
+    "oauth.steamConsumedNonces",
+    () => new Map<string, number>(),
+  );
+}
 
-function assertFreshSteamNonce(nonce: string, nowMs = Date.now()): void {
+function reserveSteamNonce(nonce: string, nowMs = Date.now()): void {
   // OpenID 2.0 §10.1: YYYY-MM-DDTHH:MM:SSZ<unique>
   const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z).{1,200}$/.exec(nonce);
   if (!match?.[1]) {
@@ -518,21 +524,25 @@ function assertFreshSteamNonce(nonce: string, nowMs = Date.now()): void {
     throw errors.unauthorized("Steam OpenID 登录凭证已过期，请重新登录");
   }
 
+  const consumedSteamNonces = getConsumedSteamNonces();
   for (const [key, expiresAt] of consumedSteamNonces) {
     if (expiresAt <= nowMs) consumedSteamNonces.delete(key);
   }
   if (consumedSteamNonces.has(nonce)) {
     throw errors.unauthorized("Steam OpenID 登录凭证已被使用，请重新登录");
   }
-}
-
-function consumeSteamNonce(nonce: string, nowMs = Date.now()): void {
+  // Reserve synchronously BEFORE the async upstream check_authentication call
+  // to eliminate concurrent replay TOCTOU windows across chunks.
   consumedSteamNonces.set(nonce, nowMs + STEAM_NONCE_MAX_SKEW_MS);
   while (consumedSteamNonces.size > STEAM_NONCE_CACHE_MAX) {
     const oldest = consumedSteamNonces.keys().next().value;
     if (oldest === undefined) break;
     consumedSteamNonces.delete(oldest);
   }
+}
+
+function releaseSteamNonce(nonce: string): void {
+  getConsumedSteamNonces().delete(nonce);
 }
 
 export async function verifySteamOpenIdAndFetchProfile(params: {
@@ -607,7 +617,7 @@ export async function verifySteamOpenIdAndFetchProfile(params: {
 
   const responseNonce = queryParams.get("openid.response_nonce")?.trim() ?? "";
   const nowMs = Date.now();
-  assertFreshSteamNonce(responseNonce, nowMs);
+  reserveSteamNonce(responseNonce, nowMs);
 
   const verifyForm = new URLSearchParams();
   for (const [k, v] of queryParams.entries()) {
@@ -619,12 +629,14 @@ export async function verifySteamOpenIdAndFetchProfile(params: {
   const claimedId = verifyForm.get("openid.claimed_id")?.trim() ?? "";
   const identity = verifyForm.get("openid.identity")?.trim() ?? "";
   if (!claimedId || claimedId !== identity) {
+    releaseSteamNonce(responseNonce);
     throw errors.unauthorized("Steam OpenID 身份标识不一致");
   }
   const idMatch = claimedId.match(
     /^https?:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/i,
   );
   if (!idMatch?.[1]) {
+    releaseSteamNonce(responseNonce);
     throw errors.unauthorized("无法识别 Steam 用户 ID");
   }
   const steamId64 = idMatch[1];
@@ -645,14 +657,15 @@ export async function verifySteamOpenIdAndFetchProfile(params: {
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
   } catch {
+    releaseSteamNonce(responseNonce);
     throw errors.upstream("无法连接 Steam OpenID 校验服务，请稍后再试");
   }
 
   const verifyText = await verifyRes.text().catch(() => "");
   if (!verifyRes.ok || !/^is_valid\s*:\s*true$/m.test(verifyText)) {
+    releaseSteamNonce(responseNonce);
     throw errors.unauthorized("Steam OpenID 签名校验失败，请重新登录");
   }
-  consumeSteamNonce(responseNonce, nowMs);
 
   const summaryUrl = new URL(
     "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/",
@@ -688,9 +701,14 @@ export async function verifySteamOpenIdAndFetchProfile(params: {
   const vanityMatch = profileUrl.match(
     /^https?:\/\/steamcommunity\.com\/id\/([^/?#]+)/i,
   );
-  const username = vanityMatch?.[1]
-    ? decodeURIComponent(vanityMatch[1])
-    : steamId64;
+  let username = steamId64;
+  if (vanityMatch?.[1]) {
+    try {
+      username = decodeURIComponent(vanityMatch[1]);
+    } catch {
+      username = vanityMatch[1];
+    }
+  }
 
   return {
     provider: "steam",

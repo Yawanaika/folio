@@ -77,11 +77,13 @@ async function requestJson<T>(
 }
 
 export const adminApi = {
-  get: <T>(url: string) => requestJson<T>(url, { method: "GET" }),
-  post: <T>(url: string, body?: unknown) =>
+  get: <T>(url: string, options?: { signal?: AbortSignal }) =>
+    requestJson<T>(url, { method: "GET", signal: options?.signal }),
+  post: <T>(url: string, body?: unknown, options?: { signal?: AbortSignal }) =>
     requestJson<T>(url, {
       method: "POST",
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: options?.signal,
     }),
   patch: <T>(url: string, body: unknown) =>
     requestJson<T>(url, {

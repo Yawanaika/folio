@@ -1,6 +1,8 @@
 import "server-only";
 import { asc, desc, eq } from "drizzle-orm";
+import { invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
+import { isSqliteUniqueError } from "@/server/db/errors";
 import {
   bookmark,
   category,
@@ -9,7 +11,9 @@ import {
   tag,
   type PostKind,
 } from "@/server/db/schema";
-import { createBookmarksService } from "@/server/modules/bookmarks/service";
+import { errors } from "@/server/http/errors";
+import { createBookmarkInput } from "@/server/modules/bookmarks/contracts";
+import { fallbackTitleFromUrl } from "@/server/modules/bookmarks/metadata";
 import { createPostsService } from "@/server/modules/posts/service";
 import {
   importBookmarksInput,
@@ -123,7 +127,6 @@ export function parseNetscapeBookmarksHtml(html: string): Array<{
 
 export function createPortabilityService(db: AppDatabase) {
   const postsService = createPostsService(db);
-  const bookmarksService = createBookmarksService(db);
 
   function ensureCategoryId(name: string): number {
     const cleanName = name.trim().slice(0, 80);
@@ -147,19 +150,32 @@ export function createPortabilityService(db: AppDatabase) {
       candidate = `${baseSlug}-${suffix}`;
       suffix += 1;
     }
-    const inserted = db
-      .insert(category)
-      .values({
-        name: cleanName,
-        slug: candidate,
-        description: "",
-        sortOrder: 0,
-        postCount: 0,
-        createdAt: new Date(),
-      })
-      .returning({ id: category.id })
-      .get();
-    return inserted.id;
+    try {
+      const inserted = db
+        .insert(category)
+        .values({
+          name: cleanName,
+          slug: candidate,
+          description: "",
+          sortOrder: 0,
+          postCount: 0,
+          createdAt: new Date(),
+        })
+        .returning({ id: category.id })
+        .get();
+      invalidateDbCache(db, ["taxonomy"]);
+      return inserted.id;
+    } catch (error) {
+      if (isSqliteUniqueError(error)) {
+        const raced = db
+          .select({ id: category.id })
+          .from(category)
+          .where(eq(category.name, cleanName))
+          .get();
+        if (raced) return raced.id;
+      }
+      throw error;
+    }
   }
 
   return {
@@ -424,7 +440,12 @@ export function createPortabilityService(db: AppDatabase) {
       }> = [];
 
       if (format === "json") {
-        const json = JSON.parse(trimmed) as unknown;
+        let json: unknown;
+        try {
+          json = JSON.parse(trimmed) as unknown;
+        } catch {
+          throw errors.validation("书签 JSON 格式无效，请检查文件内容");
+        }
         const arr = Array.isArray(json)
           ? json
           : json &&
@@ -456,30 +477,61 @@ export function createPortabilityService(db: AppDatabase) {
       let skipped = 0;
       let failed = 0;
 
+      const validatedToInsert: Array<ReturnType<typeof createBookmarkInput.parse>> = [];
       for (const item of parsedItems.slice(0, 1000)) {
         const normalizedUrl = item.url.trim().toLowerCase();
         if (existingUrls.has(normalizedUrl)) {
           skipped += 1;
           continue;
         }
-        try {
-          bookmarksService.create({
-            title: (item.title || item.url).slice(0, 120),
-            url: item.url.trim(),
-            description: (item.description ?? "").slice(0, 400),
-            category: (item.category?.trim() || "导入").slice(0, 40),
-            icon: (item.icon ?? "").slice(0, 2048),
-            tags: (item.tags ?? "").slice(0, 200),
-            isFeatured: Boolean(item.isFeatured),
-            isVisible: item.isVisible !== false,
-            sortOrder:
-              typeof item.sortOrder === "number" ? item.sortOrder : 0,
-          });
-          existingUrls.add(normalizedUrl);
-          created += 1;
-        } catch {
+        const parsedItem = createBookmarkInput.safeParse({
+          title: (item.title || item.url).slice(0, 120),
+          url: item.url.trim(),
+          description: (item.description ?? "").slice(0, 400),
+          category: (item.category?.trim() || "导入").slice(0, 40),
+          icon: (item.icon ?? "").slice(0, 2048),
+          tags: (item.tags ?? "").slice(0, 200),
+          isFeatured: Boolean(item.isFeatured),
+          isVisible: item.isVisible !== false,
+          sortOrder:
+            typeof item.sortOrder === "number" && Number.isFinite(item.sortOrder)
+              ? Math.trunc(item.sortOrder)
+              : 0,
+        });
+        if (!parsedItem.success) {
           failed += 1;
+          continue;
         }
+        existingUrls.add(normalizedUrl);
+        validatedToInsert.push(parsedItem.data);
+      }
+
+      if (validatedToInsert.length > 0) {
+        const now = new Date();
+        db.transaction(
+          (tx) => {
+            for (const entry of validatedToInsert) {
+              tx.insert(bookmark)
+                .values({
+                  title: entry.title.trim() || fallbackTitleFromUrl(entry.url),
+                  url: entry.url,
+                  description: entry.description,
+                  category: entry.category,
+                  icon: entry.icon,
+                  tags: entry.tags,
+                  isFeatured: entry.isFeatured,
+                  sortOrder: entry.sortOrder,
+                  isVisible: entry.isVisible,
+                  createdAt: now,
+                  updatedAt: now,
+                })
+                .run();
+              created += 1;
+            }
+          },
+          { behavior: "immediate" },
+        );
+        invalidateDbCache(db, ["bookmarks"]);
       }
 
       return { created, skipped, failed };

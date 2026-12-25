@@ -16,10 +16,10 @@ export default function AdminDashboardPage() {
   const postsService = getPostsService();
   const stats = postsService.getDashboardStats();
   const siteViews = getReactionsService().getSiteViewStats();
-  const memoTotal = getMemosService().listAdmin({ page: 1, size: 1 }).total;
+  const memoTotal = getMemosService().countAll();
   const commentsOverview = getCommentsService().listAdmin({ limit: 1 });
   const recentPosts = postsService.listAdmin({ page: 1, size: 8 });
-  const mediaTotal = getMediaService().list({ page: 1, size: 1 }).total;
+  const mediaTotal = getMediaService().countAll();
   const imagebed = getImagebedService().getSettings();
   const recentAudits = getAuditService().list({ page: 1, size: 8 });
 

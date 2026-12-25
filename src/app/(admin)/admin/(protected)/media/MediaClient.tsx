@@ -606,32 +606,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
               type="button"
               className={`admin-btn admin-btn-sm${filterKey === tab.key ? " admin-btn-primary" : ""}`}
               onClick={() => {
-                if (tab.key === "orphans") {
-                  setFilterKey("orphans");
-                  setSelectedIds(new Set());
-                  void adminApi
-                    .get<{ total: number; items: MediaDto[] }>(
-                      "/api/admin/media/orphans",
-                    )
-                    .then((res) => {
-                      setData({
-                        items: res.items,
-                        total: res.total,
-                        page: 1,
-                        size: Math.max(24, res.total),
-                        totalPages: 1,
-                      });
-                      setPage(1);
-                    })
-                    .catch((err) => {
-                      setNotice({
-                        type: "error",
-                        text: getApiErrorMessage(err, "检测未引用媒体失败"),
-                      });
-                    });
-                } else {
-                  void loadPage(1, tab.key, activeQuery);
-                }
+                void loadPage(1, tab.key, activeQuery);
               }}
             >
               {tab.label}

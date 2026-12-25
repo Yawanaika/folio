@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getPublicSiteUrl } from "@/server/env";
+import { getRequestPublicPostBySlug } from "@/server/loaders";
 import { renderMarkdownWithTocCached } from "@/server/markdown";
-import { getPostsService, postSlugSchema } from "@/server/modules/posts";
+import { getCommentsService } from "@/server/modules/comments";
+import { postSlugSchema } from "@/server/modules/posts";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
@@ -22,7 +24,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const note = postSlugSchema.safeParse(slug).success
-    ? getPostsService().getPublicBySlug(slug)
+    ? getRequestPublicPostBySlug(slug)
     : null;
   if (!note || note.kind !== "note") {
     return buildPageMetadata({
@@ -58,7 +60,7 @@ export default async function NoteDetailPage({
   if (!postSlugSchema.safeParse(slug).success) {
     notFound();
   }
-  const note = getPostsService().getPublicBySlug(slug);
+  const note = getRequestPublicPostBySlug(slug);
   if (!note || note.kind !== "note") {
     notFound();
   }
@@ -70,6 +72,7 @@ export default async function NoteDetailPage({
     note.content,
     (targetSlug) => postHref(linkKinds.get(targetSlug) ?? "post", targetSlug),
   );
+  const initialComments = getCommentsService().listPublic("post", note.id);
 
   const settings = loadSafePublicSettings();
   const siteUrl = getPublicSiteUrl();
@@ -117,7 +120,12 @@ export default async function NoteDetailPage({
   return (
     <>
       <JsonLd data={jsonLd} />
-      <ArticleReader post={note} html={html} toc={toc} />
+      <ArticleReader
+        post={note}
+        html={html}
+        toc={toc}
+        initialComments={initialComments}
+      />
     </>
   );
 }

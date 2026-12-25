@@ -36,10 +36,10 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
   const hasToc = toc.length > 0;
   const tocListRef = useRef<HTMLUListElement | null>(null);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const progressLabelRef = useRef<HTMLSpanElement | null>(null);
   const activeBarRef = useRef<HTMLSpanElement | null>(null);
 
   const [activeId, setActiveId] = useState<string>(toc[0]?.id ?? "");
-  const [progressPct, setProgressPct] = useState(0);
   const [showBackTop, setShowBackTop] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
@@ -58,36 +58,64 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
     };
   }, [focusMode]);
 
-  // Reading progress hairline + scroll-spy active heading tracking
+  // Reading progress hairline + scroll-spy active heading tracking (DOM-only progress updates: 0 React re-renders per scroll)
   useEffect(() => {
     let rafId = 0;
+    let lastPct = -1;
+    const articleEl = document.getElementById(containerId);
+    const headingPairs = toc
+      .map((entry) => ({ id: entry.id, el: document.getElementById(entry.id) }))
+      .filter((pair): pair is { id: string; el: HTMLElement } => Boolean(pair.el));
 
-    const syncScroll = () => {
-      const articleEl = document.getElementById(containerId);
+    let cachedArticleTop = 0;
+    let cachedTotalScrollable = 1;
+    let cachedHeadingTops: Array<{ id: string; top: number }> = [];
+
+    const measureGeometry = () => {
+      const scrollY = window.scrollY;
       if (articleEl) {
         const rect = articleEl.getBoundingClientRect();
-        const totalScrollable = Math.max(1, articleEl.offsetHeight - window.innerHeight * 0.65);
-        const passed = Math.max(0, -rect.top + 88);
-        const ratio = Math.max(0, Math.min(1, passed / totalScrollable));
+        cachedArticleTop = rect.top + scrollY;
+        cachedTotalScrollable = Math.max(
+          1,
+          articleEl.offsetHeight - window.innerHeight * 0.65,
+        );
+      }
+      cachedHeadingTops = headingPairs.map((pair) => ({
+        id: pair.id,
+        top: pair.el.getBoundingClientRect().top + scrollY,
+      }));
+    };
+
+    const syncScroll = () => {
+      const scrollY = window.scrollY;
+      if (articleEl) {
+        const passed = Math.max(0, scrollY - cachedArticleTop + 88);
+        const ratio = Math.max(0, Math.min(1, passed / cachedTotalScrollable));
 
         if (progressBarRef.current) {
           progressBarRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
         }
         const pct = Math.round(ratio * 100);
-        setProgressPct((prev) => (prev === pct ? prev : pct));
+        if (pct !== lastPct) {
+          lastPct = pct;
+          const label = progressLabelRef.current;
+          if (label) {
+            label.textContent = `${String(pct).padStart(2, "0")}%`;
+            label.setAttribute("aria-label", `已阅读 ${pct}%`);
+          }
+        }
       }
 
-      const scrolledEnough = window.scrollY > 420;
+      const scrolledEnough = scrollY > 420;
       setShowBackTop((prev) => (prev === scrolledEnough ? prev : scrolledEnough));
 
-      if (toc.length > 0) {
-        const threshold = 132;
-        let current = toc[0]?.id ?? "";
-        for (const entry of toc) {
-          const heading = document.getElementById(entry.id);
-          if (!heading) continue;
-          if (heading.getBoundingClientRect().top <= threshold) {
-            current = entry.id;
+      if (cachedHeadingTops.length > 0) {
+        const thresholdY = scrollY + 132;
+        let current = cachedHeadingTops[0]!.id;
+        for (const item of cachedHeadingTops) {
+          if (item.top <= thresholdY) {
+            current = item.id;
           } else {
             break;
           }
@@ -104,13 +132,31 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
       });
     };
 
+    const onResize = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        measureGeometry();
+        syncScroll();
+      });
+    };
+
+    measureGeometry();
     syncScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", onResize, { passive: true });
+
+    const ro =
+      articleEl && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(onResize)
+        : null;
+    if (ro && articleEl) ro.observe(articleEl);
+
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", onResize);
+      ro?.disconnect();
     };
   }, [containerId, toc]);
 
@@ -399,8 +445,12 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
         <aside className="toc-aside" aria-label="文章目录与伴读工具">
           <div className="toc-head-row">
             <h2 className="toc-heading">目录</h2>
-            <span className="toc-progress-num" aria-label={`已阅读 ${progressPct}%`}>
-              {String(progressPct).padStart(2, "0")}%
+            <span
+              ref={progressLabelRef}
+              className="toc-progress-num"
+              aria-label="已阅读 0%"
+            >
+              00%
             </span>
           </div>
 

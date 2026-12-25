@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { getSearchService } from "@/server/modules/search";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { SearchClient } from "./SearchClient";
 
@@ -18,6 +19,11 @@ export default async function SearchPage({
   searchParams: Promise<{ q?: string }>;
 }) {
   const sp = await searchParams;
+  const initialQuery = (sp.q ?? "").trim().slice(0, 120);
+  const initialResult = initialQuery
+    ? getSearchService().search({ q: initialQuery, limit: 30 })
+    : null;
+
   return (
     <div className="sheet-enter">
       <header className="page-head">
@@ -31,7 +37,11 @@ export default async function SearchPage({
           全文索引覆盖所有已公开的文章与书签收藏，支持中英文子串匹配。
         </p>
       </header>
-      <SearchClient key={sp.q ?? ""} initialQuery={sp.q ?? ""} />
+      <SearchClient
+        key={initialQuery}
+        initialQuery={initialQuery}
+        initialResult={initialResult}
+      />
     </div>
   );
 }

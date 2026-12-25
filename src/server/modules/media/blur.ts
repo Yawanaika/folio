@@ -5,6 +5,10 @@ import {
   buildBlurredMediaPreviewUrl,
   buildProtectedMediaOriginalUrl,
 } from "@/lib/media-blur";
+import {
+  getDbCache,
+  getGlobalSingleton,
+} from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { media } from "@/server/db/schema";
 import { bumpMarkdownCacheRevision } from "@/server/markdown/cache";
@@ -132,6 +136,36 @@ export function extractImagebedRemotePath(
   return null;
 }
 
+interface BlurredPathSnapshot {
+  cfg: PublicMediaRewriteConfig;
+  blurredByPath: Map<string, number>;
+}
+
+function getBlurredPathSnapshot(db: AppDatabase): BlurredPathSnapshot {
+  return getDbCache(db).getOrCompute(["media"], "media:blurredSnapshot", () => {
+    const cfg = readPublicMediaRewriteConfig(db);
+    const blurredByPath = new Map<string, number>();
+
+    try {
+      const rows = db
+        .select({ id: media.id, remotePath: media.remotePath })
+        .from(media)
+        .where(eq(media.isBlurred, true))
+        .all();
+      for (const row of rows) {
+        const normalized = row.remotePath.trim().replace(/^\/+/, "");
+        if (normalized) {
+          blurredByPath.set(normalized, row.id);
+        }
+      }
+    } catch {
+      // During build/uninitialized DB gracefully degrade to standard public rewriter
+    }
+
+    return { cfg, blurredByPath };
+  });
+}
+
 /**
  * Creates a public-facing media URL rewriter that both:
  * 1) Rewrites upstream imagebed URLs to the configured `publicBaseUrl`, and
@@ -140,51 +174,36 @@ export function extractImagebedRemotePath(
  *    unauthenticated visitors never see the raw URL in HTML/JSON/RSS.
  */
 export function createSiteMediaRewriter(db: AppDatabase): SiteMediaRewriter {
-  const cfg = readPublicMediaRewriteConfig(db);
-  const blurredByPath = new Map<string, number>();
+  return getDbCache(db).getOrCompute(["media"], "media:siteRewriter", () => {
+    const { cfg, blurredByPath } = getBlurredPathSnapshot(db);
 
-  try {
-    const rows = db
-      .select({ id: media.id, remotePath: media.remotePath })
-      .from(media)
-      .where(eq(media.isBlurred, true))
-      .all();
-    for (const row of rows) {
-      const normalized = row.remotePath.trim().replace(/^\/+/, "");
-      if (normalized) {
-        blurredByPath.set(normalized, row.id);
-      }
-    }
-  } catch {
-    // During build/uninitialized DB gracefully degrade to standard public rewriter
-  }
-
-  const resolveBlurred = (rawUrl: string): ResolvedBlurredMedia | null => {
-    if (blurredByPath.size === 0 || !rawUrl) return null;
-    const remotePath = extractImagebedRemotePath(rawUrl, cfg);
-    if (!remotePath) return null;
-    const id = blurredByPath.get(remotePath);
-    if (!id) return null;
-    return {
-      id,
-      remotePath,
-      blurUrl: buildBlurredMediaPreviewUrl(id),
-      fullUrl: buildProtectedMediaOriginalUrl(id),
+    const resolveBlurred = (rawUrl: string): ResolvedBlurredMedia | null => {
+      if (blurredByPath.size === 0 || !rawUrl) return null;
+      const remotePath = extractImagebedRemotePath(rawUrl, cfg);
+      if (!remotePath) return null;
+      const id = blurredByPath.get(remotePath);
+      if (!id) return null;
+      return {
+        id,
+        remotePath,
+        blurUrl: buildBlurredMediaPreviewUrl(id),
+        fullUrl: buildProtectedMediaOriginalUrl(id),
+      };
     };
-  };
 
-  const rewrite = (rawUrl: string): string => {
-    const blurred = resolveBlurred(rawUrl);
-    if (blurred) return blurred.blurUrl;
-    if (!cfg.baseUrl || !cfg.publicBaseUrl) return rawUrl;
-    return rewriteToPublicMediaUrl(rawUrl, cfg.baseUrl, cfg.publicBaseUrl);
-  };
+    const rewrite = (rawUrl: string): string => {
+      const blurred = resolveBlurred(rawUrl);
+      if (blurred) return blurred.blurUrl;
+      if (!cfg.baseUrl || !cfg.publicBaseUrl) return rawUrl;
+      return rewriteToPublicMediaUrl(rawUrl, cfg.baseUrl, cfg.publicBaseUrl);
+    };
 
-  return {
-    rewrite,
-    resolveBlurred,
-    hasBlurred: blurredByPath.size > 0,
-  };
+    return {
+      rewrite,
+      resolveBlurred,
+      hasBlurred: blurredByPath.size > 0,
+    };
+  });
 }
 
 /**
@@ -198,12 +217,8 @@ export function isRemotePathBlurred(
   const normalized = remotePath.trim().replace(/^\/+/, "");
   if (!normalized) return false;
   try {
-    const row = db
-      .select({ isBlurred: media.isBlurred })
-      .from(media)
-      .where(eq(media.remotePath, normalized))
-      .get();
-    return Boolean(row?.isBlurred);
+    const { blurredByPath } = getBlurredPathSnapshot(db);
+    return blurredByPath.has(normalized);
   } catch {
     return false;
   }
@@ -256,79 +271,91 @@ interface BlurCacheEntry {
   expiresAt: number;
 }
 
+interface BlurCacheState {
+  cache: Map<string, BlurCacheEntry>;
+  totalBytes: number;
+}
+
 const BLUR_CACHE_TTL_MS = 30 * 60_000;
 const BLUR_CACHE_MAX_ENTRIES = 120;
 const BLUR_CACHE_MAX_BYTES = 6 * 1024 * 1024;
 
-const blurPreviewCache = new Map<string, BlurCacheEntry>();
-let blurCacheTotalBytes = 0;
+function getBlurCacheState(): BlurCacheState {
+  return getGlobalSingleton<BlurCacheState>("media.blurPreviewCache", () => ({
+    cache: new Map<string, BlurCacheEntry>(),
+    totalBytes: 0,
+  }));
+}
 
-function evictExpiredBlurCache(now: number): void {
-  for (const [key, entry] of blurPreviewCache) {
+function evictExpiredBlurCache(state: BlurCacheState, now: number): void {
+  for (const [key, entry] of state.cache) {
     if (entry.expiresAt <= now) {
-      blurCacheTotalBytes -= entry.buffer.length;
-      blurPreviewCache.delete(key);
+      state.totalBytes -= entry.buffer.length;
+      state.cache.delete(key);
     }
   }
 }
 
 export function getCachedBlurredPreview(key: string): Buffer | null {
+  const state = getBlurCacheState();
   const now = Date.now();
-  const entry = blurPreviewCache.get(key);
+  const entry = state.cache.get(key);
   if (!entry) return null;
   if (entry.expiresAt <= now) {
-    blurCacheTotalBytes -= entry.buffer.length;
-    blurPreviewCache.delete(key);
+    state.totalBytes -= entry.buffer.length;
+    state.cache.delete(key);
     return null;
   }
   // Refresh LRU recency
-  blurPreviewCache.delete(key);
-  blurPreviewCache.set(key, entry);
+  state.cache.delete(key);
+  state.cache.set(key, entry);
   return entry.buffer;
 }
 
 export function setCachedBlurredPreview(key: string, buffer: Buffer): void {
+  const state = getBlurCacheState();
   const now = Date.now();
-  evictExpiredBlurCache(now);
+  evictExpiredBlurCache(state, now);
 
-  const existing = blurPreviewCache.get(key);
+  const existing = state.cache.get(key);
   if (existing) {
-    blurCacheTotalBytes -= existing.buffer.length;
-    blurPreviewCache.delete(key);
+    state.totalBytes -= existing.buffer.length;
+    state.cache.delete(key);
   }
 
   while (
-    blurPreviewCache.size >= BLUR_CACHE_MAX_ENTRIES ||
-    blurCacheTotalBytes + buffer.length > BLUR_CACHE_MAX_BYTES
+    state.cache.size >= BLUR_CACHE_MAX_ENTRIES ||
+    state.totalBytes + buffer.length > BLUR_CACHE_MAX_BYTES
   ) {
-    const oldestKey = blurPreviewCache.keys().next().value;
+    const oldestKey = state.cache.keys().next().value;
     if (!oldestKey) break;
-    const oldest = blurPreviewCache.get(oldestKey);
-    if (oldest) blurCacheTotalBytes -= oldest.buffer.length;
-    blurPreviewCache.delete(oldestKey);
+    const oldest = state.cache.get(oldestKey);
+    if (oldest) state.totalBytes -= oldest.buffer.length;
+    state.cache.delete(oldestKey);
   }
 
   if (buffer.length <= BLUR_CACHE_MAX_BYTES) {
-    blurPreviewCache.set(key, {
+    state.cache.set(key, {
       buffer,
       expiresAt: now + BLUR_CACHE_TTL_MS,
     });
-    blurCacheTotalBytes += buffer.length;
+    state.totalBytes += buffer.length;
   }
 }
 
 export function invalidateBlurredPreviewCache(mediaId?: number): void {
+  const state = getBlurCacheState();
   bumpMarkdownCacheRevision();
   if (mediaId === undefined) {
-    blurPreviewCache.clear();
-    blurCacheTotalBytes = 0;
+    state.cache.clear();
+    state.totalBytes = 0;
     return;
   }
   const prefix = `${mediaId}:`;
-  for (const [key, entry] of blurPreviewCache) {
+  for (const [key, entry] of state.cache) {
     if (key.startsWith(prefix)) {
-      blurCacheTotalBytes -= entry.buffer.length;
-      blurPreviewCache.delete(key);
+      state.totalBytes -= entry.buffer.length;
+      state.cache.delete(key);
     }
   }
 }

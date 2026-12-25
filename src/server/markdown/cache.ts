@@ -1,43 +1,57 @@
 import "server-only";
+import { getGlobalSingleton } from "@/server/cache/runtime-cache";
 
 interface CacheEntry<T> {
   value: T;
   revision: number;
 }
 
-const MAX_ENTRIES = 200;
-const store = new Map<string, CacheEntry<unknown>>();
-let cacheRevision = 1;
+interface MarkdownCacheState {
+  store: Map<string, CacheEntry<unknown>>;
+  revision: number;
+}
+
+const MAX_ENTRIES = 400;
+
+function getState(): MarkdownCacheState {
+  return getGlobalSingleton<MarkdownCacheState>("markdown.cache", () => ({
+    store: new Map<string, CacheEntry<unknown>>(),
+    revision: 1,
+  }));
+}
 
 export function getMarkdownCacheRevision(): number {
-  return cacheRevision;
+  return getState().revision;
 }
 
 export function bumpMarkdownCacheRevision(): void {
-  cacheRevision += 1;
-  store.clear();
+  const state = getState();
+  state.revision += 1;
+  state.store.clear();
 }
 
 export function getCachedMarkdown<T>(key: string): T | null {
-  const entry = store.get(key);
-  if (!entry || entry.revision !== cacheRevision) {
-    if (entry) store.delete(key);
+  const state = getState();
+  const entry = state.store.get(key);
+  if (!entry || entry.revision !== state.revision) {
+    if (entry) state.store.delete(key);
     return null;
   }
   // Refresh LRU recency
-  store.delete(key);
-  store.set(key, entry);
+  state.store.delete(key);
+  state.store.set(key, entry);
   return entry.value as T;
 }
 
 export function setCachedMarkdown<T>(key: string, value: T): void {
-  if (store.has(key)) {
-    store.delete(key);
+  const state = getState();
+  if (state.store.has(key)) {
+    state.store.delete(key);
   }
-  while (store.size >= MAX_ENTRIES) {
-    const oldest = store.keys().next().value;
+  while (state.store.size >= MAX_ENTRIES) {
+    const oldest = state.store.keys().next().value;
     if (oldest === undefined) break;
-    store.delete(oldest);
+    state.store.delete(oldest);
   }
-  store.set(key, { value, revision: cacheRevision });
+  state.store.set(key, { value, revision: state.revision });
 }

@@ -7,6 +7,7 @@ import {
   type BetterSQLite3Database,
 } from "drizzle-orm/better-sqlite3";
 import { env } from "@/server/env";
+import { registerDbConnection } from "@/server/cache/runtime-cache";
 import { openDatabase } from "./open";
 import * as schema from "./schema";
 
@@ -22,7 +23,9 @@ let sqliteInstance: Database.Database | undefined;
 let drizzleInstance: AppDatabase | undefined;
 
 export function createDb(sqlite: Database.Database): AppDatabase {
-  return drizzle(sqlite, { schema });
+  const db = drizzle(sqlite, { schema });
+  registerDbConnection(db, sqlite);
+  return db;
 }
 
 function registerGracefulShutdown(): void {

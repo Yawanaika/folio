@@ -1,7 +1,10 @@
 import "server-only";
 import { lookup } from "node:dns/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { asc, desc, eq } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { friendLink } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -16,6 +19,55 @@ import type {
 } from "./contracts";
 
 const CHECK_TIMEOUT_MS = 8_000;
+
+function sendPinnedProbe(
+  parsed: URL,
+  pinned: { address: string; family: 4 | 6 },
+  method: "HEAD" | "GET",
+): Promise<number> {
+  const isHttps = parsed.protocol === "https:";
+  const requester = isHttps ? httpsRequest : httpRequest;
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+
+    const req = requester(
+      {
+        protocol: parsed.protocol,
+        hostname: pinned.address,
+        family: pinned.family,
+        port: parsed.port || undefined,
+        method,
+        path: `${parsed.pathname}${parsed.search}` || "/",
+        ...(isHttps && !isIP(host) ? { servername: host } : {}),
+        headers: {
+          Host: parsed.host,
+          "user-agent": "Folio-FriendCheck/1.0",
+          accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+        },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        res.resume();
+        done(() => resolve(status));
+      },
+    );
+
+    const timer = setTimeout(() => {
+      req.destroy(new Error("请求超时"));
+    }, CHECK_TIMEOUT_MS);
+
+    req.on("error", (err) => done(() => reject(err)));
+    req.end();
+  });
+}
 
 async function probeFriendUrl(
   rawUrl: string,
@@ -32,25 +84,32 @@ async function probeFriendUrl(
   }
 
   const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  let pinned: { address: string; family: 4 | 6 };
   if (isIP(host)) {
     if (!isPublicIp(host)) {
       return { ok: false, statusCode: null, error: "禁止探测内网地址" };
     }
+    pinned = { address: host, family: isIP(host) as 4 | 6 };
   } else {
     try {
-      const resolved = await lookup(host, { all: true });
+      const resolved = await lookup(host, { all: true, order: "verbatim" });
       if (
         resolved.length === 0 ||
         resolved.some((addr) => !isPublicIp(addr.address))
       ) {
         return { ok: false, statusCode: null, error: "域名解析到非公网地址" };
       }
+      const first = resolved[0]!;
+      pinned = { address: first.address, family: first.family as 4 | 6 };
     } catch {
       return { ok: false, statusCode: null, error: "DNS 解析失败" };
     }
   }
 
   const runProbe = async (method: "HEAD" | "GET") => {
+    if (fetcher === fetch) {
+      return sendPinnedProbe(parsed, pinned, method);
+    }
     const controller = new AbortController();
     const timer = setTimeout(
       () => controller.abort(new Error("请求超时")),
@@ -118,14 +177,20 @@ export function createFriendsService(db: AppDatabase) {
 
   return {
     listPublic(): FriendLinkDto[] {
-      const rw = createSiteMediaRewriter(db).rewrite;
-      return db
-        .select()
-        .from(friendLink)
-        .where(eq(friendLink.isVisible, true))
-        .orderBy(asc(friendLink.sortOrder), asc(friendLink.id))
-        .all()
-        .map((row) => toDto(row, rw));
+      return getDbCache(db).getOrCompute(
+        ["friends", "media"],
+        "friends:public",
+        () => {
+          const rw = createSiteMediaRewriter(db).rewrite;
+          return db
+            .select()
+            .from(friendLink)
+            .where(eq(friendLink.isVisible, true))
+            .orderBy(asc(friendLink.sortOrder), asc(friendLink.id))
+            .all()
+            .map((row) => toDto(row, rw));
+        },
+      );
     },
 
     listAdmin(): FriendLinkDto[] {
@@ -156,6 +221,7 @@ export function createFriendsService(db: AppDatabase) {
         .returning()
         .get();
       if (!created) throw errors.internal("创建友链失败");
+      invalidateDbCache(db, ["friends"]);
       return toDto(created);
     },
 
@@ -189,12 +255,14 @@ export function createFriendsService(db: AppDatabase) {
         .returning()
         .get();
       if (!updated) throw errors.notFound("友链不存在");
+      invalidateDbCache(db, ["friends"]);
       return toDto(updated);
     },
 
     delete(id: number): void {
       const res = db.delete(friendLink).where(eq(friendLink.id, id)).run();
       if (res.changes === 0) throw errors.notFound("友链不存在");
+      invalidateDbCache(db, ["friends"]);
     },
 
     async checkAllHealth(
@@ -236,6 +304,7 @@ export function createFriendsService(db: AppDatabase) {
           worker(),
         ),
       );
+      invalidateDbCache(db, ["friends"]);
 
       return {
         total: rows.length,

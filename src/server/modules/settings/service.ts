@@ -1,5 +1,6 @@
 import "server-only";
-import { asc } from "drizzle-orm";
+import { asc, notLike } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -83,9 +84,9 @@ export function createSettingsService(db: AppDatabase) {
       return db
         .select()
         .from(siteSetting)
+        .where(notLike(siteSetting.key, "private.%"))
         .orderBy(asc(siteSetting.key))
         .all()
-        .filter((row) => !row.key.startsWith("private."))
         .map((row) => ({
           key: row.key,
           value: row.valueJson,
@@ -94,57 +95,71 @@ export function createSettingsService(db: AppDatabase) {
     },
 
     getPublic(): PublicSiteSettings {
-      const rows = db.select().from(siteSetting).all();
-      const map = new Map<string, unknown>();
-      for (const row of rows) {
-        if (!row.key.startsWith("private.")) {
-          map.set(row.key, row.valueJson);
-        }
-      }
+      return getDbCache(db).getOrCompute(
+        ["settings", "media"],
+        "settings:public",
+        () => {
+          const rows = db
+            .select()
+            .from(siteSetting)
+            .where(notLike(siteSetting.key, "private.%"))
+            .all();
+          const map = new Map<string, unknown>();
+          for (const row of rows) {
+            map.set(row.key, row.valueJson);
+          }
 
-      const str = (key: string, fallback: string) => {
-        const val = map.get(key);
-        return typeof val === "string" && val.trim() ? val.trim() : fallback;
-      };
+          const str = (key: string, fallback: string) => {
+            const val = map.get(key);
+            return typeof val === "string" && val.trim() ? val.trim() : fallback;
+          };
 
-      const rewriteMedia = createSiteMediaRewriter(db).rewrite;
-      const title = str("site.title", "Folio");
-      const tabTitle = str("site.tabTitle", title);
-      const favicon = rewriteMedia(normalizeSiteAssetUrl(map.get("site.favicon")));
-      const ogImage = rewriteMedia(normalizeSiteAssetUrl(map.get("site.ogImage")));
-      const twitterCard = parseTwitterCard(map.get("site.twitterCard"));
-      const twitterHandle = normalizeTwitterHandle(map.get("site.twitterHandle"));
-      const navTabs = parseNavTabs(map.get("site.navTabs"));
-      const rawHero = parseHomeHero(map.get("site.hero"));
-      const hero: HomeHeroConfig = {
-        ...rawHero,
-        avatar: rawHero.avatar ? rewriteMedia(rawHero.avatar) : "",
-      };
+          const rewriteMedia = createSiteMediaRewriter(db).rewrite;
+          const title = str("site.title", "Folio");
+          const tabTitle = str("site.tabTitle", title);
+          const favicon = rewriteMedia(
+            normalizeSiteAssetUrl(map.get("site.favicon")),
+          );
+          const ogImage = rewriteMedia(
+            normalizeSiteAssetUrl(map.get("site.ogImage")),
+          );
+          const twitterCard = parseTwitterCard(map.get("site.twitterCard"));
+          const twitterHandle = normalizeTwitterHandle(
+            map.get("site.twitterHandle"),
+          );
+          const navTabs = parseNavTabs(map.get("site.navTabs"));
+          const rawHero = parseHomeHero(map.get("site.hero"));
+          const hero: HomeHeroConfig = {
+            ...rawHero,
+            avatar: rawHero.avatar ? rewriteMedia(rawHero.avatar) : "",
+          };
 
-      const extra: Record<string, unknown> = {};
-      for (const [k, v] of map.entries()) {
-        if (!CORE_KEYS.has(k)) {
-          extra[k] = v;
-        }
-      }
+          const extra: Record<string, unknown> = {};
+          for (const [k, v] of map.entries()) {
+            if (!CORE_KEYS.has(k)) {
+              extra[k] = v;
+            }
+          }
 
-      return {
-        title,
-        tabTitle,
-        favicon,
-        ogImage,
-        twitterCard,
-        twitterHandle,
-        subtitle: str(
-          "site.subtitle",
-          "A minimal, fast personal blog and digital garden.",
-        ),
-        author: str("site.author", "Owner"),
-        language: str("site.language", "zh-CN"),
-        navTabs,
-        hero,
-        extra,
-      };
+          return {
+            title,
+            tabTitle,
+            favicon,
+            ogImage,
+            twitterCard,
+            twitterHandle,
+            subtitle: str(
+              "site.subtitle",
+              "A minimal, fast personal blog and digital garden.",
+            ),
+            author: str("site.author", "Owner"),
+            language: str("site.language", "zh-CN"),
+            navTabs,
+            hero,
+            extra,
+          };
+        },
+      );
     },
 
     upsertMany(input: UpsertSettingsInput): SiteSettingItem[] {
@@ -244,6 +259,7 @@ export function createSettingsService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+      invalidateDbCache(db, ["settings", "externalLinks"]);
       return this.listAll();
     },
   };

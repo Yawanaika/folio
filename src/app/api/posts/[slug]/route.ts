@@ -1,7 +1,7 @@
 import { getDb } from "@/server/db/client";
 import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
-import { renderMarkdownWithToc } from "@/server/markdown";
+import { renderMarkdownWithTocCached } from "@/server/markdown";
 import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import { getPostsService } from "@/server/modules/posts";
 
@@ -20,7 +20,11 @@ export async function GET(
       const linkKindMap = new Map(
         post.outboundLinks.map((item) => [item.slug, item.kind]),
       );
-      const rendered = await renderMarkdownWithToc(
+      const linkKey = post.outboundLinks
+        .map((item) => `${item.slug}:${item.kind}`)
+        .join(",");
+      const rendered = await renderMarkdownWithTocCached(
+        `${post.kind}:${post.id}:${post.updatedAt}:${linkKey}`,
         post.content,
         (targetSlug) => {
           const targetKind = linkKindMap.get(targetSlug);

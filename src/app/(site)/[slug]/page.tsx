@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getPostsService, postSlugSchema } from "@/server/modules/posts";
+import { getRequestPublicPostBySlug } from "@/server/loaders";
+import { postSlugSchema } from "@/server/modules/posts";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
@@ -22,7 +23,7 @@ export async function generateMetadata({
       robots: { index: false, follow: false },
     });
   }
-  const page = getPostsService().getPublicBySlug(slug);
+  const page = getRequestPublicPostBySlug(slug);
   if (!page || page.kind !== "page") {
     return buildPageMetadata({
       title: "未找到页面",
@@ -50,7 +51,7 @@ export default async function StandalonePage({
   if (!postSlugSchema.safeParse(slug).success) {
     notFound();
   }
-  const page = getPostsService().getPublicBySlug(slug);
+  const page = getRequestPublicPostBySlug(slug);
   if (!page || page.kind !== "page") {
     notFound();
   }

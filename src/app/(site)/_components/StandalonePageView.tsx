@@ -1,12 +1,17 @@
-import { renderMarkdown } from "@/server/markdown";
+import { renderMarkdownCached } from "@/server/markdown";
 import type { PostDetailDto } from "@/server/modules/posts";
 import { ProseBlurEnhancer } from "./ProseBlurEnhancer";
 import { postHref } from "./format";
 
 export async function StandalonePageView({ page }: { page: PostDetailDto }) {
   const linkKinds = new Map(page.outboundLinks.map((l) => [l.slug, l.kind]));
-  const html = await renderMarkdown(page.content, (targetSlug) =>
-    postHref(linkKinds.get(targetSlug) ?? "post", targetSlug),
+  const linkKey = page.outboundLinks
+    .map((l) => `${l.slug}:${l.kind}`)
+    .join(",");
+  const html = await renderMarkdownCached(
+    `page:${page.id}:${page.updatedAt}:${linkKey}`,
+    page.content,
+    (targetSlug) => postHref(linkKinds.get(targetSlug) ?? "post", targetSlug),
   );
   const pageContainerId = `folio-page-${page.id}`;
 

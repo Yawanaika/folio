@@ -23,13 +23,24 @@ function buildUstarHeader(
   if (nameBytes.length <= 100) {
     nameBytes.copy(header, 0);
   } else {
-    // Split on slash into ustar prefix (155 bytes) + name (100 bytes)
+    // Split on slash into ustar prefix (155 bytes) + name (100 bytes), preserving extension.
     const slash = name.lastIndexOf("/");
-    if (slash > 0 && Buffer.byteLength(name.slice(0, slash)) <= 155) {
-      Buffer.from(name.slice(0, slash), "utf8").copy(header, 345, 0, 155);
-      Buffer.from(name.slice(slash + 1), "utf8").copy(header, 0, 0, 100);
+    const dirPart = slash > 0 ? name.slice(0, slash) : "";
+    const basePart = slash > 0 ? name.slice(slash + 1) : name;
+    const dot = basePart.lastIndexOf(".");
+    const ext = dot > 0 && basePart.length - dot <= 12 ? basePart.slice(dot) : "";
+    const stem = ext ? basePart.slice(0, dot) : basePart;
+    const maxStemBytes = 100 - Buffer.byteLength(ext, "utf8");
+    const safeBase =
+      Buffer.byteLength(basePart, "utf8") <= 100
+        ? basePart
+        : `${Buffer.from(stem, "utf8").subarray(0, Math.max(1, maxStemBytes)).toString("utf8")}${ext}`;
+
+    if (dirPart && Buffer.byteLength(dirPart, "utf8") <= 155) {
+      Buffer.from(dirPart, "utf8").copy(header, 345, 0, 155);
+      Buffer.from(safeBase, "utf8").copy(header, 0, 0, 100);
     } else {
-      nameBytes.subarray(0, 100).copy(header, 0);
+      Buffer.from(safeBase, "utf8").copy(header, 0, 0, 100);
     }
   }
 

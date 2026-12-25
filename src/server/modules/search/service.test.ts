@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createDb } from "@/server/db/client";
 import { runMigrations } from "@/server/db/migrate";
 import { openDatabase } from "@/server/db/open";
+import { siteSetting } from "@/server/db/schema";
 import { createPostsService } from "@/server/modules/posts";
 import { createSearchService } from "./service";
 
@@ -136,6 +137,60 @@ describe("search service (FTS5 trigram + LIKE fallback)", () => {
       const multiWord = search.search({ q: "Go tutorial", limit: 10 });
       expect(multiWord.total).toBe(1);
       expect(multiWord.items[0]?.slug).toBe("go-concurrency-tutorial");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("searches Steam cache (private.gamesSteamCache) and custom site.games records", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const search = createSearchService(sqlite);
+
+      db.insert(siteSetting)
+        .values([
+          {
+            key: "private.gamesSteamCache",
+            valueJson: {
+              snapshot: {
+                recentGames: [
+                  {
+                    appId: 367520,
+                    name: "Hollow Knight",
+                    playtimeForeverMinutes: 3600,
+                  },
+                ],
+              },
+            },
+          },
+          {
+            key: "site.games",
+            valueJson: {
+              games: [
+                {
+                  id: "zelda-totk",
+                  title: "塞尔达传说：王国之泪",
+                  platformLabel: "Nintendo Switch",
+                  note: "旷野探索神作",
+                  visible: true,
+                },
+              ],
+            },
+          },
+        ])
+        .run();
+
+      const steamHit = search.search({ q: "Hollow", kind: "game", limit: 10 });
+      expect(steamHit.total).toBe(1);
+      expect(steamHit.items[0]?.title).toBe("Hollow Knight");
+      expect(steamHit.items[0]?.summary).toContain("60.0");
+
+      const customHit = search.search({ q: "王国之泪", kind: "game", limit: 10 });
+      expect(customHit.total).toBe(1);
+      expect(customHit.items[0]?.title).toBe("塞尔达传说：王国之泪");
+      expect(customHit.items[0]?.summary).toContain("Nintendo Switch");
     } finally {
       sqlite.close();
     }

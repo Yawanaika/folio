@@ -1,6 +1,8 @@
 import "server-only";
-import { and, asc, desc, eq, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, ne } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
+import { isSqliteUniqueError } from "@/server/db/errors";
 import { project } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
@@ -112,45 +114,75 @@ export function createProjectsService(db: AppDatabase) {
     },
 
     listPublic(): ProjectDto[] {
-      const rw = createSiteMediaRewriter(db).rewrite;
-      return db
-        .select()
-        .from(project)
-        .where(eq(project.isVisible, true))
-        .orderBy(
-          desc(project.isFeatured),
-          asc(project.sortOrder),
-          desc(project.id),
-        )
-        .all()
-        .map((row) => toDto(row, rw));
+      return getDbCache(db).getOrCompute(
+        ["projects", "media"],
+        "projects:public",
+        () => {
+          const rw = createSiteMediaRewriter(db).rewrite;
+          return db
+            .select()
+            .from(project)
+            .where(eq(project.isVisible, true))
+            .orderBy(
+              desc(project.isFeatured),
+              asc(project.sortOrder),
+              desc(project.id),
+            )
+            .all()
+            .map((row) => toDto(row, rw));
+        },
+      );
+    },
+
+    countPublic(): number {
+      return getDbCache(db).getOrCompute(
+        ["projects"],
+        "projects:publicCount",
+        () => {
+          const row = db
+            .select({ total: count() })
+            .from(project)
+            .where(eq(project.isVisible, true))
+            .get();
+          return Number(row?.total ?? 0);
+        },
+      );
     },
 
     create(input: CreateProjectInput): ProjectDto {
       const now = new Date();
       const slug = resolveUniqueSlug(input.slug, input.title);
-      const created = db
-        .insert(project)
-        .values({
-          title: input.title,
-          slug,
-          tagline: input.tagline,
-          description: input.description,
-          cover: input.cover,
-          repoUrl: input.repoUrl,
-          demoUrl: input.demoUrl,
-          techStack: input.techStack,
-          status: input.status,
-          period: input.period,
-          isFeatured: input.isFeatured,
-          sortOrder: input.sortOrder,
-          isVisible: input.isVisible,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning()
-        .get();
+      let created: typeof project.$inferSelect | undefined;
+      try {
+        created = db
+          .insert(project)
+          .values({
+            title: input.title,
+            slug,
+            tagline: input.tagline,
+            description: input.description,
+            cover: input.cover,
+            repoUrl: input.repoUrl,
+            demoUrl: input.demoUrl,
+            techStack: input.techStack,
+            status: input.status,
+            period: input.period,
+            isFeatured: input.isFeatured,
+            sortOrder: input.sortOrder,
+            isVisible: input.isVisible,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning()
+          .get();
+      } catch (error) {
+        if (isSqliteUniqueError(error)) {
+          throw errors.conflict(`项目标识「${slug}」已存在`);
+        }
+        throw error;
+      }
       if (!created) throw errors.internal("创建项目失败");
+      invalidateDbCache(db, ["projects"]);
       return toDto(created);
     },
 
@@ -174,38 +206,47 @@ export function createProjectsService(db: AppDatabase) {
         }
       }
 
-      const updated = db
-        .update(project)
-        .set({
-          ...(input.title !== undefined ? { title: input.title } : {}),
-          ...(nextSlug !== undefined ? { slug: nextSlug } : {}),
-          ...(input.tagline !== undefined ? { tagline: input.tagline } : {}),
-          ...(input.description !== undefined
-            ? { description: input.description }
-            : {}),
-          ...(input.cover !== undefined ? { cover: input.cover } : {}),
-          ...(input.repoUrl !== undefined ? { repoUrl: input.repoUrl } : {}),
-          ...(input.demoUrl !== undefined ? { demoUrl: input.demoUrl } : {}),
-          ...(input.techStack !== undefined
-            ? { techStack: input.techStack }
-            : {}),
-          ...(input.status !== undefined ? { status: input.status } : {}),
-          ...(input.period !== undefined ? { period: input.period } : {}),
-          ...(input.isFeatured !== undefined
-            ? { isFeatured: input.isFeatured }
-            : {}),
-          ...(input.sortOrder !== undefined
-            ? { sortOrder: input.sortOrder }
-            : {}),
-          ...(input.isVisible !== undefined
-            ? { isVisible: input.isVisible }
-            : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(project.id, id))
-        .returning()
-        .get();
+      let updated: typeof project.$inferSelect | undefined;
+      try {
+        updated = db
+          .update(project)
+          .set({
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(nextSlug !== undefined ? { slug: nextSlug } : {}),
+            ...(input.tagline !== undefined ? { tagline: input.tagline } : {}),
+            ...(input.description !== undefined
+              ? { description: input.description }
+              : {}),
+            ...(input.cover !== undefined ? { cover: input.cover } : {}),
+            ...(input.repoUrl !== undefined ? { repoUrl: input.repoUrl } : {}),
+            ...(input.demoUrl !== undefined ? { demoUrl: input.demoUrl } : {}),
+            ...(input.techStack !== undefined
+              ? { techStack: input.techStack }
+              : {}),
+            ...(input.status !== undefined ? { status: input.status } : {}),
+            ...(input.period !== undefined ? { period: input.period } : {}),
+            ...(input.isFeatured !== undefined
+              ? { isFeatured: input.isFeatured }
+              : {}),
+            ...(input.sortOrder !== undefined
+              ? { sortOrder: input.sortOrder }
+              : {}),
+            ...(input.isVisible !== undefined
+              ? { isVisible: input.isVisible }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(project.id, id))
+          .returning()
+          .get();
+      } catch (error) {
+        if (isSqliteUniqueError(error)) {
+          throw errors.conflict(`项目标识「${nextSlug ?? existing.slug}」已存在`);
+        }
+        throw error;
+      }
       if (!updated) throw errors.internal("更新项目失败");
+      invalidateDbCache(db, ["projects"]);
       return toDto(updated);
     },
 
@@ -217,6 +258,7 @@ export function createProjectsService(db: AppDatabase) {
         .get();
       if (!existing) throw errors.notFound("项目不存在");
       db.delete(project).where(eq(project.id, id)).run();
+      invalidateDbCache(db, ["projects"]);
     },
   };
 }

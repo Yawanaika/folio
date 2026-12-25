@@ -6,7 +6,9 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
+  isNull,
   lt,
   lte,
   ne,
@@ -14,6 +16,11 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
+import {
+  acknowledgeDbWrite,
+  getDbCache,
+  invalidateDbCache,
+} from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { escapeLikePattern, isSqliteUniqueError } from "@/server/db/errors";
 import { env } from "@/server/env";
@@ -140,9 +147,32 @@ function resolveUniquePostSlug(
   return `${kind}-${Date.now().toString(36)}-${crypto.randomBytes(2).toString("hex")}`;
 }
 
+const POST_SUMMARY_COLUMNS = {
+  id: post.id,
+  kind: post.kind,
+  maturity: post.maturity,
+  title: post.title,
+  slug: post.slug,
+  summary: post.summary,
+  cover: post.cover,
+  categoryId: post.categoryId,
+  status: post.status,
+  isPinned: post.isPinned,
+  views: post.views,
+  likes: post.likes,
+  wordCount: post.wordCount,
+  readingTime: post.readingTime,
+  publishedAt: post.publishedAt,
+  scheduledAt: post.scheduledAt,
+  createdAt: post.createdAt,
+  updatedAt: post.updatedAt,
+} as const;
+
+type PostSummaryRow = Omit<typeof post.$inferSelect, "content">;
+
 export function createPostsService(db: AppDatabase) {
   function hydrateSummaries(
-    rows: Array<typeof post.$inferSelect>,
+    rows: PostSummaryRow[],
     options: { protectBlurred?: boolean } = {},
   ): PostSummaryDto[] {
     if (rows.length === 0) return [];
@@ -428,9 +458,39 @@ export function createPostsService(db: AppDatabase) {
   return {
     /**
      * Promotes any scheduled posts whose `scheduledAt <= now` into `published`.
+     * Tracks the earliest scheduled timestamp in `DbRuntimeCache` so steady-state
+     * reads execute zero SQL queries when nothing is due.
      */
     publishDueScheduledPosts(now = new Date()): number {
       if (env.SITE_READ_ONLY) return 0;
+
+      const cache = getDbCache(db);
+      cache.syncExternalWrites();
+
+      const nowMs = now.getTime();
+      if (cache.nextScheduledAt === null) return 0;
+      if (
+        typeof cache.nextScheduledAt === "number" &&
+        nowMs < cache.nextScheduledAt
+      ) {
+        return 0;
+      }
+
+      if (cache.nextScheduledAt === undefined) {
+        const earliest = db
+          .select({ scheduledAt: post.scheduledAt })
+          .from(post)
+          .where(eq(post.status, "scheduled"))
+          .orderBy(asc(post.scheduledAt))
+          .limit(1)
+          .get();
+        cache.nextScheduledAt = earliest?.scheduledAt
+          ? earliest.scheduledAt.getTime()
+          : null;
+        if (cache.nextScheduledAt === null || nowMs < cache.nextScheduledAt) {
+          return 0;
+        }
+      }
 
       // Fast read-only pre-check to avoid taking a write lock when nothing is due.
       const hasDue = db
@@ -439,9 +499,21 @@ export function createPostsService(db: AppDatabase) {
         .where(and(eq(post.status, "scheduled"), lte(post.scheduledAt, now)))
         .limit(1)
         .get();
-      if (!hasDue) return 0;
+      if (!hasDue) {
+        const nextRow = db
+          .select({ scheduledAt: post.scheduledAt })
+          .from(post)
+          .where(eq(post.status, "scheduled"))
+          .orderBy(asc(post.scheduledAt))
+          .limit(1)
+          .get();
+        cache.nextScheduledAt = nextRow?.scheduledAt
+          ? nextRow.scheduledAt.getTime()
+          : null;
+        return 0;
+      }
 
-      return db.transaction(
+      const promotedCount = db.transaction(
         (tx) => {
           const due = tx
             .select({
@@ -491,238 +563,300 @@ export function createPostsService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+
+      if (promotedCount > 0) {
+        cache.invalidate(["posts", "taxonomy"]);
+      }
+      const nextRow = db
+        .select({ scheduledAt: post.scheduledAt })
+        .from(post)
+        .where(eq(post.status, "scheduled"))
+        .orderBy(asc(post.scheduledAt))
+        .limit(1)
+        .get();
+      cache.nextScheduledAt = nextRow?.scheduledAt
+        ? nextRow.scheduledAt.getTime()
+        : null;
+
+      return promotedCount;
     },
 
     listPublic(query: PublicPostListQuery): PaginatedPostsDto {
       this.publishDueScheduledPosts();
+      const cacheKey = `posts:listPublic:${query.kind ?? ""}:${query.maturity ?? ""}:${query.category ?? ""}:${query.tag ?? ""}:${query.page}:${query.size}`;
 
-      const conditions: SQL[] = [
-        eq(post.status, "published"),
-        query.kind ? eq(post.kind, query.kind) : inArray(post.kind, ["post", "note"]),
-      ];
+      return getDbCache(db).getOrCompute(
+        ["posts", "taxonomy", "media"],
+        cacheKey,
+        () => {
+          const conditions: SQL[] = [
+            eq(post.status, "published"),
+            query.kind
+              ? eq(post.kind, query.kind)
+              : inArray(post.kind, ["post", "note"]),
+          ];
 
-      if (query.maturity) {
-        conditions.push(eq(post.maturity, query.maturity));
-      }
+          if (query.maturity) {
+            conditions.push(eq(post.maturity, query.maturity));
+          }
 
-      if (
-        !appendTaxonomyConditions(conditions, query.category, query.tag)
-      ) {
-        return emptyPaginatedPosts(query.page, query.size);
-      }
+          if (
+            !appendTaxonomyConditions(conditions, query.category, query.tag)
+          ) {
+            return emptyPaginatedPosts(query.page, query.size);
+          }
 
-      const whereClause = and(...conditions);
-      const countRow = db
-        .select({ count: sql<number>`count(*)` })
-        .from(post)
-        .where(whereClause)
-        .get();
-      const total = Number(countRow?.count ?? 0);
-      const offset = (query.page - 1) * query.size;
+          const whereClause = and(...conditions);
+          const countRow = db
+            .select({ count: sql<number>`count(*)` })
+            .from(post)
+            .where(whereClause)
+            .get();
+          const total = Number(countRow?.count ?? 0);
+          const offset = (query.page - 1) * query.size;
 
-      const rows = db
-        .select()
-        .from(post)
-        .where(whereClause)
-        .orderBy(desc(post.isPinned), desc(post.publishedAt), desc(post.id))
-        .limit(query.size)
-        .offset(offset)
-        .all();
+          const rows =
+            total === 0 || offset >= total
+              ? []
+              : db
+                  .select(POST_SUMMARY_COLUMNS)
+                  .from(post)
+                  .where(whereClause)
+                  .orderBy(
+                    desc(post.isPinned),
+                    desc(post.publishedAt),
+                    desc(post.id),
+                  )
+                  .limit(query.size)
+                  .offset(offset)
+                  .all();
 
-      return {
-        items: hydrateSummaries(rows, { protectBlurred: true }),
-        total,
-        page: query.page,
-        size: query.size,
-        totalPages: total === 0 ? 0 : Math.ceil(total / query.size),
-      };
+          return {
+            items: hydrateSummaries(rows, { protectBlurred: true }),
+            total,
+            page: query.page,
+            size: query.size,
+            totalPages: total === 0 ? 0 : Math.ceil(total / query.size),
+          };
+        },
+      );
     },
 
     getPublicBySlug(slug: string): PostDetailDto | null {
       this.publishDueScheduledPosts();
 
-      const row = db
-        .select()
-        .from(post)
-        .where(and(eq(post.slug, slug), eq(post.status, "published")))
-        .get();
-      if (!row) return null;
-
-      const [summary] = hydrateSummaries([row], { protectBlurred: true });
-      if (!summary) return null;
-
-      const outboundRows = queryRelatedPublishedPosts("outbound", row.id);
-      const backlinkRows = queryRelatedPublishedPosts("backlink", row.id);
-
-      let prev: PostLinkRef | null = null;
-      let next: PostLinkRef | null = null;
-      if (row.kind !== "page" && row.publishedAt) {
-        const prevRow = db
-          .select({
-            id: post.id,
-            kind: post.kind,
-            title: post.title,
-            slug: post.slug,
-            summary: post.summary,
-          })
-          .from(post)
-          .where(
-            and(
-              eq(post.status, "published"),
-              eq(post.kind, row.kind),
-              or(
-                lt(post.publishedAt, row.publishedAt),
-                and(eq(post.publishedAt, row.publishedAt), lt(post.id, row.id)),
-              ),
-              ne(post.id, row.id),
-            ),
-          )
-          .orderBy(desc(post.publishedAt), desc(post.id))
-          .limit(1)
-          .get();
-
-        const nextRow = db
-          .select({
-            id: post.id,
-            kind: post.kind,
-            title: post.title,
-            slug: post.slug,
-            summary: post.summary,
-          })
-          .from(post)
-          .where(
-            and(
-              eq(post.status, "published"),
-              eq(post.kind, row.kind),
-              or(
-                gt(post.publishedAt, row.publishedAt),
-                and(eq(post.publishedAt, row.publishedAt), gt(post.id, row.id)),
-              ),
-              ne(post.id, row.id),
-            ),
-          )
-          .orderBy(asc(post.publishedAt), asc(post.id))
-          .limit(1)
-          .get();
-
-        prev = prevRow ? toLinkRef(prevRow) : null;
-        next = nextRow ? toLinkRef(nextRow) : null;
-      }
-
-      let related: PostLinkRef[] = [];
-      if (row.kind !== "page") {
-        const excludeIds = new Set<number>([
-          row.id,
-          ...outboundRows.map((r) => r.id),
-          ...backlinkRows.map((r) => r.id),
-          ...(prev ? [prev.id] : []),
-          ...(next ? [next.id] : []),
-        ]);
-        const currentTagIds = summary.tags.map((t) => t.id);
-        const scores = new Map<number, number>();
-
-        if (currentTagIds.length > 0) {
-          const sharedTagRows = db
-            .select({ postId: postTag.postId })
-            .from(postTag)
-            .where(inArray(postTag.tagId, currentTagIds))
-            .all();
-          for (const tr of sharedTagRows) {
-            if (excludeIds.has(tr.postId)) continue;
-            scores.set(tr.postId, (scores.get(tr.postId) ?? 0) + 3);
-          }
-        }
-
-        if (row.categoryId !== null) {
-          const sameCatRows = db
-            .select({ id: post.id })
+      return getDbCache(db).getOrCompute(
+        ["posts", "taxonomy", "media"],
+        `posts:slug:${slug}`,
+        () => {
+          const row = db
+            .select()
             .from(post)
-            .where(
-              and(
-                eq(post.status, "published"),
-                eq(post.categoryId, row.categoryId),
-                inArray(post.kind, ["post", "note"]),
-                ne(post.id, row.id),
-              ),
-            )
-            .limit(20)
-            .all();
-          for (const cr of sameCatRows) {
-            if (excludeIds.has(cr.id)) continue;
-            scores.set(cr.id, (scores.get(cr.id) ?? 0) + 1);
+            .where(and(eq(post.slug, slug), eq(post.status, "published")))
+            .get();
+          if (!row) return null;
+
+          const [summary] = hydrateSummaries([row], { protectBlurred: true });
+          if (!summary) return null;
+
+          const outboundRows = queryRelatedPublishedPosts("outbound", row.id);
+          const backlinkRows = queryRelatedPublishedPosts("backlink", row.id);
+
+          let prev: PostLinkRef | null = null;
+          let next: PostLinkRef | null = null;
+          if (row.kind !== "page" && row.publishedAt) {
+            const prevRow = db
+              .select({
+                id: post.id,
+                kind: post.kind,
+                title: post.title,
+                slug: post.slug,
+                summary: post.summary,
+              })
+              .from(post)
+              .where(
+                and(
+                  eq(post.status, "published"),
+                  eq(post.kind, row.kind),
+                  or(
+                    lt(post.publishedAt, row.publishedAt),
+                    and(
+                      eq(post.publishedAt, row.publishedAt),
+                      lt(post.id, row.id),
+                    ),
+                  ),
+                  ne(post.id, row.id),
+                ),
+              )
+              .orderBy(desc(post.publishedAt), desc(post.id))
+              .limit(1)
+              .get();
+
+            const nextRow = db
+              .select({
+                id: post.id,
+                kind: post.kind,
+                title: post.title,
+                slug: post.slug,
+                summary: post.summary,
+              })
+              .from(post)
+              .where(
+                and(
+                  eq(post.status, "published"),
+                  eq(post.kind, row.kind),
+                  or(
+                    gt(post.publishedAt, row.publishedAt),
+                    and(
+                      eq(post.publishedAt, row.publishedAt),
+                      gt(post.id, row.id),
+                    ),
+                  ),
+                  ne(post.id, row.id),
+                ),
+              )
+              .orderBy(asc(post.publishedAt), asc(post.id))
+              .limit(1)
+              .get();
+
+            prev = prevRow ? toLinkRef(prevRow) : null;
+            next = nextRow ? toLinkRef(nextRow) : null;
           }
-        }
 
-        const candidateIds = [...scores.entries()]
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 12)
-          .map(([id]) => id);
+          let related: PostLinkRef[] = [];
+          if (row.kind !== "page") {
+            const excludeIds = new Set<number>([
+              row.id,
+              ...outboundRows.map((r) => r.id),
+              ...backlinkRows.map((r) => r.id),
+              ...(prev ? [prev.id] : []),
+              ...(next ? [next.id] : []),
+            ]);
+            const currentTagIds = summary.tags.map((t) => t.id);
+            const scores = new Map<number, number>();
 
-        if (candidateIds.length > 0) {
-          const relRows = db
-            .select({
-              id: post.id,
-              kind: post.kind,
-              title: post.title,
-              slug: post.slug,
-              summary: post.summary,
-              publishedAt: post.publishedAt,
-            })
-            .from(post)
-            .where(
-              and(
-                inArray(post.id, candidateIds),
-                eq(post.status, "published"),
-                inArray(post.kind, ["post", "note"]),
-              ),
-            )
-            .all();
-          related = relRows
-            .sort((a, b) => {
-              const diff = (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0);
-              if (diff !== 0) return diff;
-              return (
-                (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0)
-              );
-            })
-            .slice(0, 4)
-            .map(toLinkRef);
-        }
-      }
+            if (currentTagIds.length > 0) {
+              const sharedTagRows = db
+                .select({ postId: postTag.postId })
+                .from(postTag)
+                .innerJoin(post, eq(postTag.postId, post.id))
+                .where(
+                  and(
+                    inArray(postTag.tagId, currentTagIds),
+                    eq(post.status, "published"),
+                    inArray(post.kind, ["post", "note"]),
+                    ne(post.id, row.id),
+                  ),
+                )
+                .all();
+              for (const tr of sharedTagRows) {
+                if (excludeIds.has(tr.postId)) continue;
+                scores.set(tr.postId, (scores.get(tr.postId) ?? 0) + 3);
+              }
+            }
 
-      return {
-        ...summary,
-        content: row.content,
-        outboundLinks: outboundRows.map(toLinkRef),
-        backlinks: backlinkRows.map(toLinkRef),
-        related,
-        prev,
-        next,
-      };
+            if (row.categoryId !== null) {
+              const sameCatRows = db
+                .select({ id: post.id })
+                .from(post)
+                .where(
+                  and(
+                    eq(post.status, "published"),
+                    eq(post.categoryId, row.categoryId),
+                    inArray(post.kind, ["post", "note"]),
+                    ne(post.id, row.id),
+                  ),
+                )
+                .limit(20)
+                .all();
+              for (const cr of sameCatRows) {
+                if (excludeIds.has(cr.id)) continue;
+                scores.set(cr.id, (scores.get(cr.id) ?? 0) + 1);
+              }
+            }
+
+            const candidateIds = [...scores.entries()]
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 12)
+              .map(([id]) => id);
+
+            if (candidateIds.length > 0) {
+              const relRows = db
+                .select({
+                  id: post.id,
+                  kind: post.kind,
+                  title: post.title,
+                  slug: post.slug,
+                  summary: post.summary,
+                  publishedAt: post.publishedAt,
+                })
+                .from(post)
+                .where(
+                  and(
+                    inArray(post.id, candidateIds),
+                    eq(post.status, "published"),
+                    inArray(post.kind, ["post", "note"]),
+                  ),
+                )
+                .all();
+              related = relRows
+                .sort((a, b) => {
+                  const diff = (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0);
+                  if (diff !== 0) return diff;
+                  return (
+                    (b.publishedAt?.getTime() ?? 0) -
+                    (a.publishedAt?.getTime() ?? 0)
+                  );
+                })
+                .slice(0, 4)
+                .map(toLinkRef);
+            }
+          }
+
+          return {
+            ...summary,
+            content: row.content,
+            outboundLinks: outboundRows.map(toLinkRef),
+            backlinks: backlinkRows.map(toLinkRef),
+            related,
+            prev,
+            next,
+          };
+        },
+      );
     },
 
     listAllPublishedForFeeds(limit = 50): PostDetailDto[] {
       this.publishDueScheduledPosts();
 
-      const rows = db
-        .select()
-        .from(post)
-        .where(
-          and(eq(post.status, "published"), inArray(post.kind, ["post", "note"])),
-        )
-        .orderBy(desc(post.publishedAt), desc(post.id))
-        .limit(limit)
-        .all();
+      return getDbCache(db).getOrCompute(
+        ["posts", "taxonomy", "media"],
+        `posts:feeds:${limit}`,
+        () => {
+          const rows = db
+            .select()
+            .from(post)
+            .where(
+              and(
+                eq(post.status, "published"),
+                inArray(post.kind, ["post", "note"]),
+              ),
+            )
+            .orderBy(desc(post.publishedAt), desc(post.id))
+            .limit(limit)
+            .all();
 
-      const summaries = hydrateSummaries(rows, { protectBlurred: true });
-      return summaries.map((summary, i) => ({
-        ...summary,
-        content: rows[i]?.content ?? "",
-        outboundLinks: [],
-        backlinks: [],
-        prev: null,
-        next: null,
-      }));
+          const summaries = hydrateSummaries(rows, { protectBlurred: true });
+          return summaries.map((summary, i) => ({
+            ...summary,
+            content: rows[i]?.content ?? "",
+            outboundLinks: [],
+            backlinks: [],
+            prev: null,
+            next: null,
+          }));
+        },
+      );
     },
 
     listAllPublishedForSitemap(): Array<{
@@ -732,38 +866,49 @@ export function createPostsService(db: AppDatabase) {
     }> {
       this.publishDueScheduledPosts();
 
-      const rows = db
-        .select({
-          slug: post.slug,
-          kind: post.kind,
-          updatedAt: post.updatedAt,
-        })
-        .from(post)
-        .where(
-          and(eq(post.status, "published"), inArray(post.kind, ["post", "note"])),
-        )
-        .orderBy(desc(post.publishedAt), desc(post.id))
-        .all();
+      return getDbCache(db).getOrCompute(["posts"], "posts:sitemap", () => {
+        const rows = db
+          .select({
+            slug: post.slug,
+            kind: post.kind,
+            updatedAt: post.updatedAt,
+          })
+          .from(post)
+          .where(
+            and(
+              eq(post.status, "published"),
+              inArray(post.kind, ["post", "note"]),
+            ),
+          )
+          .orderBy(desc(post.publishedAt), desc(post.id))
+          .all();
 
-      return rows.map((row) => ({
-        slug: row.slug,
-        kind: row.kind,
-        updatedAt: row.updatedAt.toISOString(),
-      }));
+        return rows.map((row) => ({
+          slug: row.slug,
+          kind: row.kind,
+          updatedAt: row.updatedAt.toISOString(),
+        }));
+      });
     },
 
     listPublishedPages(limit = 100): PostSummaryDto[] {
       this.publishDueScheduledPosts();
 
-      const rows = db
-        .select()
-        .from(post)
-        .where(and(eq(post.status, "published"), eq(post.kind, "page")))
-        .orderBy(desc(post.updatedAt), desc(post.id))
-        .limit(limit)
-        .all();
+      return getDbCache(db).getOrCompute(
+        ["posts", "taxonomy", "media"],
+        `posts:pages:${limit}`,
+        () => {
+          const rows = db
+            .select(POST_SUMMARY_COLUMNS)
+            .from(post)
+            .where(and(eq(post.status, "published"), eq(post.kind, "page")))
+            .orderBy(desc(post.updatedAt), desc(post.id))
+            .limit(limit)
+            .all();
 
-      return hydrateSummaries(rows, { protectBlurred: true });
+          return hydrateSummaries(rows, { protectBlurred: true });
+        },
+      );
     },
 
     listAdmin(query: AdminPostListQuery): PaginatedPostsDto {
@@ -793,14 +938,17 @@ export function createPostsService(db: AppDatabase) {
       const total = Number(countRow?.count ?? 0);
       const offset = (query.page - 1) * query.size;
 
-      const rows = db
-        .select()
-        .from(post)
-        .where(whereClause)
-        .orderBy(desc(post.updatedAt), desc(post.id))
-        .limit(query.size)
-        .offset(offset)
-        .all();
+      const rows =
+        total === 0 || offset >= total
+          ? []
+          : db
+              .select(POST_SUMMARY_COLUMNS)
+              .from(post)
+              .where(whereClause)
+              .orderBy(desc(post.updatedAt), desc(post.id))
+              .limit(query.size)
+              .offset(offset)
+              .all();
 
       return {
         items: hydrateSummaries(rows),
@@ -919,14 +1067,20 @@ export function createPostsService(db: AppDatabase) {
           }
 
           syncInternalLinks(tx, inserted.id, inserted.content);
-          // Re-sync any existing posts that already referenced `[[resolvedSlug]]`.
+          // Re-sync any existing posts that already referenced `[[resolvedSlug]]`
+          // or markdown links `/posts/resolvedSlug` / `/notes/resolvedSlug`.
+          const escapedSlug = escapeLikePattern(resolvedSlug);
           const referencingRows = tx
             .select({ id: post.id, content: post.content })
             .from(post)
             .where(
               and(
                 ne(post.id, inserted.id),
-                sql`${post.content} LIKE ${`%[[${escapeLikePattern(resolvedSlug)}%`} ESCAPE '\\'`,
+                or(
+                  sql`${post.content} LIKE ${`%[[${escapedSlug}%`} ESCAPE '\\'`,
+                  sql`${post.content} LIKE ${`%/posts/${escapedSlug}%`} ESCAPE '\\'`,
+                  sql`${post.content} LIKE ${`%/notes/${escapedSlug}%`} ESCAPE '\\'`,
+                ),
               ),
             )
             .all();
@@ -948,6 +1102,7 @@ export function createPostsService(db: AppDatabase) {
           return inserted.id;
         }, { behavior: "immediate" });
 
+        invalidateDbCache(db, ["posts", "taxonomy"]);
         return this.getAdminById(createdId);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
@@ -1051,6 +1206,8 @@ export function createPostsService(db: AppDatabase) {
 
           if (updated.slug !== existing.slug) {
             // Re-sync posts referencing either the old or new slug so backlinks stay accurate.
+            const escapedOld = escapeLikePattern(existing.slug);
+            const escapedNew = escapeLikePattern(updated.slug);
             const affectedSources = tx
               .select({ id: post.id, content: post.content })
               .from(post)
@@ -1058,8 +1215,12 @@ export function createPostsService(db: AppDatabase) {
                 and(
                   ne(post.id, id),
                   or(
-                    sql`${post.content} LIKE ${`%[[${escapeLikePattern(existing.slug)}%`} ESCAPE '\\'`,
-                    sql`${post.content} LIKE ${`%[[${escapeLikePattern(updated.slug)}%`} ESCAPE '\\'`,
+                    sql`${post.content} LIKE ${`%[[${escapedOld}%`} ESCAPE '\\'`,
+                    sql`${post.content} LIKE ${`%[[${escapedNew}%`} ESCAPE '\\'`,
+                    sql`${post.content} LIKE ${`%/posts/${escapedOld}%`} ESCAPE '\\'`,
+                    sql`${post.content} LIKE ${`%/posts/${escapedNew}%`} ESCAPE '\\'`,
+                    sql`${post.content} LIKE ${`%/notes/${escapedOld}%`} ESCAPE '\\'`,
+                    sql`${post.content} LIKE ${`%/notes/${escapedNew}%`} ESCAPE '\\'`,
                   ),
                 ),
               )
@@ -1105,6 +1266,7 @@ export function createPostsService(db: AppDatabase) {
           }
         }, { behavior: "immediate" });
 
+        invalidateDbCache(db, ["posts", "taxonomy"]);
         return this.getAdminById(id);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
@@ -1119,7 +1281,7 @@ export function createPostsService(db: AppDatabase) {
     },
 
     delete(id: number): { slug: string } {
-      return db.transaction(
+      const result = db.transaction(
         (tx) => {
           const existing = tx.select().from(post).where(eq(post.id, id)).get();
           if (!existing) throw errors.notFound("文章不存在");
@@ -1154,6 +1316,8 @@ export function createPostsService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+      invalidateDbCache(db, ["posts", "taxonomy", "comments"]);
+      return result;
     },
 
     getDraft(postId: number): PostDraftDto | null {
@@ -1186,6 +1350,7 @@ export function createPostsService(db: AppDatabase) {
           set: { snapshotJson: snapshot, updatedAt: now },
         })
         .run();
+      acknowledgeDbWrite(db);
 
       return {
         postId,
@@ -1196,6 +1361,7 @@ export function createPostsService(db: AppDatabase) {
 
     deleteDraft(postId: number): void {
       db.delete(postDraft).where(eq(postDraft.postId, postId)).run();
+      acknowledgeDbWrite(db);
     },
 
     listRevisions(postId: number, limit = 30): PostRevisionDto[] {
@@ -1324,22 +1490,31 @@ export function createPostsService(db: AppDatabase) {
     listPublicActivityTimestamps(since: Date): Date[] {
       this.publishDueScheduledPosts();
       const sinceMs = since.getTime();
-      const rows = db
-        .select({
-          publishedAt: post.publishedAt,
-          createdAt: post.createdAt,
-        })
-        .from(post)
-        .where(
-          and(
-            eq(post.status, "published"),
-            inArray(post.kind, ["post", "note"]),
-            sql`coalesce(${post.publishedAt}, ${post.createdAt}) >= ${sinceMs}`,
-          ),
-        )
-        .all();
+      return getDbCache(db).getOrCompute(
+        ["posts"],
+        `posts:activity:${sinceMs}`,
+        () => {
+          const rows = db
+            .select({
+              publishedAt: post.publishedAt,
+              createdAt: post.createdAt,
+            })
+            .from(post)
+            .where(
+              and(
+                eq(post.status, "published"),
+                inArray(post.kind, ["post", "note"]),
+                or(
+                  gte(post.publishedAt, since),
+                  and(isNull(post.publishedAt), gte(post.createdAt, since)),
+                ),
+              ),
+            )
+            .all();
 
-      return rows.map((row) => row.publishedAt ?? row.createdAt);
+          return rows.map((row) => row.publishedAt ?? row.createdAt);
+        },
+      );
     },
 
     listPublicWanderPool(): Array<{
@@ -1348,26 +1523,28 @@ export function createPostsService(db: AppDatabase) {
       title: string;
     }> {
       this.publishDueScheduledPosts();
-      const rows = db
-        .select({
-          kind: post.kind,
-          slug: post.slug,
-          title: post.title,
-        })
-        .from(post)
-        .where(
-          and(
-            eq(post.status, "published"),
-            inArray(post.kind, ["post", "note"]),
-          ),
-        )
-        .all();
+      return getDbCache(db).getOrCompute(["posts"], "posts:wanderPool", () => {
+        const rows = db
+          .select({
+            kind: post.kind,
+            slug: post.slug,
+            title: post.title,
+          })
+          .from(post)
+          .where(
+            and(
+              eq(post.status, "published"),
+              inArray(post.kind, ["post", "note"]),
+            ),
+          )
+          .all();
 
-      return rows.map((row) => ({
-        kind: row.kind === "note" ? "note" : "post",
-        slug: row.slug,
-        title: row.title,
-      }));
+        return rows.map((row) => ({
+          kind: row.kind === "note" ? "note" : "post",
+          slug: row.slug,
+          title: row.title,
+        }));
+      });
     },
   };
 }

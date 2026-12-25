@@ -69,18 +69,23 @@ export function getPublicSiteUrl(): string {
   return (env.SITE_URL ?? env.FRONTEND_ORIGIN).replace(/\/+$/, "");
 }
 
+let cachedAuthSecretBytes: Uint8Array | null = null;
+let cachedVisitorSalt: string | null = null;
+
 /**
  * AUTH_SECRET is checked lazily so `next build` and read-only pages do not
  * require auth configuration.
  */
 export function getAuthSecret(): Uint8Array {
+  if (cachedAuthSecretBytes) return cachedAuthSecretBytes;
   const secret = env.AUTH_SECRET;
   if (!secret || secret.length < 32) {
     throw new Error(
       "AUTH_SECRET is required and must be at least 32 characters. Generate one with: openssl rand -base64 48",
     );
   }
-  return new TextEncoder().encode(secret);
+  cachedAuthSecretBytes = new TextEncoder().encode(secret);
+  return cachedAuthSecretBytes;
 }
 
 /**
@@ -88,18 +93,22 @@ export function getAuthSecret(): Uint8Array {
  * Falls back to a key derived from AUTH_SECRET when VISITOR_SALT is unset.
  */
 export function getVisitorSalt(): string {
+  if (cachedVisitorSalt) return cachedVisitorSalt;
   if (env.VISITOR_SALT && env.VISITOR_SALT.length >= 16) {
-    return env.VISITOR_SALT;
+    cachedVisitorSalt = env.VISITOR_SALT;
+    return cachedVisitorSalt;
   }
   const secret = env.AUTH_SECRET;
   if (secret && secret.length >= 32) {
-    return crypto
+    cachedVisitorSalt = crypto
       .createHash("sha256")
       .update(`folio-visitor-salt:${secret}`)
       .digest("hex");
+    return cachedVisitorSalt;
   }
   if (env.NODE_ENV !== "production") {
-    return "folio-dev-visitor-salt-not-for-production";
+    cachedVisitorSalt = "folio-dev-visitor-salt-not-for-production";
+    return cachedVisitorSalt;
   }
   throw new Error(
     "VISITOR_SALT (at least 16 chars) or AUTH_SECRET (at least 32 chars) is required in production.",

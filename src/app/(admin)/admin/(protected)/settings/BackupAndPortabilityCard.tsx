@@ -9,7 +9,12 @@ import {
   RefreshCw,
   Upload,
 } from "lucide-react";
-import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
+import {
+  ApiClientError,
+  adminApi,
+  formatDateTime,
+  getApiErrorMessage,
+} from "@/lib/admin-api";
 import type { R2BackupSettingsView } from "@/server/modules/backup/contracts";
 import type {
   BookmarkImportSummary,
@@ -65,9 +70,22 @@ export function BackupAndPortabilityCard({
       const res = await fetch(path, { credentials: "same-origin" });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => null)) as {
-          error?: { message?: string };
+          error?: { code?: string; message?: string };
         } | null;
-        throw new Error(errBody?.error?.message || `下载失败 (HTTP ${res.status})`);
+        if (
+          res.status === 401 &&
+          typeof window !== "undefined" &&
+          !window.location.pathname.startsWith("/admin/login")
+        ) {
+          window.location.replace(
+            new URL("/admin/login", window.location.origin).toString(),
+          );
+        }
+        throw new ApiClientError(
+          res.status,
+          errBody?.error?.code ?? "DOWNLOAD_FAILED",
+          errBody?.error?.message || `下载失败 (HTTP ${res.status})`,
+        );
       }
       const disposition = res.headers.get("content-disposition") || "";
       const filenameMatch = /filename="?([^";]+)"?/i.exec(disposition);
@@ -80,7 +98,7 @@ export function BackupAndPortabilityCard({
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      URL.revokeObjectURL(objectUrl);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     } catch (err) {
       onNotice({
         type: "error",

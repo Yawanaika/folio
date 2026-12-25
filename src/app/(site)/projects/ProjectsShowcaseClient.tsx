@@ -4,9 +4,9 @@ import { useMemo, useState } from "react";
 import {
   PROJECT_STATUSES,
   PROJECT_STATUS_LABELS,
-  type ProjectDto,
   type ProjectStatus,
-} from "@/server/modules/projects/contracts";
+} from "@/lib/projects-meta";
+import type { ProjectDto } from "@/server/modules/projects/contracts";
 
 function statusClassName(status: ProjectStatus): string {
   return `project-status is-${status}`;

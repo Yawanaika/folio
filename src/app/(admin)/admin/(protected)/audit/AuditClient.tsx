@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import type { PaginatedAuditDto } from "@/server/modules/audit";
 
@@ -24,8 +24,10 @@ export function AuditClient({
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const reqIdRef = useRef(0);
 
   async function load(nextPage: number, nextResource: string) {
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     setError(null);
     const params = new URLSearchParams({
@@ -37,12 +39,18 @@ export function AuditClient({
       const res = await adminApi.get<PaginatedAuditDto>(
         `/api/admin/audit?${params.toString()}`,
       );
-      setData(res);
-      setPage(nextPage);
+      if (reqId === reqIdRef.current) {
+        setData(res);
+        setPage(nextPage);
+      }
     } catch (err) {
-      setError(getApiErrorMessage(err, "加载审计日志失败"));
+      if (reqId === reqIdRef.current) {
+        setError(getApiErrorMessage(err, "加载审计日志失败"));
+      }
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
   }
 

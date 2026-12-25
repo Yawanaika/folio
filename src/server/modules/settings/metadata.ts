@@ -1,5 +1,6 @@
 import "server-only";
 import type { Metadata } from "next";
+import { cache } from "react";
 import { getDb } from "@/server/db/client";
 import { getPublicSiteUrl } from "@/server/env";
 import {
@@ -27,13 +28,13 @@ export interface PageMetadataOptions {
   robots?: Metadata["robots"];
 }
 
-export function loadSafePublicSettings(): PublicSiteSettings {
+export const loadSafePublicSettings = cache(function loadSafePublicSettings(): PublicSiteSettings {
   try {
     return createSettingsService(getDb()).getPublic();
   } catch {
     return DEFAULT_PUBLIC_SITE_SETTINGS;
   }
-}
+});
 
 export function toAbsoluteSiteUrl(urlOrPath: string, siteUrl: string): string {
   const trimmed = urlOrPath.trim();

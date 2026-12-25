@@ -27,15 +27,14 @@ export function MemosTimelineClient({
   const [openCommentIds, setOpenCommentIds] = useState<Set<number>>(new Set());
   const [previewImg, setPreviewImg] = useState<string | null>(null);
 
-  // Hydrate visitor's liked memo IDs cleanly on client
+  // Hydrate visitor's liked memo IDs via lightweight likedIdsOnly query (~30B instead of 20 full memos)
   useEffect(() => {
+    if (initialData.items.length === 0) return;
     let cancelled = false;
-    const qs = new URLSearchParams({
-      page: String(initialData.page),
-      size: String(initialData.size),
-    });
-    if (initialTag) qs.set("tag", initialTag);
-    void fetch(`/api/memos?${qs.toString()}`, { credentials: "same-origin" })
+    const ids = initialData.items.map((m) => m.id).join(",");
+    void fetch(`/api/memos?likedIdsOnly=1&ids=${encodeURIComponent(ids)}`, {
+      credentials: "same-origin",
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { likedIds?: number[] } | null) => {
         if (!cancelled && Array.isArray(data?.likedIds)) {
@@ -46,7 +45,7 @@ export function MemosTimelineClient({
     return () => {
       cancelled = true;
     };
-  }, [initialData.page, initialData.size, initialTag]);
+  }, [initialData.items]);
 
   useEffect(() => {
     if (!previewImg) return;

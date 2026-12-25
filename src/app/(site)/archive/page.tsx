@@ -15,6 +15,11 @@ export async function generateMetadata(): Promise<Metadata> {
   });
 }
 
+const SHANGHAI_YEAR_FMT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+});
+
 export default function ArchivePage() {
   const res = getPostsService().listPublic({ page: 1, size: 100 });
   const all = res.items;
@@ -22,12 +27,7 @@ export default function ArchivePage() {
   const byYear = new Map<number, PostSummaryDto[]>();
   for (const item of all) {
     const date = new Date(item.publishedAt ?? item.createdAt);
-    const year = Number(
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: "Asia/Shanghai",
-        year: "numeric",
-      }).format(date),
-    );
+    const year = Number(SHANGHAI_YEAR_FMT.format(date));
     const list = byYear.get(year) ?? [];
     list.push(item);
     byYear.set(year, list);

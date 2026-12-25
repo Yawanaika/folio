@@ -26,6 +26,7 @@ export const media = sqliteTable(
   (t) => [
     index("idx_media_created_at").on(t.createdAt),
     index("idx_media_is_blurred").on(t.isBlurred),
+    index("idx_media_storage_created_id").on(t.storage, t.createdAt, t.id),
   ],
 );
 

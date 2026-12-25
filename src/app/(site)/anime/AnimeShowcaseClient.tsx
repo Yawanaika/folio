@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   formatIsoDateShort as formatDateShort,
   formatSyncTime,
@@ -13,11 +14,13 @@ import {
   ANIME_SORT_OPTIONS,
   getAnimeStatusLabel,
   getAnimeViewTabLabel,
-  type AnimeItemDto,
   type AnimeMediaType,
-  type AnimePublicView,
   type AnimeSortOption,
   type AnimeViewTab,
+} from "@/lib/anime-meta";
+import type {
+  AnimeItemDto,
+  AnimePublicView,
 } from "@/server/modules/anime/contracts";
 
 const PAGE_SIZE = 24;
@@ -225,15 +228,22 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [selectedItem, setSelectedItem] = useState<AnimeItemDto | null>(null);
 
+  const deferredQuery = useDeferredValue(query);
+
   useEffect(() => {
     if (!selectedItem) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setSelectedItem(null);
       }
     }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [selectedItem]);
 
   const mediaCounts = useMemo(() => {
@@ -315,13 +325,11 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
     [mediaScopedItems],
   );
 
-  const filteredItems = useMemo(() => {
-    const kw = query.trim().toLowerCase();
-    const list = mediaScopedItems.filter((item) => {
-      if (activeTab !== "all" && item.status !== activeTab) return false;
-      if (highRatedOnly && item.userRate < 8) return false;
-      if (kw) {
-        const hay = [
+  const indexedMediaItems = useMemo(
+    () =>
+      mediaScopedItems.map((item) => ({
+        item,
+        searchHay: [
           item.displayTitle,
           item.name,
           item.nameCn,
@@ -331,27 +339,44 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
           ...item.subjectTags,
         ]
           .join(" ")
-          .toLowerCase();
-        if (!hay.includes(kw)) return false;
-      }
+          .toLowerCase(),
+        updatedTs: Date.parse(item.bgmUpdatedAt) || 0,
+      })),
+    [mediaScopedItems],
+  );
+
+  const filteredItems = useMemo(() => {
+    const kw = deferredQuery.trim().toLowerCase();
+    const list = indexedMediaItems.filter(({ item, searchHay }) => {
+      if (activeTab !== "all" && item.status !== activeTab) return false;
+      if (highRatedOnly && item.userRate < 8) return false;
+      if (kw && !searchHay.includes(kw)) return false;
       return true;
     });
 
-    return [...list].sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (sortBy === "user_rate") {
-        if (b.userRate !== a.userRate) return b.userRate - a.userRate;
-        if (b.bgmScore !== a.bgmScore) return b.bgmScore - a.bgmScore;
-      } else if (sortBy === "bgm_score") {
-        if (b.bgmScore !== a.bgmScore) return b.bgmScore - a.bgmScore;
-      } else if (sortBy === "air_year") {
-        const ay = a.airYear ?? 0;
-        const by = b.airYear ?? 0;
-        if (by !== ay) return by - ay;
-      }
-      return Date.parse(b.bgmUpdatedAt) - Date.parse(a.bgmUpdatedAt);
-    });
-  }, [mediaScopedItems, activeTab, highRatedOnly, query, sortBy]);
+    return list
+      .sort((a, b) => {
+        if (a.item.pinned !== b.item.pinned) return a.item.pinned ? -1 : 1;
+        if (sortBy === "user_rate") {
+          if (b.item.userRate !== a.item.userRate) {
+            return b.item.userRate - a.item.userRate;
+          }
+          if (b.item.bgmScore !== a.item.bgmScore) {
+            return b.item.bgmScore - a.item.bgmScore;
+          }
+        } else if (sortBy === "bgm_score") {
+          if (b.item.bgmScore !== a.item.bgmScore) {
+            return b.item.bgmScore - a.item.bgmScore;
+          }
+        } else if (sortBy === "air_year") {
+          const ay = a.item.airYear ?? 0;
+          const by = b.item.airYear ?? 0;
+          if (by !== ay) return by - ay;
+        }
+        return b.updatedTs - a.updatedTs;
+      })
+      .map((entry) => entry.item);
+  }, [indexedMediaItems, activeTab, highRatedOnly, deferredQuery, sortBy]);
 
   function onSwitchMediaType(next: AnimeMediaType) {
     if (next === activeMediaType) return;
@@ -771,18 +796,19 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
       )}
 
       {/* Detail Modal */}
-      {selectedItem ? (
-        <div
-          className="anime-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="anime-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setSelectedItem(null);
-            }
-          }}
-        >
+      {selectedItem && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className="anime-modal-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="anime-modal-title"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) {
+                  setSelectedItem(null);
+                }
+              }}
+            >
           <div className="anime-modal-panel">
             <button
               type="button"
@@ -941,8 +967,10 @@ export function AnimeShowcaseClient({ data }: { data: AnimePublicView }) {
               </div>
             </div>
           </div>
-        </div>
-      ) : null}
+        </div>,
+            document.querySelector(".site-root") ?? document.body,
+          )
+        : null}
     </div>
   );
 }

@@ -120,6 +120,26 @@ describe("Content portability (Markdown & Bookmarks import/export)", () => {
       const exportedJson = portability.exportBookmarks("json");
       const jsonObj = JSON.parse(exportedJson.body) as { count: number };
       expect(jsonObj.count).toBe(2);
+
+      // Reject malformed JSON with 400 and filter out unsafe javascript: URLs
+      expect(() =>
+        portability.importBookmarks({
+          format: "json",
+          content: "{not valid json",
+        }),
+      ).toThrow(/JSON/);
+
+      const xssImport = portability.importBookmarks({
+        format: "json",
+        content: JSON.stringify({
+          items: [
+            { title: "XSS", url: "javascript:alert(1)", category: "恶" },
+            { title: "Valid", url: "https://valid.example.com", category: "好" },
+          ],
+        }),
+      });
+      expect(xssImport.created).toBe(1);
+      expect(xssImport.failed).toBe(1);
     } finally {
       sqlite.close();
     }

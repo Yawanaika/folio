@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import {
+  memo,
   useEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import type { PlayableSong } from "@/server/modules/music/contracts";
 
@@ -58,11 +60,12 @@ function clampToViewport(
   };
 }
 
-export function FloatingMiniPlayer({
+export const FloatingMiniPlayer = memo(function FloatingMiniPlayer({
   song,
   playlistTitle,
   playing,
-  progressPct,
+  progressPct = 0,
+  progressBar,
   onTogglePlay,
   onNext,
   onClose,
@@ -70,7 +73,8 @@ export function FloatingMiniPlayer({
   song: PlayableSong;
   playlistTitle?: string;
   playing: boolean;
-  progressPct: number;
+  progressPct?: number;
+  progressBar?: ReactNode;
   onTogglePlay: () => void;
   onNext: () => void;
   onClose: () => void;
@@ -148,6 +152,9 @@ export function FloatingMiniPlayer({
     };
     suppressClickRef.current = false;
 
+    let dragRafId = 0;
+    let pendingPos: MiniPlayerPos | null = null;
+
     const handleMove = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== state.pointerId) return;
       const dx = moveEvent.clientX - state.startClientX;
@@ -160,17 +167,26 @@ export function FloatingMiniPlayer({
         setDragging(true);
       }
 
-      const nextPos = clampToViewport(
+      pendingPos = clampToViewport(
         state.originX + dx,
         state.originY + dy,
         state.width,
         state.height,
       );
-      setPos(nextPos);
+      if (!dragRafId) {
+        dragRafId = window.requestAnimationFrame(() => {
+          dragRafId = 0;
+          if (pendingPos) setPos(pendingPos);
+        });
+      }
     };
 
     const handleEnd = (endEvent: PointerEvent) => {
       if (endEvent.pointerId !== state.pointerId) return;
+      if (dragRafId) {
+        window.cancelAnimationFrame(dragRafId);
+        dragRafId = 0;
+      }
       cleanup();
 
       if (state.moved) {
@@ -368,12 +384,18 @@ export function FloatingMiniPlayer({
           </button>
         </div>
       </div>
-      <div className="mini-player-progress">
-        <div
-          className="mini-player-progress-fill"
-          style={{ width: `${progressPct}%` }}
-        />
-      </div>
+      {progressBar ?? (
+        <div className="mini-player-progress">
+          <div
+            className="mini-player-progress-fill"
+            style={{
+              width: "100%",
+              transform: `scaleX(${Math.min(1, Math.max(0, progressPct / 100)).toFixed(4)})`,
+              transformOrigin: "left center",
+            }}
+          />
+        </div>
+      )}
     </aside>
   );
-}
+});

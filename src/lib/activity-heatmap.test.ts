@@ -5,17 +5,21 @@ import {
 } from "./activity-heatmap";
 
 describe("activity-heatmap", () => {
-  it("aligns start date to Monday and builds exact weeks * 7 cells", () => {
-    // 2026-12-12 is a Saturday
-    const now = new Date(2026, 11, 12, 13, 0, 0);
+  it("aligns start date to Monday in Asia/Shanghai and builds exact weeks * 7 cells", () => {
+    // 2026-12-12 01:00 CST (still 2026-12-11 17:00 UTC) must classify as 2026-12-12 in Shanghai
+    const now = new Date("2026-12-12T01:00:00+08:00");
     const start = getActivityHeatmapStartDate(18, now);
-    expect(start.getDay()).toBe(1); // Monday
+    const startWeekday = new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      timeZone: "Asia/Shanghai",
+    }).format(start);
+    expect(startWeekday).toBe("Mon");
 
     const result = buildActivityHeatmap({
-      postDates: [new Date(2026, 11, 12, 9, 30, 0)],
+      postDates: [new Date("2026-12-12T00:30:00+08:00")],
       memoDates: [
-        new Date(2026, 11, 12, 10, 0, 0),
-        new Date(2026, 11, 11, 21, 0, 0),
+        new Date("2026-12-12T00:45:00+08:00"),
+        new Date("2026-12-11T21:00:00+08:00"),
       ],
       weeks: 18,
       now,
@@ -43,17 +47,17 @@ describe("activity-heatmap", () => {
   });
 
   it("caps level at 4 for high-activity days and ignores future dates", () => {
-    const now = new Date(2026, 11, 10, 12, 0, 0); // Thursday
+    const now = new Date("2026-12-10T12:00:00+08:00"); // Thursday
     const result = buildActivityHeatmap({
       postDates: [
-        new Date(2026, 11, 10, 8, 0, 0),
-        new Date(2026, 11, 10, 9, 0, 0),
-        new Date(2026, 11, 11, 9, 0, 0), // future
+        new Date("2026-12-10T08:00:00+08:00"),
+        new Date("2026-12-10T09:00:00+08:00"),
+        new Date("2026-12-11T09:00:00+08:00"), // future
       ],
       memoDates: [
-        new Date(2026, 11, 10, 10, 0, 0),
-        new Date(2026, 11, 10, 11, 0, 0),
-        new Date(2026, 11, 10, 11, 30, 0),
+        new Date("2026-12-10T10:00:00+08:00"),
+        new Date("2026-12-10T11:00:00+08:00"),
+        new Date("2026-12-10T11:30:00+08:00"),
       ],
       weeks: 6,
       now,

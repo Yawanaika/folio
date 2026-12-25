@@ -23,18 +23,39 @@ export interface ActivityHeatmapData {
   monthMarkers: ActivityMonthMarker[];
 }
 
-function toLocalDateKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n);
 }
 
-function toEditorialLabel(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}.${m}.${d}`;
+/**
+ * Extracts calendar Y/M/D and ISO weekday (Mon=0..Sun=6) in fixed Asia/Shanghai
+ * (UTC+8, no DST), avoiding Docker UTC drift and slow Intl allocations in loops.
+ */
+function shanghaiParts(ms: number): {
+  year: number;
+  month: number;
+  day: number;
+  isoWeekday: number;
+} {
+  const shifted = new Date(ms + SHANGHAI_OFFSET_MS);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+    isoWeekday: (shifted.getUTCDay() + 6) % 7,
+  };
+}
+
+function shanghaiMidnightMs(year: number, month: number, day: number): number {
+  return Date.UTC(year, month - 1, day) - SHANGHAI_OFFSET_MS;
+}
+
+function toShanghaiDateKey(ms: number): string {
+  const p = shanghaiParts(ms);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
 }
 
 function toLevel(total: number): 0 | 1 | 2 | 3 | 4 {
@@ -46,27 +67,22 @@ function toLevel(total: number): 0 | 1 | 2 | 3 | 4 {
 }
 
 /**
- * Returns the Monday-aligned start Date (local 00:00:00) for a heatmap
+ * Returns the Monday-aligned start Date (Asia/Shanghai 00:00:00) for a heatmap
  * spanning `weeks` calendar weeks ending with the week containing `now`.
  */
 export function getActivityHeatmapStartDate(
   weeks = 18,
   now: Date = new Date(),
 ): Date {
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  // Convert JS getDay() (Sun=0..Sat=6) to ISO Monday-based offset (Mon=0..Sun=6)
-  const dayOfWeek = (today.getDay() + 6) % 7;
-  const currentWeekMonday = new Date(today);
-  currentWeekMonday.setDate(today.getDate() - dayOfWeek);
-
-  const start = new Date(currentWeekMonday);
-  start.setDate(currentWeekMonday.getDate() - (weeks - 1) * 7);
-  return start;
+  const p = shanghaiParts(now.getTime());
+  const todayMidnightMs = shanghaiMidnightMs(p.year, p.month, p.day);
+  const currentWeekMondayMs = todayMidnightMs - p.isoWeekday * DAY_MS;
+  return new Date(currentWeekMondayMs - (weeks - 1) * 7 * DAY_MS);
 }
 
 /**
  * Builds an editorial activity matrix (columns = weeks, rows = Mon..Sun)
- * aggregating public posts/notes and memos.
+ * aggregating public posts/notes and memos in Asia/Shanghai calendar days.
  */
 export function buildActivityHeatmap(params: {
   postDates: Date[];
@@ -76,22 +92,29 @@ export function buildActivityHeatmap(params: {
 }): ActivityHeatmapData {
   const weeks = Math.max(4, Math.min(52, params.weeks ?? 18));
   const now = params.now ?? new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const todayKey = toLocalDateKey(today);
-  const start = getActivityHeatmapStartDate(weeks, today);
+  const todayParts = shanghaiParts(now.getTime());
+  const todayMidnightMs = shanghaiMidnightMs(
+    todayParts.year,
+    todayParts.month,
+    todayParts.day,
+  );
+  const todayKey = `${todayParts.year}-${pad2(todayParts.month)}-${pad2(todayParts.day)}`;
+  const startMs = getActivityHeatmapStartDate(weeks, now).getTime();
 
   const postCounts = new Map<string, number>();
   const memoCounts = new Map<string, number>();
 
   for (const d of params.postDates) {
-    if (Number.isNaN(d.getTime())) continue;
-    const key = toLocalDateKey(d);
+    const ms = d.getTime();
+    if (Number.isNaN(ms)) continue;
+    const key = toShanghaiDateKey(ms);
     postCounts.set(key, (postCounts.get(key) ?? 0) + 1);
   }
 
   for (const d of params.memoDates) {
-    if (Number.isNaN(d.getTime())) continue;
-    const key = toLocalDateKey(d);
+    const ms = d.getTime();
+    if (Number.isNaN(ms)) continue;
+    const key = toShanghaiDateKey(ms);
     memoCounts.set(key, (memoCounts.get(key) ?? 0) + 1);
   }
 
@@ -103,15 +126,13 @@ export function buildActivityHeatmap(params: {
   let lastMarkedMonth = -1;
 
   for (let col = 0; col < weeks; col += 1) {
-    const weekStart = new Date(start);
-    weekStart.setDate(start.getDate() + col * 7);
+    const weekStartMs = startMs + col * 7 * DAY_MS;
 
     // Pick month label from the week's Monday (or Thursday for first column)
-    const refDate =
-      col === 0
-        ? new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 3)
-        : weekStart;
-    const monthNum = refDate.getMonth() + 1;
+    const refParts = shanghaiParts(
+      col === 0 ? weekStartMs + 3 * DAY_MS : weekStartMs,
+    );
+    const monthNum = refParts.month;
     const lastMarker = monthMarkers[monthMarkers.length - 1];
     if (
       monthNum !== lastMarkedMonth &&
@@ -122,10 +143,13 @@ export function buildActivityHeatmap(params: {
     }
 
     for (let row = 0; row < 7; row += 1) {
-      const cellDate = new Date(start);
-      cellDate.setDate(start.getDate() + col * 7 + row);
-      const key = toLocalDateKey(cellDate);
-      const isFuture = cellDate.getTime() > today.getTime();
+      const cellMs = weekStartMs + row * DAY_MS;
+      const cp = shanghaiParts(cellMs);
+      const yStr = String(cp.year);
+      const mStr = pad2(cp.month);
+      const dStr = pad2(cp.day);
+      const key = `${yStr}-${mStr}-${dStr}`;
+      const isFuture = cellMs > todayMidnightMs;
       const posts = isFuture ? 0 : (postCounts.get(key) ?? 0);
       const memos = isFuture ? 0 : (memoCounts.get(key) ?? 0);
       const total = posts + memos;
@@ -138,7 +162,7 @@ export function buildActivityHeatmap(params: {
 
       cells.push({
         date: key,
-        label: toEditorialLabel(cellDate),
+        label: `${yStr}.${mStr}.${dStr}`,
         posts,
         memos,
         total,

@@ -130,21 +130,13 @@ export function createCommentMailerStore(db: AppDatabase) {
 
   function writeStored(next: StoredMailerConfig): void {
     const now = new Date();
-    const existing = db
-      .select({ key: siteSetting.key })
-      .from(siteSetting)
-      .where(eq(siteSetting.key, MAILER_SETTINGS_KEY))
-      .get();
-    if (existing) {
-      db.update(siteSetting)
-        .set({ valueJson: next, updatedAt: now })
-        .where(eq(siteSetting.key, MAILER_SETTINGS_KEY))
-        .run();
-    } else {
-      db.insert(siteSetting)
-        .values({ key: MAILER_SETTINGS_KEY, valueJson: next, updatedAt: now })
-        .run();
-    }
+    db.insert(siteSetting)
+      .values({ key: MAILER_SETTINGS_KEY, valueJson: next, updatedAt: now })
+      .onConflictDoUpdate({
+        target: siteSetting.key,
+        set: { valueJson: next, updatedAt: now },
+      })
+      .run();
   }
 
   return {
@@ -207,7 +199,11 @@ export function createCommentMailerStore(db: AppDatabase) {
     getRuntimeTurnstileSecret(): string | null {
       const stored = readStored();
       if (stored.turnstileSecretEnc) {
-        return mailerSecretBox.decrypt(stored.turnstileSecretEnc);
+        try {
+          return mailerSecretBox.decrypt(stored.turnstileSecretEnc);
+        } catch {
+          return process.env.TURNSTILE_SECRET_KEY?.trim() || null;
+        }
       }
       return process.env.TURNSTILE_SECRET_KEY?.trim() || null;
     },
@@ -221,9 +217,16 @@ export function createCommentMailerStore(db: AppDatabase) {
     } | null {
       const stored = readStored();
       if (!stored.emailEnabled) return null;
-      const apiKey = stored.emailApiKeyEnc
-        ? mailerSecretBox.decrypt(stored.emailApiKeyEnc)
-        : process.env.RESEND_API_KEY?.trim() || "";
+      let apiKey = "";
+      if (stored.emailApiKeyEnc) {
+        try {
+          apiKey = mailerSecretBox.decrypt(stored.emailApiKeyEnc);
+        } catch {
+          return null;
+        }
+      } else {
+        apiKey = process.env.RESEND_API_KEY?.trim() || "";
+      }
       const fromEmail = stored.emailFrom || process.env.MAIL_FROM?.trim() || "";
       if (!apiKey || !fromEmail) return null;
 
@@ -233,8 +236,11 @@ export function createCommentMailerStore(db: AppDatabase) {
           : stored.emailEndpoint || RESEND_ENDPOINT;
       if (!endpoint) return null;
 
-      const from = stored.emailFromName
-        ? `${stored.emailFromName} <${fromEmail}>`
+      const cleanFromName = stored.emailFromName
+        .replace(/[\r\n<>"]/g, " ")
+        .trim();
+      const from = cleanFromName
+        ? `${cleanFromName} <${fromEmail}>`
         : fromEmail;
 
       return {
@@ -317,6 +323,7 @@ export async function dispatchReplyEmail(
       redirect: "error",
       signal: controller.signal,
     });
+    await res.body?.cancel().catch(() => {});
     return res.ok;
   } finally {
     clearTimeout(timer);
@@ -365,6 +372,7 @@ export function notifyCommentReplyEmailAsync(
       const payload = getCommentsService().buildNotificationPayload(
         replyRow.id,
         siteUrl,
+        { allowAdmin: true },
       );
       const targetUrl = payload?.comment.target.url || `${siteUrl}/guestbook`;
       const targetTitle = payload?.comment.target.title || siteTitle;

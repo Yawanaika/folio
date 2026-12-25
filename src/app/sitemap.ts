@@ -1,4 +1,6 @@
 import type { MetadataRoute } from "next";
+import { getDbCache } from "@/server/cache/runtime-cache";
+import { getDb } from "@/server/db/client";
 import { getPublicSiteUrl } from "@/server/env";
 import { getPostsService } from "@/server/modules/posts";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
@@ -26,71 +28,79 @@ export default function sitemap(): MetadataRoute.Sitemap {
   ];
 
   try {
-    const posts = getPostsService().listAllPublishedForSitemap();
-    const postEntries: MetadataRoute.Sitemap = posts.map((item) => ({
-      url: `${siteUrl}${item.kind === "note" ? "/notes/" : "/posts/"}${encodeURIComponent(item.slug)}`,
-      lastModified: new Date(item.updatedAt),
-      changeFrequency: "weekly",
-      priority: item.kind === "post" ? 0.8 : 0.7,
-    }));
+    const postsService = getPostsService();
+    postsService.publishDueScheduledPosts();
+    return getDbCache(getDb()).getOrCompute(
+      ["posts", "taxonomy"],
+      `sitemap:${siteUrl}`,
+      () => {
+        const posts = postsService.listAllPublishedForSitemap();
+        const postEntries: MetadataRoute.Sitemap = posts.map((item) => ({
+          url: `${siteUrl}${item.kind === "note" ? "/notes/" : "/posts/"}${encodeURIComponent(item.slug)}`,
+          lastModified: new Date(item.updatedAt),
+          changeFrequency: "weekly",
+          priority: item.kind === "post" ? 0.8 : 0.7,
+        }));
 
-    const reservedSlugs = new Set([
-      "about",
-      "admin",
-      "anime",
-      "api",
-      "archive",
-      "bookmarks",
-      "categories",
-      "friends",
-      "games",
-      "guestbook",
-      "m",
-      "memos",
-      "music",
-      "notes",
-      "now",
-      "photos",
-      "posts",
-      "projects",
-      "search",
-      "tags",
-    ]);
-    const standalonePages = getPostsService().listPublishedPages(100);
-    const pageEntries: MetadataRoute.Sitemap = standalonePages
-      .filter((item) => !reservedSlugs.has(item.slug))
-      .map((item) => ({
-        url: `${siteUrl}/${encodeURIComponent(item.slug)}`,
-        lastModified: new Date(item.updatedAt),
-        changeFrequency: "monthly",
-        priority: 0.6,
-      }));
+        const reservedSlugs = new Set([
+          "about",
+          "admin",
+          "anime",
+          "api",
+          "archive",
+          "bookmarks",
+          "categories",
+          "friends",
+          "games",
+          "guestbook",
+          "m",
+          "memos",
+          "music",
+          "notes",
+          "now",
+          "photos",
+          "posts",
+          "projects",
+          "search",
+          "tags",
+        ]);
+        const standalonePages = postsService.listPublishedPages(100);
+        const pageEntries: MetadataRoute.Sitemap = standalonePages
+          .filter((item) => !reservedSlugs.has(item.slug))
+          .map((item) => ({
+            url: `${siteUrl}/${encodeURIComponent(item.slug)}`,
+            lastModified: new Date(item.updatedAt),
+            changeFrequency: "monthly",
+            priority: 0.6,
+          }));
 
-    const categories = getTaxonomyService().listCategories();
-    const categoryEntries: MetadataRoute.Sitemap = categories
-      .filter((c) => c.postCount > 0)
-      .map((c) => ({
-        url: `${siteUrl}/categories/${encodeURIComponent(c.slug)}`,
-        changeFrequency: "weekly",
-        priority: 0.5,
-      }));
+        const categories = getTaxonomyService().listCategories();
+        const categoryEntries: MetadataRoute.Sitemap = categories
+          .filter((c) => c.postCount > 0)
+          .map((c) => ({
+            url: `${siteUrl}/categories/${encodeURIComponent(c.slug)}`,
+            changeFrequency: "weekly",
+            priority: 0.5,
+          }));
 
-    const tags = getTaxonomyService().listTags();
-    const tagEntries: MetadataRoute.Sitemap = tags
-      .filter((t) => t.postCount > 0)
-      .map((t) => ({
-        url: `${siteUrl}/tags/${encodeURIComponent(t.slug)}`,
-        changeFrequency: "weekly",
-        priority: 0.5,
-      }));
+        const tags = getTaxonomyService().listTags();
+        const tagEntries: MetadataRoute.Sitemap = tags
+          .filter((t) => t.postCount > 0)
+          .map((t) => ({
+            url: `${siteUrl}/tags/${encodeURIComponent(t.slug)}`,
+            changeFrequency: "weekly",
+            priority: 0.5,
+          }));
 
-    return [
-      ...baseEntries,
-      ...pageEntries,
-      ...postEntries,
-      ...categoryEntries,
-      ...tagEntries,
-    ];
+        return [
+          ...baseEntries,
+          ...pageEntries,
+          ...postEntries,
+          ...categoryEntries,
+          ...tagEntries,
+        ];
+      },
+    );
   } catch {
     return baseEntries;
   }

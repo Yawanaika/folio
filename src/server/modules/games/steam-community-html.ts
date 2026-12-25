@@ -9,7 +9,6 @@ const COMMUNITY_HTML_TIMEOUT_MS = 7_000;
 
 function decodeHtmlEntities(input: string): string {
   return input
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
@@ -20,7 +19,8 @@ function decodeHtmlEntities(input: string): string {
       return Number.isInteger(n) && n > 0 && n <= 0x10ffff
         ? String.fromCodePoint(n)
         : "";
-    });
+    })
+    .replace(/&amp;/g, "&");
 }
 
 function stripTags(html: string): string {

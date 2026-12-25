@@ -38,13 +38,28 @@ const KIND_LABELS: Record<string, string> = {
   game: "游戏",
 };
 
-export function SearchClient({ initialQuery }: { initialQuery: string }) {
+export function SearchClient({
+  initialQuery,
+  initialResult = null,
+}: {
+  initialQuery: string;
+  initialResult?: SearchResult | null;
+}) {
   const [query, setQuery] = useState(initialQuery);
   const [kind, setKind] = useState<SearchFilterKind>("");
-  const [result, setResult] = useState<SearchResult | null>(null);
-  const [loading, setLoading] = useState(() => Boolean(initialQuery.trim()));
+  const [result, setResult] = useState<SearchResult | null>(initialResult);
+  const [loading, setLoading] = useState(
+    () => Boolean(initialQuery.trim()) && !initialResult,
+  );
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   const runSearch = useCallback(
     async (term: string, filterKind: SearchFilterKind) => {
@@ -95,7 +110,7 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
 
   useEffect(() => {
     const cleaned = initialQuery.trim();
-    if (!cleaned) return;
+    if (!cleaned || initialResult) return;
     const controller = new AbortController();
     abortRef.current = controller;
     const params = new URLSearchParams({ q: cleaned, limit: "30" });
@@ -126,7 +141,7 @@ export function SearchClient({ initialQuery }: { initialQuery: string }) {
         abortRef.current = null;
       }
     };
-  }, [initialQuery]);
+  }, [initialQuery, initialResult]);
 
   function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();

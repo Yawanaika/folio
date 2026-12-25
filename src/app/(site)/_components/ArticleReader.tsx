@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { TocEntry } from "@/server/markdown";
+import type { CommentListResult } from "@/server/modules/comments/contracts";
 import type { PostDetailDto } from "@/server/modules/posts";
 import { ArticleEnhancer } from "./ArticleEnhancer";
 import { CommentSection } from "./CommentSection";
@@ -11,9 +12,15 @@ interface ArticleReaderProps {
   post: PostDetailDto;
   html: string;
   toc: TocEntry[];
+  initialComments?: CommentListResult;
 }
 
-export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
+export function ArticleReader({
+  post,
+  html,
+  toc,
+  initialComments,
+}: ArticleReaderProps) {
   const hasToc = toc.length > 0;
   const hasLinks =
     post.outboundLinks.length > 0 || post.backlinks.length > 0;
@@ -210,6 +217,7 @@ export function ArticleReader({ post, html, toc }: ArticleReaderProps) {
               key={post.id}
               targetType="post"
               targetId={post.id}
+              initialData={initialComments}
               title="文章评论"
               placeholder="写下你的读后感或补充想法…"
             />

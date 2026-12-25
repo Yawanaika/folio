@@ -1,5 +1,10 @@
 import "server-only";
-import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import {
+  getDbCache,
+  getGlobalSingleton,
+  invalidateDbCache,
+} from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { animeItem, animeSyncState, siteSetting } from "@/server/db/schema";
 import { env, getPublicSiteUrl } from "@/server/env";
@@ -59,7 +64,12 @@ export interface AnimeServiceOptions {
   now?: () => number;
 }
 
-const inFlightSyncs = new Map<string, Promise<BangumiSyncPayload>>();
+function getInFlightSyncs(): Map<string, Promise<BangumiSyncPayload>> {
+  return getGlobalSingleton(
+    "anime.inFlightSyncs",
+    () => new Map<string, Promise<BangumiSyncPayload>>(),
+  );
+}
 
 function parseStoredSecret(raw: unknown): StoredBangumiSecret | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -407,9 +417,20 @@ export function createAnimeService(
 
       if (!accountSwitched) {
         if (syncedIds.length > 0) {
-          tx.delete(animeItem)
-            .where(notInArray(animeItem.subjectId, syncedIds))
-            .run();
+          // Prune stale rows via Set diff + chunked IN (...) so we never hit
+          // SQLite's variable limit and work cleanly even under identical timestamps.
+          const syncedSet = new Set(syncedIds);
+          const staleIds = tx
+            .select({ subjectId: animeItem.subjectId })
+            .from(animeItem)
+            .all()
+            .map((r) => r.subjectId)
+            .filter((id) => !syncedSet.has(id));
+          for (let i = 0; i < staleIds.length; i += 500) {
+            tx.delete(animeItem)
+              .where(inArray(animeItem.subjectId, staleIds.slice(i, i + 500)))
+              .run();
+          }
         } else {
           tx.delete(animeItem).run();
         }
@@ -493,6 +514,7 @@ export function createAnimeService(
       return null;
     }
 
+    const inFlightSyncs = getInFlightSyncs();
     const accessToken = getRuntimeAccessToken();
     const lockKey = `${targetUsername}:${config.includePrivate ? "priv" : "pub"}:${accessToken ? "tok" : "anon"}:${config.syncMediaTypes.join(",")}:${config.syncStatuses.join(",")}:${config.maxPerStatus}`;
     let runPromise = inFlightSyncs.get(lockKey);
@@ -511,6 +533,7 @@ export function createAnimeService(
             maxPerStatus: config.maxPerStatus,
           });
           persistSyncSuccess(targetUsername, payload);
+          invalidateDbCache(db, ["anime"]);
           return payload;
         } catch (err) {
           const message =
@@ -564,38 +587,53 @@ export function createAnimeService(
         updatedAt: now.toISOString(),
       };
 
-      db.insert(siteSetting)
-        .values({ key: ANIME_CONFIG_KEY, valueJson: nextConfig, updatedAt: now })
-        .onConflictDoUpdate({
-          target: siteSetting.key,
-          set: { valueJson: nextConfig, updatedAt: now },
-        })
-        .run();
-
-      if (clearAccessToken) {
-        db.delete(siteSetting).where(eq(siteSetting.key, ANIME_SECRET_KEY)).run();
-      } else if (typeof accessToken === "string" && accessToken.trim().length > 0) {
-        const normalizedToken = normalizeBangumiTokenInput(accessToken);
-        if (normalizedToken) {
-          const secretRecord: StoredBangumiSecret = {
-            tokenEnc: encryptBangumiToken(normalizedToken),
-            tokenHint: buildBangumiTokenHint(normalizedToken),
-            updatedAt: now.toISOString(),
-          };
-          db.insert(siteSetting)
+      db.transaction(
+        (tx) => {
+          tx.insert(siteSetting)
             .values({
-              key: ANIME_SECRET_KEY,
-              valueJson: secretRecord,
+              key: ANIME_CONFIG_KEY,
+              valueJson: nextConfig,
               updatedAt: now,
             })
             .onConflictDoUpdate({
               target: siteSetting.key,
-              set: { valueJson: secretRecord, updatedAt: now },
+              set: { valueJson: nextConfig, updatedAt: now },
             })
             .run();
-        }
-      }
 
+          if (clearAccessToken) {
+            tx.delete(siteSetting)
+              .where(eq(siteSetting.key, ANIME_SECRET_KEY))
+              .run();
+          } else if (
+            typeof accessToken === "string" &&
+            accessToken.trim().length > 0
+          ) {
+            const normalizedToken = normalizeBangumiTokenInput(accessToken);
+            if (normalizedToken) {
+              const secretRecord: StoredBangumiSecret = {
+                tokenEnc: encryptBangumiToken(normalizedToken),
+                tokenHint: buildBangumiTokenHint(normalizedToken),
+                updatedAt: now.toISOString(),
+              };
+              tx.insert(siteSetting)
+                .values({
+                  key: ANIME_SECRET_KEY,
+                  valueJson: secretRecord,
+                  updatedAt: now,
+                })
+                .onConflictDoUpdate({
+                  target: siteSetting.key,
+                  set: { valueJson: secretRecord, updatedAt: now },
+                })
+                .run();
+            }
+          }
+        },
+        { behavior: "immediate" },
+      );
+
+      invalidateDbCache(db, ["anime"]);
       return nextConfig;
     },
 
@@ -651,6 +689,7 @@ export function createAnimeService(
 
     async getPublicView(opts?: {
       allowSync?: boolean;
+      ssrTimeoutMs?: number;
     }): Promise<AnimePublicView> {
       const config = getConfig();
       const resolvedUsername = normalizeBangumiUsername(config.username);
@@ -682,56 +721,78 @@ export function createAnimeService(
         );
         if (!fresh) {
           if (hasMatchingSync) {
-            void executeSync({ config, throwOnError: false });
+            void executeSync({ config, throwOnError: false }).catch(() => {});
           } else {
-            await executeSync({ config, throwOnError: false });
+            const syncPromise = executeSync({
+              config,
+              throwOnError: false,
+            }).catch(() => null);
+            const budgetMs = opts?.ssrTimeoutMs;
+            if (budgetMs && budgetMs > 0) {
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              await Promise.race([
+                syncPromise,
+                new Promise<null>((resolve) => {
+                  timer = setTimeout(() => resolve(null), budgetMs);
+                }),
+              ]);
+              if (timer) clearTimeout(timer);
+            } else {
+              await syncPromise;
+            }
             syncState = readSyncState();
           }
         }
       }
 
-      const syncMeta = parseSyncMeta(syncState);
-      const belongsToCurrent = syncMeta.targetUsername === resolvedUsername;
-      const rewriteMedia = createSiteMediaRewriter(db).rewrite;
+      return getDbCache(db).getOrCompute(
+        ["anime", "media"],
+        `anime:publicView:${resolvedUsername}:${syncState?.syncedAt?.getTime() ?? 0}`,
+        () => {
+          const syncMeta = parseSyncMeta(syncState);
+          const belongsToCurrent = syncMeta.targetUsername === resolvedUsername;
+          const rewriteMedia = createSiteMediaRewriter(db).rewrite;
 
-      const allowedBgmTypes = config.syncMediaTypes.map(
-        (m) => ANIME_MEDIA_TYPE_TO_BGM[m],
+          const allowedBgmTypes = config.syncMediaTypes.map(
+            (m) => ANIME_MEDIA_TYPE_TO_BGM[m],
+          );
+          const conditions = [
+            eq(animeItem.hidden, false),
+            inArray(animeItem.subjectType, allowedBgmTypes),
+          ];
+          if (!config.includePrivate) {
+            conditions.push(eq(animeItem.isPrivate, false));
+          }
+
+          const rows = belongsToCurrent
+            ? db
+                .select()
+                .from(animeItem)
+                .where(and(...conditions))
+                .orderBy(desc(animeItem.pinned), desc(animeItem.bgmUpdatedAt))
+                .all()
+            : [];
+
+          const filteredRows = config.showDroppedTab
+            ? rows
+            : rows.filter((r) => r.status !== "dropped");
+
+          const items = filteredRows.map((row) =>
+            stripAdminFields(mapRowToDto(row, rewriteMedia)),
+          );
+          const stats = computeStats(items);
+
+          return {
+            config,
+            profile: belongsToCurrent ? syncMeta.profile : null,
+            stats,
+            items,
+            configured: true,
+            resolvedUsername,
+            syncedAt: belongsToCurrent ? syncMeta.syncedAt : null,
+          };
+        },
       );
-      const conditions = [
-        eq(animeItem.hidden, false),
-        inArray(animeItem.subjectType, allowedBgmTypes),
-      ];
-      if (!config.includePrivate) {
-        conditions.push(eq(animeItem.isPrivate, false));
-      }
-
-      const rows = belongsToCurrent
-        ? db
-            .select()
-            .from(animeItem)
-            .where(and(...conditions))
-            .orderBy(desc(animeItem.pinned), desc(animeItem.bgmUpdatedAt))
-            .all()
-        : [];
-
-      const filteredRows = config.showDroppedTab
-        ? rows
-        : rows.filter((r) => r.status !== "dropped");
-
-      const items = filteredRows.map((row) =>
-        stripAdminFields(mapRowToDto(row, rewriteMedia)),
-      );
-      const stats = computeStats(items);
-
-      return {
-        config,
-        profile: belongsToCurrent ? syncMeta.profile : null,
-        stats,
-        items,
-        configured: true,
-        resolvedUsername,
-        syncedAt: belongsToCurrent ? syncMeta.syncedAt : null,
-      };
     },
 
     getNowWatchingSnippet(opts?: {
@@ -759,7 +820,7 @@ export function createAnimeService(
         !isSyncFresh(syncState, resolvedUsername, config.cacheTtlMinutes)
       ) {
         // Never block /now rendering on upstream network; refresh asynchronously.
-        void executeSync({ config, throwOnError: false });
+        void executeSync({ config, throwOnError: false }).catch(() => {});
       }
 
       const syncMeta = parseSyncMeta(syncState);

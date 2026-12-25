@@ -1,11 +1,15 @@
 import "server-only";
+import { notLike } from "drizzle-orm";
 import type { AppDatabase } from "@/server/db/client";
 import {
   album,
   animeItem,
+  bookmark,
   friendLink,
   media,
   memo,
+  musicPlaylist,
+  musicTrack,
   photo,
   post,
   project,
@@ -20,6 +24,8 @@ export type MediaReferenceSource =
   | "project"
   | "friend"
   | "anime"
+  | "bookmark"
+  | "music"
   | "setting";
 
 export interface MediaReferenceDto {
@@ -35,19 +41,18 @@ interface ScannedCorpusEntry {
   haystack: string;
 }
 
-function buildSearchNeedles(row: Pick<typeof media.$inferSelect, "id" | "remotePath" | "url">): string[] {
-  const needles = new Set<string>();
-  const cleanRemote = row.remotePath.trim().replace(/^\/+/, "");
-  if (cleanRemote) {
-    needles.add(cleanRemote);
-    needles.add(`/m/${cleanRemote}`);
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
   }
-  const cleanUrl = row.url.trim();
-  if (cleanUrl) {
-    needles.add(cleanUrl);
-  }
-  needles.add(`/api/media/file/${row.id}`);
-  return [...needles].filter((n) => n.length >= 4);
+}
+
+function stripUrlTrailing(raw: string): string {
+  const noHash = raw.split("#")[0] ?? raw;
+  const noQuery = noHash.split("?")[0] ?? noHash;
+  return noQuery.replace(/[),.;:!?]+$/, "");
 }
 
 function collectCorpus(db: AppDatabase): ScannedCorpusEntry[] {
@@ -169,8 +174,63 @@ function collectCorpus(db: AppDatabase): ScannedCorpusEntry[] {
     }
   }
 
-  for (const row of db.select().from(siteSetting).all()) {
-    if (row.key.startsWith("private.")) continue;
+  for (const row of db
+    .select({ id: bookmark.id, title: bookmark.title, icon: bookmark.icon })
+    .from(bookmark)
+    .all()) {
+    if (row.icon.trim()) {
+      corpus.push({
+        source: "bookmark",
+        id: row.id,
+        label: `书签《${row.title}》图标`,
+        haystack: row.icon,
+      });
+    }
+  }
+
+  for (const row of db
+    .select({
+      id: musicPlaylist.id,
+      title: musicPlaylist.title,
+      cover: musicPlaylist.cover,
+    })
+    .from(musicPlaylist)
+    .all()) {
+    if (row.cover.trim()) {
+      corpus.push({
+        source: "music",
+        id: `playlist-${row.id}`,
+        label: `歌单《${row.title}》封面`,
+        haystack: row.cover,
+      });
+    }
+  }
+
+  for (const row of db
+    .select({
+      id: musicTrack.id,
+      title: musicTrack.title,
+      cover: musicTrack.cover,
+      audioUrl: musicTrack.audioUrl,
+    })
+    .from(musicTrack)
+    .all()) {
+    const haystack = `${row.cover}\n${row.audioUrl}`;
+    if (haystack.trim()) {
+      corpus.push({
+        source: "music",
+        id: `track-${row.id}`,
+        label: `音乐《${row.title}》资源`,
+        haystack,
+      });
+    }
+  }
+
+  for (const row of db
+    .select()
+    .from(siteSetting)
+    .where(notLike(siteSetting.key, "private.%"))
+    .all()) {
     const rawText =
       typeof row.valueJson === "string"
         ? row.valueJson
@@ -188,6 +248,16 @@ function collectCorpus(db: AppDatabase): ScannedCorpusEntry[] {
   return corpus;
 }
 
+const API_FILE_ID_REGEX = /\/api\/media\/file\/(\d+)(?![0-9])/g;
+const PATH_TOKEN_REGEX =
+  /(?:https?:\/\/[^\s"'<>()[\]]+|\/[^\s"'<>()[\]]+|[A-Za-z0-9_%-]+\/[^\s"'<>()[\]]+|[A-Za-z0-9_%-]+\.[A-Za-z0-9]{2,8}(?:[?#][^\s"'<>()[\]]*)?)/g;
+
+/**
+ * Single-pass O(C + M) media reference scanner. Extracts referenced IDs, URLs,
+ * and imagebed remote paths from each corpus entry once and resolves them
+ * against indexed lookup maps in O(1), avoiding O(M * C) substring scans and
+ * preventing `/api/media/file/1` from falsely matching `/api/media/file/10`.
+ */
 export function scanMediaReferences(
   db: AppDatabase,
   rows: Array<Pick<typeof media.$inferSelect, "id" | "remotePath" | "url">>,
@@ -195,21 +265,122 @@ export function scanMediaReferences(
   const result = new Map<number, MediaReferenceDto[]>();
   if (rows.length === 0) return result;
 
-  const corpus = collectCorpus(db);
+  const idSet = new Set<number>();
+  const urlToIds = new Map<string, number[]>();
+  const remotePathToIds = new Map<string, number[]>();
+  const opaqueFallbackRows: Array<{ id: number; needle: string }> = [];
+
+  const addIndex = (map: Map<string, number[]>, key: string, id: number) => {
+    if (key.length < 4) return;
+    const list = map.get(key);
+    if (list) {
+      if (!list.includes(id)) list.push(id);
+    } else {
+      map.set(key, [id]);
+    }
+  };
 
   for (const row of rows) {
-    const needles = buildSearchNeedles(row);
-    const refs: MediaReferenceDto[] = [];
-    for (const entry of corpus) {
-      if (needles.some((needle) => entry.haystack.includes(needle))) {
-        refs.push({
-          source: entry.source,
-          id: entry.id,
-          label: entry.label,
-        });
+    result.set(row.id, []);
+    idSet.add(row.id);
+
+    const cleanRemote = row.remotePath.trim().replace(/^\/+/, "");
+    if (cleanRemote) {
+      addIndex(remotePathToIds, cleanRemote, row.id);
+      const decoded = safeDecode(cleanRemote);
+      if (decoded !== cleanRemote) {
+        addIndex(remotePathToIds, decoded, row.id);
+      }
+      // If a remotePath lacks both `/` and `.`, keep it in a tiny fallback list.
+      if (!cleanRemote.includes("/") && !cleanRemote.includes(".")) {
+        opaqueFallbackRows.push({ id: row.id, needle: cleanRemote });
       }
     }
-    result.set(row.id, refs);
+
+    const cleanUrl = row.url.trim();
+    if (cleanUrl) {
+      addIndex(urlToIds, cleanUrl, row.id);
+      const stripped = stripUrlTrailing(cleanUrl);
+      if (stripped !== cleanUrl) {
+        addIndex(urlToIds, stripped, row.id);
+      }
+    }
+  }
+
+  const corpus = collectCorpus(db);
+
+  for (const entry of corpus) {
+    const matchedIds = new Set<number>();
+    const haystack = entry.haystack;
+
+    if (haystack.includes("/api/media/file/")) {
+      API_FILE_ID_REGEX.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = API_FILE_ID_REGEX.exec(haystack)) !== null) {
+        const id = Number.parseInt(match[1] ?? "", 10);
+        if (idSet.has(id)) {
+          matchedIds.add(id);
+        }
+      }
+    }
+
+    const markIds = (ids: number[] | undefined) => {
+      if (!ids) return;
+      for (const id of ids) matchedIds.add(id);
+    };
+
+    PATH_TOKEN_REGEX.lastIndex = 0;
+    let tokenMatch: RegExpExecArray | null;
+    while ((tokenMatch = PATH_TOKEN_REGEX.exec(haystack)) !== null) {
+      const rawToken = tokenMatch[0];
+      markIds(urlToIds.get(rawToken));
+
+      const clean = stripUrlTrailing(rawToken);
+      if (clean !== rawToken) {
+        markIds(urlToIds.get(clean));
+      }
+
+      const trimmedLeading = clean.replace(/^\/+/, "");
+      markIds(remotePathToIds.get(trimmedLeading));
+      if (trimmedLeading.includes("%")) {
+        markIds(remotePathToIds.get(safeDecode(trimmedLeading)));
+      }
+
+      const mIdx = clean.indexOf("/m/");
+      if (mIdx >= 0) {
+        const afterM = clean.slice(mIdx + 3).replace(/^\/+/, "");
+        markIds(remotePathToIds.get(afterM));
+        if (afterM.includes("%")) {
+          markIds(remotePathToIds.get(safeDecode(afterM)));
+        }
+      }
+
+      const fileIdx = clean.indexOf("/file/");
+      if (fileIdx >= 0) {
+        const afterFile = clean.slice(fileIdx + 6).replace(/^\/+/, "");
+        markIds(remotePathToIds.get(afterFile));
+        if (afterFile.includes("%")) {
+          markIds(remotePathToIds.get(safeDecode(afterFile)));
+        }
+      }
+    }
+
+    for (const fallback of opaqueFallbackRows) {
+      if (haystack.includes(fallback.needle)) {
+        matchedIds.add(fallback.id);
+      }
+    }
+
+    if (matchedIds.size > 0) {
+      const ref: MediaReferenceDto = {
+        source: entry.source,
+        id: entry.id,
+        label: entry.label,
+      };
+      for (const id of matchedIds) {
+        result.get(id)!.push(ref);
+      }
+    }
   }
 
   return result;

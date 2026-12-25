@@ -1,5 +1,6 @@
 import "server-only";
 import { eq } from "drizzle-orm";
+import { getDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { imagebedSetting } from "@/server/db/schema";
 import { env } from "@/server/env";
@@ -78,26 +79,28 @@ export function buildPublicMediaUrl(
 export function readPublicMediaRewriteConfig(
   db: AppDatabase,
 ): PublicMediaRewriteConfig {
-  try {
-    const row = db
-      .select({
-        baseUrl: imagebedSetting.baseUrl,
-        publicBaseUrl: imagebedSetting.publicBaseUrl,
-      })
-      .from(imagebedSetting)
-      .where(eq(imagebedSetting.id, 1))
-      .get();
+  return getDbCache(db).getOrCompute(["media"], "imagebed:publicRewriteCfg", () => {
+    try {
+      const row = db
+        .select({
+          baseUrl: imagebedSetting.baseUrl,
+          publicBaseUrl: imagebedSetting.publicBaseUrl,
+        })
+        .from(imagebedSetting)
+        .where(eq(imagebedSetting.id, 1))
+        .get();
 
-    const rawBase = row?.baseUrl?.trim() || env.IMAGEBED_BASE_URL || "";
-    const rawPublic =
-      row?.publicBaseUrl?.trim() || env.IMAGEBED_PUBLIC_BASE_URL || "";
+      const rawBase = row?.baseUrl?.trim() || env.IMAGEBED_BASE_URL || "";
+      const rawPublic =
+        row?.publicBaseUrl?.trim() || env.IMAGEBED_PUBLIC_BASE_URL || "";
 
-    const baseUrl = rawBase ? normalizeImagebedBaseUrl(rawBase) : "";
-    const publicBaseUrl = rawPublic ? normalizePublicBaseUrl(rawPublic) : "";
-    return { baseUrl, publicBaseUrl };
-  } catch {
-    return { baseUrl: "", publicBaseUrl: "" };
-  }
+      const baseUrl = rawBase ? normalizeImagebedBaseUrl(rawBase) : "";
+      const publicBaseUrl = rawPublic ? normalizePublicBaseUrl(rawPublic) : "";
+      return { baseUrl, publicBaseUrl };
+    } catch {
+      return { baseUrl: "", publicBaseUrl: "" };
+    }
+  });
 }
 
 export function createPublicMediaRewriter(

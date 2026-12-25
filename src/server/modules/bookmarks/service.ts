@@ -1,5 +1,6 @@
 import "server-only";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { bookmark } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -62,40 +63,62 @@ export function createBookmarksService(db: AppDatabase) {
     },
 
     listPublic(category?: string): BookmarkDto[] {
-      const cleanCat = category?.trim();
-      const whereClause = cleanCat
-        ? and(eq(bookmark.isVisible, true), eq(bookmark.category, cleanCat))
-        : eq(bookmark.isVisible, true);
-      const rw = createSiteMediaRewriter(db).rewrite;
-      return db
-        .select()
-        .from(bookmark)
-        .where(whereClause)
-        .orderBy(
-          desc(bookmark.isFeatured),
-          asc(bookmark.sortOrder),
-          desc(bookmark.createdAt),
-        )
-        .all()
-        .map((row) => toDto(row, rw));
+      const cleanCat = category?.trim() ?? "";
+      return getDbCache(db).getOrCompute(
+        ["bookmarks", "media"],
+        `bookmarks:public:${cleanCat}`,
+        () => {
+          const whereClause = cleanCat
+            ? cleanCat === "未分类"
+              ? and(
+                  eq(bookmark.isVisible, true),
+                  or(eq(bookmark.category, "未分类"), eq(bookmark.category, "")),
+                )
+              : and(eq(bookmark.isVisible, true), eq(bookmark.category, cleanCat))
+            : eq(bookmark.isVisible, true);
+          const rw = createSiteMediaRewriter(db).rewrite;
+          return db
+            .select()
+            .from(bookmark)
+            .where(whereClause)
+            .orderBy(
+              desc(bookmark.isFeatured),
+              asc(bookmark.sortOrder),
+              desc(bookmark.createdAt),
+            )
+            .all()
+            .map((row) => toDto(row, rw));
+        },
+      );
     },
 
     listPublicCategories(): BookmarkCategorySummary[] {
-      const rows = db
-        .select({
-          category: bookmark.category,
-          count: sql<number>`count(*)`,
-        })
-        .from(bookmark)
-        .where(eq(bookmark.isVisible, true))
-        .groupBy(bookmark.category)
-        .orderBy(asc(bookmark.category))
-        .all();
+      return getDbCache(db).getOrCompute(
+        ["bookmarks"],
+        "bookmarks:publicCategories",
+        () => {
+          const rows = db
+            .select({
+              category: bookmark.category,
+              count: sql<number>`count(*)`,
+            })
+            .from(bookmark)
+            .where(eq(bookmark.isVisible, true))
+            .groupBy(bookmark.category)
+            .orderBy(asc(bookmark.category))
+            .all();
 
-      return rows.map((row) => ({
-        name: row.category || "未分类",
-        count: Number(row.count ?? 0),
-      }));
+          const merged = new Map<string, number>();
+          for (const row of rows) {
+            const name = row.category.trim() || "未分类";
+            merged.set(name, (merged.get(name) ?? 0) + Number(row.count ?? 0));
+          }
+
+          return Array.from(merged.entries())
+            .map(([name, count]) => ({ name, count }))
+            .sort((a, b) => a.name.localeCompare(b.name));
+        },
+      );
     },
 
     getById(id: number): BookmarkDto {
@@ -129,6 +152,7 @@ export function createBookmarksService(db: AppDatabase) {
         .returning()
         .get();
       if (!created) throw errors.internal("创建书签失败");
+      invalidateDbCache(db, ["bookmarks"]);
       return toDto(created);
     },
 
@@ -172,12 +196,14 @@ export function createBookmarksService(db: AppDatabase) {
         .returning()
         .get();
       if (!updated) throw errors.notFound("书签不存在");
+      invalidateDbCache(db, ["bookmarks"]);
       return toDto(updated);
     },
 
     delete(id: number): void {
       const res = db.delete(bookmark).where(eq(bookmark.id, id)).run();
       if (res.changes === 0) throw errors.notFound("书签不存在");
+      invalidateDbCache(db, ["bookmarks"]);
     },
   };
 }

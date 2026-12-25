@@ -1,5 +1,6 @@
 import "server-only";
 import { asc, desc, eq } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { isSqliteUniqueError } from "@/server/db/errors";
 import { category, tag } from "@/server/db/schema";
@@ -38,21 +39,32 @@ function toTagDto(row: typeof tag.$inferSelect): TagDto {
 export function createTaxonomyService(db: AppDatabase) {
   return {
     listCategories(): CategoryDto[] {
-      return db
-        .select()
-        .from(category)
-        .orderBy(asc(category.sortOrder), asc(category.id))
-        .all()
-        .map(toCategoryDto);
+      return getDbCache(db).getOrCompute(
+        ["taxonomy", "posts"],
+        "taxonomy:categories",
+        () =>
+          db
+            .select()
+            .from(category)
+            .orderBy(asc(category.sortOrder), asc(category.id))
+            .all()
+            .map(toCategoryDto),
+      );
     },
 
     getCategoryBySlug(slug: string): CategoryDto | null {
-      const row = db
-        .select()
-        .from(category)
-        .where(eq(category.slug, slug))
-        .get();
-      return row ? toCategoryDto(row) : null;
+      return getDbCache(db).getOrCompute(
+        ["taxonomy", "posts"],
+        `taxonomy:cat:${slug}`,
+        () => {
+          const row = db
+            .select()
+            .from(category)
+            .where(eq(category.slug, slug))
+            .get();
+          return row ? toCategoryDto(row) : null;
+        },
+      );
     },
 
     createCategory(input: CreateCategoryInput): CategoryDto {
@@ -75,6 +87,7 @@ export function createTaxonomyService(db: AppDatabase) {
         throw error;
       }
       if (!created) throw errors.internal("创建分类失败");
+      invalidateDbCache(db, ["taxonomy", "posts"]);
       return toCategoryDto(created);
     },
 
@@ -110,26 +123,39 @@ export function createTaxonomyService(db: AppDatabase) {
         throw error;
       }
       if (!updated) throw errors.notFound("分类不存在");
+      invalidateDbCache(db, ["taxonomy", "posts"]);
       return toCategoryDto(updated);
     },
 
     deleteCategory(id: number): void {
       const result = db.delete(category).where(eq(category.id, id)).run();
       if (result.changes === 0) throw errors.notFound("分类不存在");
+      invalidateDbCache(db, ["taxonomy", "posts"]);
     },
 
     listTags(): TagDto[] {
-      return db
-        .select()
-        .from(tag)
-        .orderBy(desc(tag.postCount), asc(tag.name))
-        .all()
-        .map(toTagDto);
+      return getDbCache(db).getOrCompute(
+        ["taxonomy", "posts"],
+        "taxonomy:tags",
+        () =>
+          db
+            .select()
+            .from(tag)
+            .orderBy(desc(tag.postCount), asc(tag.name))
+            .all()
+            .map(toTagDto),
+      );
     },
 
     getTagBySlug(slug: string): TagDto | null {
-      const row = db.select().from(tag).where(eq(tag.slug, slug)).get();
-      return row ? toTagDto(row) : null;
+      return getDbCache(db).getOrCompute(
+        ["taxonomy", "posts"],
+        `taxonomy:tag:${slug}`,
+        () => {
+          const row = db.select().from(tag).where(eq(tag.slug, slug)).get();
+          return row ? toTagDto(row) : null;
+        },
+      );
     },
 
     createTag(input: CreateTagInput): TagDto {
@@ -150,6 +176,7 @@ export function createTaxonomyService(db: AppDatabase) {
         throw error;
       }
       if (!created) throw errors.internal("创建标签失败");
+      invalidateDbCache(db, ["taxonomy", "posts"]);
       return toTagDto(created);
     },
 
@@ -175,12 +202,14 @@ export function createTaxonomyService(db: AppDatabase) {
         throw error;
       }
       if (!updated) throw errors.notFound("标签不存在");
+      invalidateDbCache(db, ["taxonomy", "posts"]);
       return toTagDto(updated);
     },
 
     deleteTag(id: number): void {
       const result = db.delete(tag).where(eq(tag.id, id)).run();
       if (result.changes === 0) throw errors.notFound("标签不存在");
+      invalidateDbCache(db, ["taxonomy", "posts"]);
     },
   };
 }

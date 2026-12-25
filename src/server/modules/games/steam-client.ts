@@ -514,11 +514,14 @@ export async function fetchSteamSnapshotViaWebApi(params: {
   const vanityMatch = profileUrl.match(
     /^https?:\/\/steamcommunity\.com\/id\/([^/?#]+)/i,
   );
-  const vanityId = vanityMatch?.[1]
-    ? decodeURIComponent(vanityMatch[1])
-    : identifier.kind === "vanity"
-      ? identifier.value
-      : "";
+  let vanityId = identifier.kind === "vanity" ? identifier.value : "";
+  if (vanityMatch?.[1]) {
+    try {
+      vanityId = decodeURIComponent(vanityMatch[1]);
+    } catch {
+      vanityId = vanityMatch[1];
+    }
+  }
 
   const currentGameName = asString(player.gameextrainfo, 160);
   const currentGameIdRaw = asNonNegInt(player.gameid);
@@ -660,8 +663,11 @@ export async function fetchSteamSnapshotViaWebApi(params: {
           owned?.playtime2WeeksMinutes ?? 0,
         ),
         lastPlayedAt: owned?.lastPlayedAt ?? null,
-        iconHash: asString(g.img_icon_url, 120) || owned?.iconUrl,
+        iconHash: asString(g.img_icon_url, 120),
       });
+      if (!item.iconUrl && owned?.iconUrl) {
+        item.iconUrl = owned.iconUrl;
+      }
       recentGames.push(item);
       if (!ownedMap.has(appId)) {
         ownedMap.set(appId, item);
@@ -696,34 +702,53 @@ export async function fetchSteamSnapshotViaWebApi(params: {
   }
 
   // Enrich latest Store header artwork (fixes stale unhashed headers like Warframe),
-  // game badge artwork/names from gamecards, AND achievements (with real icon URLs) in parallel
+  // game badge artwork/names from gamecards, AND achievements with bounded concurrency
+  // to avoid hammering Steam with 40+ simultaneous requests.
   const recentAppIds = displayRecent.map((g) => g.appId);
+
+  const runBounded = async <T, R>(
+    items: T[],
+    concurrency: number,
+    worker: (item: T) => Promise<R>,
+  ): Promise<PromiseSettledResult<R>[]> => {
+    const results: PromiseSettledResult<R>[] = new Array(items.length);
+    let cursor = 0;
+    const workers = Array.from(
+      { length: Math.min(concurrency, items.length) },
+      async () => {
+        while (cursor < items.length) {
+          const idx = cursor++;
+          try {
+            const value = await worker(items[idx]!);
+            results[idx] = { status: "fulfilled", value };
+          } catch (reason) {
+            results[idx] = { status: "rejected", reason };
+          }
+        }
+      },
+    );
+    await Promise.all(workers);
+    return results;
+  };
+
   const [headerAssetMap, achResults, badgeCardResults] = await Promise.all([
     fetchLatestStoreHeaderImages(fetchImpl, recentAppIds),
     includeAchievements
-      ? Promise.allSettled(
-          recentAppIds.map(async (appId) => ({
+      ? runBounded(recentAppIds, 5, async (appId) => ({
+          appId,
+          summary: await fetchGameAchievements(
+            fetchImpl,
+            apiKey,
+            steamId64,
             appId,
-            summary: await fetchGameAchievements(
-              fetchImpl,
-              apiKey,
-              steamId64,
-              appId,
-            ),
-          })),
-        )
+          ),
+        }))
       : Promise.resolve([]),
     includeBadges
-      ? Promise.allSettled(
-          recentAppIds.map(async (appId) => ({
-            appId,
-            badges: await fetchSteamGamecardsBadges(
-              fetchImpl,
-              steamId64,
-              appId,
-            ),
-          })),
-        )
+      ? runBounded(recentAppIds, 4, async (appId) => ({
+          appId,
+          badges: await fetchSteamGamecardsBadges(fetchImpl, steamId64, appId),
+        }))
       : Promise.resolve([]),
   ]);
 
@@ -797,11 +822,11 @@ export async function fetchSteamSnapshotViaWebApi(params: {
 function decodeXmlEntities(text: string): string {
   return text
     .replace(/<!\[CDATA\[([\s\S]*?)]]>/g, "$1")
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&")
     .trim();
 }
 

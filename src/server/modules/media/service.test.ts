@@ -4,6 +4,7 @@ import { parseBlurredMediaUrl } from "@/lib/media-blur";
 import { createDb } from "@/server/db/client";
 import { runMigrations } from "@/server/db/migrate";
 import { openDatabase } from "@/server/db/open";
+import { bookmark, media, musicPlaylist, post } from "@/server/db/schema";
 import { createImagebedService } from "@/server/modules/imagebed";
 import { createSiteMediaRewriter, generateBlurredPreview } from "./blur";
 import { createMediaService } from "./service";
@@ -323,6 +324,100 @@ describe("media service + sharp image validation", () => {
       const blurredMeta = await sharp(blurredWebp).metadata();
       expect(blurredMeta.format).toBe("webp");
       expect(blurredMeta.width).toBeLessThanOrEqual(320);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("matches exact /api/media/file/:id boundaries and detects bookmark & music references", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const mediaService = createMediaService(db);
+
+      const m1 = db
+        .insert(media)
+        .values({
+          id: 1,
+          storage: "imagebed",
+          remotePath: "folio/one.png",
+          url: "/m/folio/one.png",
+          mime: "image/png",
+          sizeBytes: 100,
+        })
+        .returning()
+        .get();
+      const m10 = db
+        .insert(media)
+        .values({
+          id: 10,
+          storage: "imagebed",
+          remotePath: "folio/ten.png",
+          url: "/m/folio/ten.png",
+          mime: "image/png",
+          sizeBytes: 100,
+        })
+        .returning()
+        .get();
+      const mBookmark = db
+        .insert(media)
+        .values({
+          id: 11,
+          storage: "imagebed",
+          remotePath: "folio/bm-icon.png",
+          url: "/m/folio/bm-icon.png",
+          mime: "image/png",
+          sizeBytes: 100,
+        })
+        .returning()
+        .get();
+      const mMusic = db
+        .insert(media)
+        .values({
+          id: 12,
+          storage: "imagebed",
+          remotePath: "folio/playlist-cover.jpg",
+          url: "/m/folio/playlist-cover.jpg",
+          mime: "image/jpeg",
+          sizeBytes: 100,
+        })
+        .returning()
+        .get();
+
+      // Post references /api/media/file/10 — must NOT falsely mark media id=1 as referenced!
+      db.insert(post)
+        .values({
+          kind: "post",
+          title: "边界测试",
+          slug: "boundary-test",
+          content: "图：![ten](/api/media/file/10?variant=blur)",
+          status: "published",
+        })
+        .run();
+
+      db.insert(bookmark)
+        .values({
+          title: "工具站点",
+          url: "https://tool.example.com",
+          icon: "/m/folio/bm-icon.png",
+        })
+        .run();
+
+      db.insert(musicPlaylist)
+        .values({
+          slug: "study",
+          title: "书房歌单",
+          sourceMode: "tracks",
+          cover: "/m/folio/playlist-cover.jpg",
+        })
+        .run();
+
+      const orphans = mediaService.listOrphans();
+      expect(orphans.map((item) => item.id)).toEqual([m1.id]);
+      expect(orphans.some((item) => item.id === m10.id)).toBe(false);
+      expect(orphans.some((item) => item.id === mBookmark.id)).toBe(false);
+      expect(orphans.some((item) => item.id === mMusic.id)).toBe(false);
     } finally {
       sqlite.close();
     }

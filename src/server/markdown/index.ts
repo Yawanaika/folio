@@ -93,12 +93,14 @@ function preprocessWikiLinks(
   markdown: string,
   resolveHref: (slug: string) => string,
 ): string {
+  if (!markdown.includes("[[")) return markdown;
   const slugPattern = /^[a-z0-9][a-z0-9-]*$/i;
   // Preserve fenced code blocks and inline code spans untouched.
   const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
   return segments
     .map((segment, index) => {
       if (index % 2 === 1) return segment;
+      if (!segment.includes("[[")) return segment;
       return segment.replace(
         /\[\[([^\]|]+?)(?:\|([^\]]+?))?]]/g,
         (match, rawSlug: string, rawLabel?: string) => {
@@ -119,10 +121,12 @@ function preprocessWikiLinks(
  * `rehypeVideoEmbeds`.
  */
 function preprocessVideoTags(markdown: string): string {
+  if (!/<video\b/i.test(markdown)) return markdown;
   const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
   return segments
     .map((segment, index) => {
       if (index % 2 === 1) return segment;
+      if (!/<video\b/i.test(segment)) return segment;
       return segment.replace(
         /<video\b[^<>]*>(?:\s*<\/video>)?/gi,
         (match) => {
@@ -528,26 +532,70 @@ function rehypeMathExpressions() {
   };
 }
 
-function createPipeline(
+function hasHighlightedCodeBlock(node: HastNode): boolean {
+  if (node.type === "element" && node.tagName === "pre" && node.children) {
+    for (const child of node.children) {
+      if (child.type === "element" && child.tagName === "code") {
+        const cls = child.properties?.className;
+        if (
+          Array.isArray(cls) &&
+          cls.some(
+            (name) =>
+              typeof name === "string" &&
+              (name.startsWith("language-") || name.startsWith("lang-")),
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  if (node.children) {
+    for (const child of node.children) {
+      if (hasHighlightedCodeBlock(child)) return true;
+    }
+  }
+  return false;
+}
+
+// Pre-frozen unified stages avoid re-registering remark/rehype plugins and
+// highlight.js (lowlight) language grammars on every single Markdown render.
+const parseAndSanitizeProcessor = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkRehype)
+  .use(rehypeSanitize)
+  .use(rehypeCallouts)
+  .use(rehypeExternalLinks)
+  .use(rehypeMathExpressions)
+  .use(rehypeVideoEmbeds)
+  .freeze();
+
+const highlightProcessor = unified()
+  .use(rehypeHighlight, { detect: false })
+  .freeze();
+
+const stringifyProcessor = unified().use(rehypeStringify).freeze();
+
+async function renderPreparedMarkdown(
+  prepared: string,
   toc?: TocEntry[],
   resolveMediaUrl?: (url: string) => string,
-) {
+): Promise<string> {
+  const mdast = parseAndSanitizeProcessor.parse(prepared);
+  const hast = (await parseAndSanitizeProcessor.run(mdast)) as unknown as HastNode;
+
   const siteRewriter = resolveMediaUrl ? null : getDefaultSiteMediaRewriter();
   const rewriteUrl = resolveMediaUrl ?? siteRewriter!.rewrite;
   const resolveBlurred = siteRewriter?.resolveBlurred;
-  return unified()
-    .use(remarkParse)
-    .use(remarkGfm)
-    .use(remarkRehype)
-    .use(rehypeSanitize)
-    .use(rehypeCallouts)
-    .use(rehypeExternalLinks)
-    .use(rehypeMathExpressions)
-    .use(rehypeVideoEmbeds)
-    .use(rehypeRewriteMediaUrls, rewriteUrl, resolveBlurred)
-    .use(rehypeHeadingAnchors, toc)
-    .use(rehypeHighlight, { detect: false })
-    .use(rehypeStringify);
+  rehypeRewriteMediaUrls(rewriteUrl, resolveBlurred)(hast);
+  rehypeHeadingAnchors(toc)(hast);
+
+  const finalTree = hasHighlightedCodeBlock(hast)
+    ? await highlightProcessor.run(hast as unknown as Parameters<typeof highlightProcessor.run>[0])
+    : (hast as unknown as Parameters<typeof stringifyProcessor.stringify>[0]);
+
+  return String(stringifyProcessor.stringify(finalTree as unknown as Parameters<typeof stringifyProcessor.stringify>[0]));
 }
 
 export async function renderMarkdown(
@@ -559,10 +607,21 @@ export async function renderMarkdown(
   const prepared = preprocessVideoTags(
     preprocessWikiLinks(markdown, resolveWikiLink),
   );
-  const file = await createPipeline(undefined, resolveMediaUrl).process(
-    prepared,
-  );
-  return String(file);
+  return renderPreparedMarkdown(prepared, undefined, resolveMediaUrl);
+}
+
+export async function renderMarkdownCached(
+  cacheKey: string,
+  markdown: string,
+  resolveWikiLink: (slug: string) => string = (slug) => `/posts/${slug}`,
+): Promise<string> {
+  if (!markdown) return "";
+  const key = `html:${cacheKey}`;
+  const cached = getCachedMarkdown<string>(key);
+  if (cached !== null) return cached;
+  const html = await renderMarkdown(markdown, resolveWikiLink);
+  setCachedMarkdown(key, html);
+  return html;
 }
 
 export async function renderMarkdownWithToc(
@@ -575,8 +634,8 @@ export async function renderMarkdownWithToc(
   const prepared = preprocessVideoTags(
     preprocessWikiLinks(markdown, resolveWikiLink),
   );
-  const file = await createPipeline(toc, resolveMediaUrl).process(prepared);
-  return { html: String(file), toc };
+  const html = await renderPreparedMarkdown(prepared, toc, resolveMediaUrl);
+  return { html, toc };
 }
 
 export async function renderMarkdownWithTocCached(

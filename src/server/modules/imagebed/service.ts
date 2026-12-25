@@ -1,9 +1,11 @@
 import "server-only";
 import { eq } from "drizzle-orm";
+import { invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { imagebedSetting } from "@/server/db/schema";
 import { env } from "@/server/env";
 import { errors } from "@/server/http/errors";
+import { bumpMarkdownCacheRevision } from "@/server/markdown/cache";
 import {
   IMAGEBED_CHANNELS,
   imagebedSettingsInput,
@@ -43,6 +45,31 @@ function loadEnvFallbackConfig(): ImagebedRuntimeConfig | null {
 }
 
 export function createImagebedService(db: AppDatabase) {
+  function defaultRow(): typeof imagebedSetting.$inferSelect {
+    return {
+      id: 1,
+      enabled: false,
+      baseUrl: "",
+      publicBaseUrl: "",
+      authMode: "token",
+      apiSecretEnc: "",
+      uploadChannel: "default",
+      channelName: "",
+      uploadFolder: "",
+      defaultBlur: false,
+      updatedAt: new Date(0),
+    };
+  }
+
+  function readRowOrDefault(): typeof imagebedSetting.$inferSelect {
+    const row = db
+      .select()
+      .from(imagebedSetting)
+      .where(eq(imagebedSetting.id, 1))
+      .get();
+    return row ?? defaultRow();
+  }
+
   function ensureRow() {
     let row = db
       .select()
@@ -50,8 +77,7 @@ export function createImagebedService(db: AppDatabase) {
       .where(eq(imagebedSetting.id, 1))
       .get();
     if (!row) {
-      row = db
-        .insert(imagebedSetting)
+      db.insert(imagebedSetting)
         .values({
           id: 1,
           enabled: false,
@@ -64,7 +90,12 @@ export function createImagebedService(db: AppDatabase) {
           uploadFolder: "",
           defaultBlur: false,
         })
-        .returning()
+        .onConflictDoNothing()
+        .run();
+      row = db
+        .select()
+        .from(imagebedSetting)
+        .where(eq(imagebedSetting.id, 1))
         .get();
     }
     if (!row) throw errors.internal("无法初始化图床配置");
@@ -123,7 +154,7 @@ export function createImagebedService(db: AppDatabase) {
 
   return {
     getSettings(): ImagebedSettingsView {
-      return toView(ensureRow());
+      return toView(readRowOrDefault());
     },
 
     saveSettings(rawInput: ImagebedSettingsInput): ImagebedSettingsView {
@@ -173,11 +204,13 @@ export function createImagebedService(db: AppDatabase) {
         .get();
 
       if (!updated) throw errors.internal("保存图床配置失败");
+      invalidateDbCache(db, ["media", "settings"]);
+      bumpMarkdownCacheRevision();
       return toView(updated);
     },
 
     getRuntimeConfig(): ImagebedRuntimeConfig {
-      const row = ensureRow();
+      const row = readRowOrDefault();
       if (row.enabled) {
         if (!row.baseUrl || !row.apiSecretEnc) {
           throw errors.conflict("图床已启用，但地址或密钥尚未配置完整");

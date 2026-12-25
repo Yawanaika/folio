@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { isBlurredMediaUrl } from "@/lib/media-blur";
 import { isVideoMedia, stripVideoHintHash } from "@/lib/media-type";
 import type { AlbumDto, PhotoDto } from "@/server/modules/albums/contracts";
@@ -21,6 +22,7 @@ export function PhotoGalleryClient({
   const [activeSlug, setActiveSlug] = useState(initialAlbumSlug);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [showComments, setShowComments] = useState(false);
+  const [revealedMap, setRevealedMap] = useState<Record<number, string>>({});
 
   const visiblePhotos = activeSlug
     ? photos.filter((p) => p.albumSlug === activeSlug)
@@ -31,6 +33,8 @@ export function PhotoGalleryClient({
 
   useEffect(() => {
     if (lightboxIndex === null) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const isTyping =
@@ -54,7 +58,10 @@ export function PhotoGalleryClient({
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [lightboxIndex, visiblePhotos.length]);
 
   return (
@@ -127,7 +134,14 @@ export function PhotoGalleryClient({
                       height={item.height || undefined}
                       compact
                       frameClassName="photo-blur-frame"
-                      onClickRevealed={() => setLightboxIndex(idx)}
+                      onClickRevealed={(resolvedSrc) => {
+                        setRevealedMap((prev) =>
+                          prev[item.id] === resolvedSrc
+                            ? prev
+                            : { ...prev, [item.id]: resolvedSrc },
+                        );
+                        setLightboxIndex(idx);
+                      }}
                     />
                   ) : (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -135,6 +149,7 @@ export function PhotoGalleryClient({
                       src={item.url}
                       alt={item.title || item.caption || "摄影作品"}
                       loading="lazy"
+                      decoding="async"
                       width={item.width || undefined}
                       height={item.height || undefined}
                     />
@@ -157,42 +172,46 @@ export function PhotoGalleryClient({
         </div>
       )}
 
-      {activePhoto && lightboxIndex !== null ? (
-        <div
-          className="lightbox-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={activePhoto.title || "照片大图预览"}
-          onClick={() => {
-            setLightboxIndex(null);
-            setShowComments(false);
-          }}
-        >
-          <div
-            className="lightbox-sheet"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="lightbox-stage">
-              {isVideoMedia(activePhoto) ? (
-                <video
-                  key={activePhoto.id}
-                  src={stripVideoHintHash(activePhoto.url)}
-                  controls
-                  autoPlay
-                  playsInline
-                  preload="metadata"
-                  className="lightbox-video"
-                />
-              ) : (
-                <ProtectedImage
-                  key={activePhoto.id}
-                  src={activePhoto.url}
-                  alt={activePhoto.title || activePhoto.caption || "摄影作品"}
-                  className="lightbox-img"
-                  frameClassName="lightbox-blur-frame"
-                  loading="eager"
-                />
-              )}
+      {activePhoto && lightboxIndex !== null && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className="lightbox-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-label={activePhoto.title || "照片大图预览"}
+              onClick={() => {
+                setLightboxIndex(null);
+                setShowComments(false);
+              }}
+            >
+              <div
+                className="lightbox-sheet"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="lightbox-stage">
+                  {isVideoMedia(activePhoto) ? (
+                    <video
+                      key={activePhoto.id}
+                      src={stripVideoHintHash(activePhoto.url)}
+                      controls
+                      autoPlay
+                      playsInline
+                      preload="metadata"
+                      className="lightbox-video"
+                    />
+                  ) : (
+                    <ProtectedImage
+                      key={activePhoto.id}
+                      src={activePhoto.url}
+                      initialRevealedSrc={revealedMap[activePhoto.id] ?? null}
+                      alt={
+                        activePhoto.title || activePhoto.caption || "摄影作品"
+                      }
+                      className="lightbox-img"
+                      frameClassName="lightbox-blur-frame"
+                      loading="eager"
+                    />
+                  )}
             </div>
 
             <div className="lightbox-info">
@@ -292,8 +311,10 @@ export function PhotoGalleryClient({
               </div>
             ) : null}
           </div>
-        </div>
-      ) : null}
+        </div>,
+            document.querySelector(".site-root") ?? document.body,
+          )
+        : null}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { getDbCacheForSqlite } from "@/server/cache/runtime-cache";
 import { createDb } from "@/server/db/client";
 import { escapeLikePattern } from "@/server/db/errors";
 import type { DatabaseConnection } from "@/server/db/open";
@@ -141,17 +142,31 @@ function splitLikeTokens(query: string): string[] {
 }
 
 export function createSearchService(sqlite: DatabaseConnection) {
+  const cache = getDbCacheForSqlite(sqlite);
+
+  function ensureDuePostsPromoted(): void {
+    cache.syncExternalWrites();
+    if (cache.nextScheduledAt === null) return;
+    if (
+      typeof cache.nextScheduledAt === "number" &&
+      Date.now() < cache.nextScheduledAt
+    ) {
+      return;
+    }
+    try {
+      createPostsService(createDb(sqlite)).publishDueScheduledPosts();
+    } catch {
+      // Ignore promotion errors in read-only or restricted contexts.
+    }
+  }
+
   function searchPosts(
     q: string,
     ftsQuery: string | null,
     kind: "post" | "note" | undefined,
     limit: number,
   ): SearchHit[] {
-    try {
-      createPostsService(createDb(sqlite)).publishDueScheduledPosts();
-    } catch {
-      // Ignore promotion errors in read-only or restricted contexts.
-    }
+    ensureDuePostsPromoted();
 
     const kindClause = kind
       ? `AND p."kind" = ?`
@@ -226,7 +241,8 @@ export function createSearchService(sqlite: DatabaseConnection) {
     args: unknown[],
     q: string,
   ): SearchHit[] {
-    const rows = sqlite.prepare(sql).all(...args) as RawSearchRow[];
+    const stmt = cache.prepareCached(sql) ?? sqlite.prepare(sql);
+    const rows = stmt.all(...args) as RawSearchRow[];
     return rows.map((row) => ({
       id: row.id,
       kind: row.kind,
@@ -287,9 +303,8 @@ export function createSearchService(sqlite: DatabaseConnection) {
           ORDER BY bm25("bookmark_search", 10.0, 5.0, 3.0, 3.0, 1.0) ASC, b."is_featured" DESC, b."sort_order" ASC
           LIMIT ?
         `;
-        const rows = sqlite
-          .prepare(sql)
-          .all(ftsQuery, limit) as RawBookmarkSearchRow[];
+        const stmt = cache.prepareCached(sql) ?? sqlite.prepare(sql);
+        const rows = stmt.all(ftsQuery, limit) as RawBookmarkSearchRow[];
         return mapBookmarkRows(rows, q);
       } catch {
         // Fall through to LIKE fallback on FTS5 parser errors.
@@ -520,139 +535,265 @@ export function createSearchService(sqlite: DatabaseConnection) {
     }
   }
 
+  function getCachedSteamGamesPool(): Array<{
+    appid: number;
+    name: string;
+    nameLower: string;
+    playtimeHours?: number;
+    summaryOverride?: string;
+  }> {
+    return cache.getOrCompute(["games"], "search:steamGamesPool", () => {
+      try {
+        const stmt =
+          cache.prepareCached(
+            `SELECT "value_json" FROM "site_setting" WHERE "key" = ?`,
+          ) ??
+          sqlite.prepare(
+            `SELECT "value_json" FROM "site_setting" WHERE "key" = ?`,
+          );
+        const out: Array<{
+          appid: number;
+          name: string;
+          nameLower: string;
+          playtimeHours?: number;
+          summaryOverride?: string;
+        }> = [];
+        const seenSteamIds = new Set<number>();
+
+        // Primary key written by games/service.ts ("private.gamesSteamCache"),
+        // with legacy fallback ("private.games.steam_cache").
+        for (const key of [
+          "private.gamesSteamCache",
+          "private.games.steam_cache",
+        ]) {
+          const row = stmt.get(key) as { value_json?: string } | undefined;
+          if (!row?.value_json) continue;
+          const parsed = JSON.parse(row.value_json) as {
+            snapshot?: {
+              topPlayed?: Array<{
+                appId?: number;
+                appid?: number;
+                name?: string;
+                playtimeForeverMinutes?: number;
+                playtimeHours?: number;
+              }>;
+              recentGames?: Array<{
+                appId?: number;
+                appid?: number;
+                name?: string;
+                playtimeForeverMinutes?: number;
+                playtimeHours?: number;
+              }>;
+            };
+          };
+          for (const g of [
+            ...(parsed.snapshot?.recentGames ?? []),
+            ...(parsed.snapshot?.topPlayed ?? []),
+          ]) {
+            const id =
+              typeof g?.appId === "number"
+                ? g.appId
+                : typeof g?.appid === "number"
+                  ? g.appid
+                  : null;
+            if (id === null || seenSteamIds.has(id) || !g?.name) continue;
+            seenSteamIds.add(id);
+            const hours =
+              typeof g.playtimeHours === "number"
+                ? g.playtimeHours
+                : typeof g.playtimeForeverMinutes === "number" &&
+                    g.playtimeForeverMinutes > 0
+                  ? g.playtimeForeverMinutes / 60
+                  : undefined;
+            out.push({
+              appid: id,
+              name: g.name,
+              nameLower: g.name.toLowerCase(),
+              playtimeHours: hours,
+            });
+          }
+        }
+
+        // Also index visible custom games configured in `site.games`
+        const cfgRow = stmt.get("site.games") as
+          | { value_json?: string }
+          | undefined;
+        if (cfgRow?.value_json) {
+          const cfg = JSON.parse(cfgRow.value_json) as {
+            games?: Array<{
+              title?: string;
+              platformLabel?: string;
+              note?: string;
+              visible?: boolean;
+            }>;
+          };
+          let customIdx = 1;
+          for (const g of cfg.games ?? []) {
+            if (!g || g.visible === false || !g.title?.trim()) continue;
+            out.push({
+              appid: -customIdx++,
+              name: g.title.trim(),
+              nameLower: g.title.trim().toLowerCase(),
+              summaryOverride: [g.platformLabel, g.note]
+                .filter(Boolean)
+                .join(" · "),
+            });
+          }
+        }
+
+        return out;
+      } catch {
+        return [];
+      }
+    });
+  }
+
   function searchGames(q: string, limit: number): SearchHit[] {
     const tokens = splitLikeTokens(q).map((t) => t.toLowerCase());
     if (tokens.length === 0 || limit <= 0) return [];
-    try {
-      const row = sqlite
-        .prepare(`SELECT "value_json" FROM "site_setting" WHERE "key" = ?`)
-        .get("private.games.steam_cache") as { value_json?: string } | undefined;
-      if (!row?.value_json) return [];
-      const parsed = JSON.parse(row.value_json) as {
-        snapshot?: {
-          topPlayed?: Array<{ appid: number; name: string; playtimeHours?: number }>;
-          recentGames?: Array<{ appid: number; name: string; playtimeHours?: number }>;
-        };
-      };
-      const seen = new Set<number>();
-      const pool = [
-        ...(parsed.snapshot?.recentGames ?? []),
-        ...(parsed.snapshot?.topPlayed ?? []),
-      ].filter((g) => {
-        if (!g || typeof g.appid !== "number" || seen.has(g.appid)) return false;
-        seen.add(g.appid);
-        return true;
-      });
-      const matched = pool
-        .filter((g) => {
-          const name = (g.name ?? "").toLowerCase();
-          return tokens.every((tok) => name.includes(tok));
-        })
-        .slice(0, limit);
-      return matched.map((g) => ({
-        id: g.appid,
-        kind: "game",
-        maturity: null,
-        title: g.name,
-        slug: String(g.appid),
-        summary:
-          typeof g.playtimeHours === "number"
-            ? `Steam 累计游玩 ${g.playtimeHours.toFixed(1)} 小时`
-            : "Steam 游戏档案",
-        snippet: buildHighlightedSnippet(g.name, g.name, q),
-        publishedAt: null,
-        url: "/games",
-        category: "游戏档案",
-      }));
-    } catch {
-      return [];
-    }
+    const pool = getCachedSteamGamesPool();
+    const matched = pool
+      .filter((g) => tokens.every((tok) => g.nameLower.includes(tok)))
+      .slice(0, limit);
+    return matched.map((g) => ({
+      id: g.appid,
+      kind: "game",
+      maturity: null,
+      title: g.name,
+      slug: String(g.appid),
+      summary:
+        g.summaryOverride ||
+        (typeof g.playtimeHours === "number"
+          ? `Steam 累计游玩 ${g.playtimeHours.toFixed(1)} 小时`
+          : "Steam 游戏档案"),
+      snippet: buildHighlightedSnippet(g.name, g.name, q),
+      publishedAt: null,
+      url: "/games",
+      category: "游戏档案",
+    }));
   }
 
   return {
     search(params: SearchQuery): SearchResult {
       const cleanQ = sanitizeSearchText(params.q);
-      const ftsQuery = buildFtsMatchQuery(cleanQ);
-      const strategy: "fts5" | "like" = ftsQuery ? "fts5" : "like";
+      ensureDuePostsPromoted();
 
-      if (params.kind === "bookmark") {
-        const items = searchBookmarks(cleanQ, ftsQuery, params.limit);
-        return { query: cleanQ, strategy, total: items.length, items };
-      }
+      const domains =
+        params.kind === "bookmark"
+          ? (["bookmarks"] as const)
+          : params.kind === "memo"
+            ? (["memos"] as const)
+            : params.kind === "project"
+              ? (["projects"] as const)
+              : params.kind === "anime"
+                ? (["anime"] as const)
+                : params.kind === "album"
+                  ? (["albums"] as const)
+                  : params.kind === "game"
+                    ? (["games"] as const)
+                    : params.kind === "article" ||
+                        params.kind === "post" ||
+                        params.kind === "note"
+                      ? (["posts"] as const)
+                      : ([
+                          "posts",
+                          "bookmarks",
+                          "memos",
+                          "projects",
+                          "anime",
+                          "albums",
+                          "games",
+                        ] as const);
 
-      if (params.kind === "memo") {
-        const items = searchMemos(cleanQ, params.limit);
-        return { query: cleanQ, strategy: "like", total: items.length, items };
-      }
+      const cacheKey = `search:${params.kind ?? "all"}:${params.limit}:${cleanQ}`;
+      return cache.getOrCompute(domains, cacheKey, () => {
+        const ftsQuery = buildFtsMatchQuery(cleanQ);
+        const strategy: "fts5" | "like" = ftsQuery ? "fts5" : "like";
 
-      if (params.kind === "project") {
-        const items = searchProjects(cleanQ, params.limit);
-        return { query: cleanQ, strategy: "like", total: items.length, items };
-      }
+        if (params.kind === "bookmark") {
+          const items = searchBookmarks(cleanQ, ftsQuery, params.limit);
+          return { query: cleanQ, strategy, total: items.length, items };
+        }
 
-      if (params.kind === "anime") {
-        const items = searchAnime(cleanQ, params.limit);
-        return { query: cleanQ, strategy: "like", total: items.length, items };
-      }
+        if (params.kind === "memo") {
+          const items = searchMemos(cleanQ, params.limit);
+          return { query: cleanQ, strategy: "like", total: items.length, items };
+        }
 
-      if (params.kind === "album") {
-        const items = searchAlbums(cleanQ, params.limit);
-        return { query: cleanQ, strategy: "like", total: items.length, items };
-      }
+        if (params.kind === "project") {
+          const items = searchProjects(cleanQ, params.limit);
+          return { query: cleanQ, strategy: "like", total: items.length, items };
+        }
 
-      if (params.kind === "game") {
-        const items = searchGames(cleanQ, params.limit);
-        return { query: cleanQ, strategy: "like", total: items.length, items };
-      }
+        if (params.kind === "anime") {
+          const items = searchAnime(cleanQ, params.limit);
+          return { query: cleanQ, strategy: "like", total: items.length, items };
+        }
 
-      if (params.kind === "article") {
-        const items = searchPosts(cleanQ, ftsQuery, undefined, params.limit);
-        return { query: cleanQ, strategy, total: items.length, items };
-      }
+        if (params.kind === "album") {
+          const items = searchAlbums(cleanQ, params.limit);
+          return { query: cleanQ, strategy: "like", total: items.length, items };
+        }
 
-      if (params.kind === "post" || params.kind === "note") {
-        const items = searchPosts(cleanQ, ftsQuery, params.kind, params.limit);
-        return { query: cleanQ, strategy, total: items.length, items };
-      }
+        if (params.kind === "game") {
+          const items = searchGames(cleanQ, params.limit);
+          return { query: cleanQ, strategy: "like", total: items.length, items };
+        }
 
-      const postHits = searchPosts(cleanQ, ftsQuery, undefined, params.limit);
-      let remaining = Math.max(0, params.limit - postHits.length);
-      const bookmarkHits =
-        remaining > 0
-          ? searchBookmarks(cleanQ, ftsQuery, Math.min(remaining, 10))
-          : [];
-      remaining = Math.max(0, remaining - bookmarkHits.length);
-      const memoHits =
-        remaining > 0 ? searchMemos(cleanQ, Math.min(remaining, 8)) : [];
-      remaining = Math.max(0, remaining - memoHits.length);
-      const projectHits =
-        remaining > 0 ? searchProjects(cleanQ, Math.min(remaining, 6)) : [];
-      remaining = Math.max(0, remaining - projectHits.length);
-      const animeHits =
-        remaining > 0 ? searchAnime(cleanQ, Math.min(remaining, 6)) : [];
-      remaining = Math.max(0, remaining - animeHits.length);
-      const albumHits =
-        remaining > 0 ? searchAlbums(cleanQ, Math.min(remaining, 4)) : [];
-      remaining = Math.max(0, remaining - albumHits.length);
-      const gameHits =
-        remaining > 0 ? searchGames(cleanQ, Math.min(remaining, 4)) : [];
+        if (params.kind === "article") {
+          const items = searchPosts(cleanQ, ftsQuery, undefined, params.limit);
+          return { query: cleanQ, strategy, total: items.length, items };
+        }
 
-      const merged = [
-        ...postHits,
-        ...bookmarkHits,
-        ...memoHits,
-        ...projectHits,
-        ...animeHits,
-        ...albumHits,
-        ...gameHits,
-      ].slice(0, params.limit);
+        if (params.kind === "post" || params.kind === "note") {
+          const items = searchPosts(
+            cleanQ,
+            ftsQuery,
+            params.kind,
+            params.limit,
+          );
+          return { query: cleanQ, strategy, total: items.length, items };
+        }
 
-      return {
-        query: cleanQ,
-        strategy,
-        total: merged.length,
-        items: merged,
-      };
+        const postHits = searchPosts(cleanQ, ftsQuery, undefined, params.limit);
+        let remaining = Math.max(0, params.limit - postHits.length);
+        const bookmarkHits =
+          remaining > 0
+            ? searchBookmarks(cleanQ, ftsQuery, Math.min(remaining, 10))
+            : [];
+        remaining = Math.max(0, remaining - bookmarkHits.length);
+        const memoHits =
+          remaining > 0 ? searchMemos(cleanQ, Math.min(remaining, 8)) : [];
+        remaining = Math.max(0, remaining - memoHits.length);
+        const projectHits =
+          remaining > 0 ? searchProjects(cleanQ, Math.min(remaining, 6)) : [];
+        remaining = Math.max(0, remaining - projectHits.length);
+        const animeHits =
+          remaining > 0 ? searchAnime(cleanQ, Math.min(remaining, 6)) : [];
+        remaining = Math.max(0, remaining - animeHits.length);
+        const albumHits =
+          remaining > 0 ? searchAlbums(cleanQ, Math.min(remaining, 4)) : [];
+        remaining = Math.max(0, remaining - albumHits.length);
+        const gameHits =
+          remaining > 0 ? searchGames(cleanQ, Math.min(remaining, 4)) : [];
+
+        const merged = [
+          ...postHits,
+          ...bookmarkHits,
+          ...memoHits,
+          ...projectHits,
+          ...animeHits,
+          ...albumHits,
+          ...gameHits,
+        ].slice(0, params.limit);
+
+        return {
+          query: cleanQ,
+          strategy,
+          total: merged.length,
+          items: merged,
+        };
+      });
     },
   };
 }

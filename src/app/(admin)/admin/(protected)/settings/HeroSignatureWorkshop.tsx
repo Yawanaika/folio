@@ -85,7 +85,7 @@ export function HeroSignatureWorkshop({
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // Dynamic preview width matching 1.2–1.5x of serif title using the live Masthead aspect ratio

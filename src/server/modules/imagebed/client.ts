@@ -2,9 +2,10 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { getGlobalSingleton } from "@/server/cache/runtime-cache";
 import { errors } from "@/server/http/errors";
 import {
   normalizeImagebedBaseUrl,
@@ -175,6 +176,37 @@ function hostnameOf(baseUrl: string): string {
   return new URL(baseUrl).hostname.replace(/^\[|]$/g, "").toLowerCase();
 }
 
+const DNS_CACHE_TTL_MS = 60_000;
+
+interface DnsCacheEntry {
+  addresses: { address: string; family: 4 | 6 }[];
+  expiresAt: number;
+}
+
+function getDnsCache(): Map<string, DnsCacheEntry> {
+  return getGlobalSingleton("imagebed.dnsCache", () => new Map<string, DnsCacheEntry>());
+}
+
+export function getImagebedHttpAgents(): {
+  httpAgent: HttpAgent;
+  httpsAgent: HttpsAgent;
+} {
+  return getGlobalSingleton("imagebed.httpAgents", () => ({
+    httpAgent: new HttpAgent({
+      keepAlive: true,
+      maxSockets: 64,
+      maxFreeSockets: 16,
+      keepAliveMsecs: 30_000,
+    }),
+    httpsAgent: new HttpsAgent({
+      keepAlive: true,
+      maxSockets: 64,
+      maxFreeSockets: 16,
+      keepAliveMsecs: 30_000,
+    }),
+  }));
+}
+
 /**
  * Validates that the target resolves exclusively to public IP addresses and
  * returns the pinned DNS answers to prevent DNS rebinding / SSRF.
@@ -210,6 +242,16 @@ export async function assertPublicImagebedTarget(
     throw errors.validation("图床地址不能指向本机或内网域名");
   }
 
+  const dnsCache = getDnsCache();
+  const now = Date.now();
+  const cached = dnsCache.get(hostname);
+  if (cached && cached.expiresAt > now) {
+    return {
+      baseUrl: normalized,
+      addresses: cached.addresses,
+    };
+  }
+
   let records: LookupAddress[];
   try {
     records = await lookup(hostname, { all: true, order: "verbatim" });
@@ -219,12 +261,19 @@ export async function assertPublicImagebedTarget(
   if (records.length === 0 || records.some((r) => !isPublicIp(r.address))) {
     throw errors.validation("图床地址解析到内网或保留 IP，已拒绝请求");
   }
+  const addresses = records.map((r) => ({
+    address: r.address,
+    family: r.family as 4 | 6,
+  }));
+  if (dnsCache.size >= 64) {
+    const oldest = dnsCache.keys().next().value;
+    if (oldest !== undefined) dnsCache.delete(oldest);
+  }
+  dnsCache.set(hostname, { addresses, expiresAt: now + DNS_CACHE_TTL_MS });
+
   return {
     baseUrl: normalized,
-    addresses: records.map((r) => ({
-      address: r.address,
-      family: r.family as 4 | 6,
-    })),
+    addresses,
   };
 }
 
@@ -239,10 +288,12 @@ function sendPinnedRequest(
   const hostname = hostnameOf(request.target.baseUrl);
   const isHttps = request.endpoint.protocol === "https:";
   const requester = isHttps ? httpsRequest : httpRequest;
+  const { httpAgent, httpsAgent } = getImagebedHttpAgents();
 
   return new Promise((resolve, reject) => {
     const req = requester(
       {
+        agent: isHttps ? httpsAgent : httpAgent,
         protocol: request.endpoint.protocol,
         hostname: pinned.address,
         family: pinned.family,
@@ -965,12 +1016,14 @@ export async function fetchImagebedFile(
   const hostname = hostnameOf(target.baseUrl);
   const isHttps = endpoint.protocol === "https:";
   const requester = isHttps ? httpsRequest : httpRequest;
+  const { httpAgent, httpsAgent } = getImagebedHttpAgents();
   const maxBytes = options.maxBytes ?? DEFAULT_FETCH_BINARY_MAX_BYTES;
   const timeoutMs = options.timeoutMs ?? 20_000;
 
   return new Promise((resolve, reject) => {
     const req = requester(
       {
+        agent: isHttps ? httpsAgent : httpAgent,
         protocol: endpoint.protocol,
         hostname: pinned.address,
         family: pinned.family,

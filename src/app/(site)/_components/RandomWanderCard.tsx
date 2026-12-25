@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface WanderPayload {
   href?: string;
@@ -13,6 +13,15 @@ export function RandomWanderCard() {
   const router = useRouter();
   const pathname = usePathname();
   const [wandering, setWandering] = useState(false);
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
 
   async function handleWander() {
     if (wandering) return;
@@ -38,7 +47,13 @@ export function RandomWanderCard() {
     } catch {
       router.push("/posts");
     } finally {
-      window.setTimeout(() => setWandering(false), 380);
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+      resetTimerRef.current = window.setTimeout(() => {
+        resetTimerRef.current = null;
+        setWandering(false);
+      }, 380);
     }
   }
 

@@ -1,5 +1,10 @@
 import "server-only";
 import { and, count, countDistinct, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import {
+  acknowledgeDbWrite,
+  getDbCache,
+  invalidateDbCache,
+} from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import {
   likeRecord,
@@ -104,7 +109,7 @@ export function createReactionsService(db: AppDatabase) {
       const target = findPublishedPostBySlug(slug);
       const day = utcDayKey(now);
 
-      return db.transaction((tx) => {
+      const result = db.transaction((tx) => {
         const inserted = tx
           .insert(postView)
           .values({
@@ -132,6 +137,13 @@ export function createReactionsService(db: AppDatabase) {
           .get();
         return { views: current?.views ?? target.views, counted: false };
       }, { behavior: "immediate" });
+
+      if (result.counted) {
+        invalidateDbCache(db, ["posts"]);
+      } else {
+        acknowledgeDbWrite(db);
+      }
+      return result;
     },
 
     getPostLikeStatus(slug: string, visitorKey: string): LikeResult {
@@ -153,7 +165,7 @@ export function createReactionsService(db: AppDatabase) {
     likePost(slug: string, visitorKey: string): LikeResult {
       const target = findPublishedPostBySlug(slug);
 
-      return db.transaction((tx) => {
+      const { result, changed } = db.transaction((tx) => {
         const inserted = tx
           .insert(likeRecord)
           .values({
@@ -171,7 +183,10 @@ export function createReactionsService(db: AppDatabase) {
             .where(eq(post.id, target.id))
             .returning({ likes: post.likes })
             .get();
-          return { likes: updated?.likes ?? target.likes + 1, liked: true };
+          return {
+            result: { likes: updated?.likes ?? target.likes + 1, liked: true },
+            changed: true,
+          };
         }
 
         const current = tx
@@ -179,14 +194,21 @@ export function createReactionsService(db: AppDatabase) {
           .from(post)
           .where(eq(post.id, target.id))
           .get();
-        return { likes: current?.likes ?? target.likes, liked: true };
+        return {
+          result: { likes: current?.likes ?? target.likes, liked: true },
+          changed: false,
+        };
       }, { behavior: "immediate" });
+
+      if (changed) invalidateDbCache(db, ["posts"]);
+      else acknowledgeDbWrite(db);
+      return result;
     },
 
     unlikePost(slug: string, visitorKey: string): LikeResult {
       const target = findPublishedPostBySlug(slug);
 
-      return db.transaction((tx) => {
+      const { result, changed } = db.transaction((tx) => {
         const deleted = tx
           .delete(likeRecord)
           .where(
@@ -206,8 +228,11 @@ export function createReactionsService(db: AppDatabase) {
             .returning({ likes: post.likes })
             .get();
           return {
-            likes: updated?.likes ?? Math.max(0, target.likes - 1),
-            liked: false,
+            result: {
+              likes: updated?.likes ?? Math.max(0, target.likes - 1),
+              liked: false,
+            },
+            changed: true,
           };
         }
 
@@ -216,8 +241,15 @@ export function createReactionsService(db: AppDatabase) {
           .from(post)
           .where(eq(post.id, target.id))
           .get();
-        return { likes: current?.likes ?? target.likes, liked: false };
+        return {
+          result: { likes: current?.likes ?? target.likes, liked: false },
+          changed: false,
+        };
       }, { behavior: "immediate" });
+
+      if (changed) invalidateDbCache(db, ["posts"]);
+      else acknowledgeDbWrite(db);
+      return result;
     },
 
     getMemoLikedIds(memoIds: number[], visitorKey: string): number[] {
@@ -244,7 +276,7 @@ export function createReactionsService(db: AppDatabase) {
         .get();
       if (!target) throw errors.notFound("碎碎念不存在");
 
-      return db.transaction((tx) => {
+      const { result, changed } = db.transaction((tx) => {
         const inserted = tx
           .insert(likeRecord)
           .values({
@@ -262,7 +294,10 @@ export function createReactionsService(db: AppDatabase) {
             .where(eq(memo.id, target.id))
             .returning({ likes: memo.likes })
             .get();
-          return { likes: updated?.likes ?? target.likes + 1, liked: true };
+          return {
+            result: { likes: updated?.likes ?? target.likes + 1, liked: true },
+            changed: true,
+          };
         }
 
         const current = tx
@@ -270,8 +305,15 @@ export function createReactionsService(db: AppDatabase) {
           .from(memo)
           .where(eq(memo.id, target.id))
           .get();
-        return { likes: current?.likes ?? target.likes, liked: true };
+        return {
+          result: { likes: current?.likes ?? target.likes, liked: true },
+          changed: false,
+        };
       }, { behavior: "immediate" });
+
+      if (changed) invalidateDbCache(db, ["memos"]);
+      else acknowledgeDbWrite(db);
+      return result;
     },
 
     unlikeMemo(memoId: number, visitorKey: string): LikeResult {
@@ -282,7 +324,7 @@ export function createReactionsService(db: AppDatabase) {
         .get();
       if (!target) throw errors.notFound("碎碎念不存在");
 
-      return db.transaction((tx) => {
+      const { result, changed } = db.transaction((tx) => {
         const deleted = tx
           .delete(likeRecord)
           .where(
@@ -302,8 +344,11 @@ export function createReactionsService(db: AppDatabase) {
             .returning({ likes: memo.likes })
             .get();
           return {
-            likes: updated?.likes ?? Math.max(0, target.likes - 1),
-            liked: false,
+            result: {
+              likes: updated?.likes ?? Math.max(0, target.likes - 1),
+              liked: false,
+            },
+            changed: true,
           };
         }
 
@@ -312,39 +357,52 @@ export function createReactionsService(db: AppDatabase) {
           .from(memo)
           .where(eq(memo.id, target.id))
           .get();
-        return { likes: current?.likes ?? target.likes, liked: false };
+        return {
+          result: { likes: current?.likes ?? target.likes, liked: false },
+          changed: false,
+        };
       }, { behavior: "immediate" });
+
+      if (changed) invalidateDbCache(db, ["memos"]);
+      else acknowledgeDbWrite(db);
+      return result;
     },
 
     getSiteViewStats(now = new Date()): SiteViewsStats {
       const day = utcDayKey(now);
-      const metrics = db
-        .select({ key: siteMetric.key, value: siteMetric.value })
-        .from(siteMetric)
-        .where(
-          inArray(siteMetric.key, [
-            TOTAL_VIEWS_METRIC_KEY,
-            TOTAL_VISITORS_METRIC_KEY,
-          ]),
-        )
-        .all();
-      const metricMap = new Map(metrics.map((m) => [m.key, m.value]));
+      return getDbCache(db).getOrCompute(
+        ["stats"],
+        `stats:siteViews:${day}`,
+        () => {
+          const metrics = db
+            .select({ key: siteMetric.key, value: siteMetric.value })
+            .from(siteMetric)
+            .where(
+              inArray(siteMetric.key, [
+                TOTAL_VIEWS_METRIC_KEY,
+                TOTAL_VISITORS_METRIC_KEY,
+              ]),
+            )
+            .all();
+          const metricMap = new Map(metrics.map((m) => [m.key, m.value]));
 
-      const todayRow = db
-        .select({
-          views: count(),
-          visitors: countDistinct(siteVisit.visitorKey),
-        })
-        .from(siteVisit)
-        .where(eq(siteVisit.day, day))
-        .get();
+          const todayRow = db
+            .select({
+              views: count(),
+              visitors: countDistinct(siteVisit.visitorKey),
+            })
+            .from(siteVisit)
+            .where(eq(siteVisit.day, day))
+            .get();
 
-      return {
-        totalViews: metricMap.get(TOTAL_VIEWS_METRIC_KEY) ?? 0,
-        todayViews: todayRow?.views ?? 0,
-        totalVisitors: metricMap.get(TOTAL_VISITORS_METRIC_KEY) ?? 0,
-        todayVisitors: todayRow?.visitors ?? 0,
-      };
+          return {
+            totalViews: metricMap.get(TOTAL_VIEWS_METRIC_KEY) ?? 0,
+            todayViews: todayRow?.views ?? 0,
+            totalVisitors: metricMap.get(TOTAL_VISITORS_METRIC_KEY) ?? 0,
+            todayVisitors: todayRow?.visitors ?? 0,
+          };
+        },
+      );
     },
 
     /**
@@ -362,7 +420,7 @@ export function createReactionsService(db: AppDatabase) {
       const referrerHost = (meta.referrerHost ?? "").trim().slice(0, 120);
       const deviceType: VisitDeviceType = meta.deviceType ?? "desktop";
 
-      return db.transaction((tx) => {
+      const writeRes = db.transaction((tx) => {
         const visitorKnownBefore = Boolean(
           tx
             .select({ id: siteVisit.id })
@@ -461,23 +519,36 @@ export function createReactionsService(db: AppDatabase) {
           totalVisitors = map.get(TOTAL_VISITORS_METRIC_KEY) ?? 0;
         }
 
-        const todayRow = tx
-          .select({
-            views: count(),
-            visitors: countDistinct(siteVisit.visitorKey),
-          })
-          .from(siteVisit)
-          .where(eq(siteVisit.day, day))
-          .get();
-
         return {
           totalViews,
-          todayViews: todayRow?.views ?? 0,
           totalVisitors,
-          todayVisitors: todayRow?.visitors ?? 0,
           counted: inserted.changes > 0,
         };
       }, { behavior: "immediate" });
+
+      if (writeRes.counted) {
+        invalidateDbCache(db, ["stats"]);
+      } else {
+        acknowledgeDbWrite(db);
+      }
+
+      // Compute today's PV/UV outside the write transaction to minimize lock hold time.
+      const todayRow = db
+        .select({
+          views: count(),
+          visitors: countDistinct(siteVisit.visitorKey),
+        })
+        .from(siteVisit)
+        .where(eq(siteVisit.day, day))
+        .get();
+
+      return {
+        totalViews: writeRes.totalViews,
+        todayViews: todayRow?.views ?? 0,
+        totalVisitors: writeRes.totalVisitors,
+        todayVisitors: todayRow?.visitors ?? 0,
+        counted: writeRes.counted,
+      };
     },
 
     getAnalyticsSummary(daysInput = 14, now = new Date()): SiteAnalyticsSummary {

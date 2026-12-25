@@ -7,6 +7,11 @@ import { splitSiteNavTabs } from "@/lib/nav-tabs";
 import type { NavTabItem } from "@/server/modules/settings/contracts";
 import { isExternalHref } from "./format";
 
+const SHANGHAI_YEAR_FMT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+});
+
 export function SiteFooter({
   title,
   author,
@@ -38,51 +43,67 @@ export function SiteFooter({
     sentReferrerRef.current = true;
 
     let cancelled = false;
-    void fetch("/api/stats/views", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: pathname, referrer }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          payload: {
-            totalViews?: number;
-            totalVisitors?: number;
-            data?: { totalViews?: number; totalVisitors?: number };
-          } | null,
-        ) => {
-          const nextTotal =
-            typeof payload?.totalViews === "number"
-              ? payload.totalViews
-              : payload?.data?.totalViews;
-          const nextVisitors =
-            typeof payload?.totalVisitors === "number"
-              ? payload.totalVisitors
-              : payload?.data?.totalVisitors;
-          if (!cancelled && typeof nextTotal === "number") {
-            setTotalViews(nextTotal);
-          }
-          if (!cancelled && typeof nextVisitors === "number") {
-            setTotalVisitors(nextVisitors);
-          }
-        },
-      )
-      .catch(() => {
-        // Ignore transient network errors for passive analytics
-      });
+    const sendBeaconView = () => {
+      if (cancelled) return;
+      void fetch("/api/stats/views", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: pathname, referrer }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then(
+          (
+            payload: {
+              totalViews?: number;
+              totalVisitors?: number;
+              data?: { totalViews?: number; totalVisitors?: number };
+            } | null,
+          ) => {
+            const nextTotal =
+              typeof payload?.totalViews === "number"
+                ? payload.totalViews
+                : payload?.data?.totalViews;
+            const nextVisitors =
+              typeof payload?.totalVisitors === "number"
+                ? payload.totalVisitors
+                : payload?.data?.totalVisitors;
+            if (!cancelled && typeof nextTotal === "number") {
+              setTotalViews(nextTotal);
+            }
+            if (!cancelled && typeof nextVisitors === "number") {
+              setTotalVisitors(nextVisitors);
+            }
+          },
+        )
+        .catch(() => {
+          // Ignore transient network errors for passive analytics
+        });
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let idleId: number | null = null;
+    let timeoutId: number | null = null;
+    if (typeof win.requestIdleCallback === "function") {
+      idleId = win.requestIdleCallback(sendBeaconView, { timeout: 1500 });
+    } else {
+      timeoutId = window.setTimeout(sendBeaconView, 800);
+    }
 
     return () => {
       cancelled = true;
+      if (idleId !== null && typeof win.cancelIdleCallback === "function") {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
     };
   }, [pathname]);
 
-  const year = Number(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "Asia/Shanghai",
-      year: "numeric",
-    }).format(new Date()),
-  );
+  const year = Number(SHANGHAI_YEAR_FMT.format(new Date()));
   const displayOwner = author.trim() || title.trim() || "Folio";
   const { footerTabs } = splitSiteNavTabs(navTabs);
   const hasRss = footerTabs.some((t) => t.href === "/rss.xml");

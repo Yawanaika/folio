@@ -1,5 +1,6 @@
 import "server-only";
 import { and, desc, eq, inArray, like, sql, type SQL } from "drizzle-orm";
+import { invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { media } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -148,6 +149,7 @@ export function createMediaService(
       .get();
 
     if (!created) throw errors.internal("保存媒体记录失败");
+    invalidateDbCache(db, ["media"]);
     invalidateBlurredPreviewCache(created.id);
     return toDto(created, createPublicMediaRewriter(db));
   }
@@ -253,6 +255,7 @@ export function createMediaService(
         .get();
       if (!updated) throw errors.notFound("媒体记录不存在");
 
+      invalidateDbCache(db, ["media"]);
       invalidateBlurredPreviewCache(id);
       return toDto(updated, createPublicMediaRewriter(db));
     },
@@ -274,13 +277,14 @@ export function createMediaService(
         const skipped = uniqueIds.length - eligibleIds.length;
 
         if (eligibleIds.length > 0) {
-          db.update(media)
-            .set({ isBlurred: targetBlur })
-            .where(inArray(media.id, eligibleIds))
-            .run();
-          for (const id of eligibleIds) {
-            invalidateBlurredPreviewCache(id);
+          for (let i = 0; i < eligibleIds.length; i += 500) {
+            db.update(media)
+              .set({ isBlurred: targetBlur })
+              .where(inArray(media.id, eligibleIds.slice(i, i + 500)))
+              .run();
           }
+          invalidateDbCache(db, ["media"]);
+          invalidateBlurredPreviewCache();
         }
 
         return {
@@ -312,22 +316,48 @@ export function createMediaService(
       }
 
       const config = input.deleteRemote ? imagebed.getRuntimeConfig() : null;
-      let affected = 0;
       let remoteDeleted = 0;
-      for (const row of rows) {
-        if (input.deleteRemote && config && row.storage === "imagebed") {
-          const res = await deleteRemoteFn(config, row.remotePath);
-          if (res.deleted) remoteDeleted += 1;
+      const deletedIds: number[] = [];
+
+      // Bounded parallel remote deletion (5 at a time) to avoid serial network latency.
+      const CONCURRENCY = 5;
+      for (let i = 0; i < rows.length; i += CONCURRENCY) {
+        const slice = rows.slice(i, i + CONCURRENCY);
+        const results = await Promise.all(
+          slice.map(async (row) => {
+            let remoteWasDeleted = false;
+            if (input.deleteRemote && config && row.storage === "imagebed") {
+              const res = await deleteRemoteFn(config, row.remotePath);
+              remoteWasDeleted = res.deleted;
+            }
+            return { id: row.id, remoteWasDeleted };
+          }),
+        );
+        for (const r of results) {
+          if (r.remoteWasDeleted) remoteDeleted += 1;
+          deletedIds.push(r.id);
         }
-        db.delete(media).where(eq(media.id, row.id)).run();
-        invalidateBlurredPreviewCache(row.id);
-        affected += 1;
+      }
+
+      if (deletedIds.length > 0) {
+        db.transaction(
+          (tx) => {
+            for (let i = 0; i < deletedIds.length; i += 500) {
+              tx.delete(media)
+                .where(inArray(media.id, deletedIds.slice(i, i + 500)))
+                .run();
+            }
+          },
+          { behavior: "immediate" },
+        );
+        invalidateDbCache(db, ["media"]);
+        invalidateBlurredPreviewCache();
       }
 
       return {
         action: "delete",
-        affected,
-        skipped: uniqueIds.length - affected,
+        affected: deletedIds.length,
+        skipped: uniqueIds.length - deletedIds.length,
         remoteDeleted,
       };
     },
@@ -460,9 +490,10 @@ export function createMediaService(
             }
           }
           if (toDeleteIds.length > 0) {
-            tx.delete(media).where(inArray(media.id, toDeleteIds)).run();
-            for (const id of toDeleteIds) {
-              invalidateBlurredPreviewCache(id);
+            for (let i = 0; i < toDeleteIds.length; i += 500) {
+              tx.delete(media)
+                .where(inArray(media.id, toDeleteIds.slice(i, i + 500)))
+                .run();
             }
             pruned = toDeleteIds.length;
           }
@@ -477,7 +508,17 @@ export function createMediaService(
         };
       }, { behavior: "immediate" });
 
+      if (summary.inserted > 0 || summary.updated > 0 || summary.pruned > 0) {
+        invalidateDbCache(db, ["media"]);
+        invalidateBlurredPreviewCache();
+      }
+
       return summary;
+    },
+
+    countAll(): number {
+      const row = db.select({ count: sql<number>`count(*)` }).from(media).get();
+      return Number(row?.count ?? 0);
     },
 
     getReferences(id: number): MediaReferenceDto[] {
@@ -527,6 +568,7 @@ export function createMediaService(
       }
 
       db.delete(media).where(eq(media.id, id)).run();
+      invalidateDbCache(db, ["media"]);
       invalidateBlurredPreviewCache(id);
       return { id, remoteDeleted };
     },

@@ -1,5 +1,6 @@
 import "server-only";
 import { asc, desc, eq } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { externalLink, siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -60,6 +61,7 @@ export function createExternalLinksService(db: AppDatabase) {
           set: { valueJson: parsed, updatedAt: now },
         })
         .run();
+      invalidateDbCache(db, ["externalLinks", "settings"]);
       return parsed;
     },
 
@@ -73,20 +75,29 @@ export function createExternalLinksService(db: AppDatabase) {
     },
 
     listPublic(): ExternalLinkDto[] {
-      return db
-        .select()
-        .from(externalLink)
-        .where(eq(externalLink.isVisible, true))
-        .orderBy(asc(externalLink.sortOrder), asc(externalLink.id))
-        .all()
-        .map(toDto);
+      return getDbCache(db).getOrCompute(
+        ["externalLinks"],
+        "externalLinks:public",
+        () =>
+          db
+            .select()
+            .from(externalLink)
+            .where(eq(externalLink.isVisible, true))
+            .orderBy(asc(externalLink.sortOrder), asc(externalLink.id))
+            .all()
+            .map(toDto),
+      );
     },
 
     getPublicMenu(): PublicExternalLinksView {
-      return {
-        config: this.getMenuConfig(),
-        items: this.listPublic(),
-      };
+      return getDbCache(db).getOrCompute(
+        ["externalLinks", "settings"],
+        "externalLinks:publicMenu",
+        () => ({
+          config: this.getMenuConfig(),
+          items: this.listPublic(),
+        }),
+      );
     },
 
     create(input: CreateExternalLinkInput): ExternalLinkDto {
@@ -108,6 +119,7 @@ export function createExternalLinksService(db: AppDatabase) {
         .returning()
         .get();
       if (!created) throw errors.internal("创建外链失败");
+      invalidateDbCache(db, ["externalLinks"]);
       return toDto(created);
     },
 
@@ -146,6 +158,7 @@ export function createExternalLinksService(db: AppDatabase) {
         .returning()
         .get();
       if (!updated) throw errors.internal("更新外链失败");
+      invalidateDbCache(db, ["externalLinks"]);
       return toDto(updated);
     },
 
@@ -157,6 +170,7 @@ export function createExternalLinksService(db: AppDatabase) {
         .get();
       if (!existing) throw errors.notFound("外链不存在");
       db.delete(externalLink).where(eq(externalLink.id, id)).run();
+      invalidateDbCache(db, ["externalLinks"]);
     },
   };
 }

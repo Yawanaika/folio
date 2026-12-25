@@ -61,6 +61,7 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
   const [oauthUser, setOauthUser] = useState<OAuthPublicUser | null>(null);
   const [adminUser, setAdminUser] = useState<VisitorAdminInfo | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [authError, setAuthError] = useState(false);
 
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [loginModalReason, setLoginModalReason] = useState("");
@@ -94,15 +95,18 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
           setAllowGuestComments(data.allowGuestComments);
           setOauthUser(nextOauth);
           setAdminUser(nextAdmin);
+          setAuthError(false);
           loadedRef.current = true;
           snapshotRef.current = {
             isSignedIn: Boolean(nextOauth || nextAdmin),
             oauthUser: nextOauth,
             adminUser: nextAdmin,
           };
+        } else {
+          setAuthError(true);
         }
       } catch {
-        // Keep default guest state on transient failure
+        setAuthError(true);
       } finally {
         setAuthLoaded(true);
         inFlightRef.current = null;
@@ -302,6 +306,17 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
                         </a>
                       ),
                     )}
+                  </div>
+                ) : authError ? (
+                  <div className="folio-login-modal-empty">
+                    <span>登录状态加载失败，请稍后重试。</span>{" "}
+                    <button
+                      type="button"
+                      className="folio-login-modal-admin-link"
+                      onClick={() => void refresh()}
+                    >
+                      重新加载
+                    </button>
                   </div>
                 ) : (
                   <div className="folio-login-modal-empty">

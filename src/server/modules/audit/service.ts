@@ -1,5 +1,6 @@
 import "server-only";
 import { desc, eq, sql } from "drizzle-orm";
+import { acknowledgeDbWrite } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { auditLog, user } from "@/server/db/schema";
 import type {
@@ -20,6 +21,7 @@ export function createAuditService(db: AppDatabase) {
           metadataJson: input.metadata ?? null,
         })
         .run();
+      acknowledgeDbWrite(db);
     },
 
     list(query: AuditListQuery): PaginatedAuditDto {

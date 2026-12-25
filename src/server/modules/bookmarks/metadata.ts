@@ -513,6 +513,10 @@ function sendPinnedMetadataRequest(
                 ? res.pipe(createBrotliDecompress())
                 : res;
 
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        let headScanTail = "";
+
         let rawBytes = 0;
         if (stream !== res) {
           res.on("data", (rawChunk: Buffer | string) => {
@@ -532,10 +536,6 @@ function sendPinnedMetadataRequest(
             }
           });
         }
-
-        const chunks: Buffer[] = [];
-        let totalBytes = 0;
-        let headScanTail = "";
 
         stream.on("data", (chunk: Buffer | string) => {
           if (settled) return;
@@ -615,6 +615,7 @@ async function fetchWithSafeRedirects(
   stopAtHeadEnd: boolean,
   resolver: HostResolver,
   requester: MetadataRequester,
+  initialPinned?: PinnedAddress,
 ): Promise<{ finalUrl: URL; response: MetadataHttpResponse } | null> {
   let currentUrl = initialUrl;
 
@@ -622,7 +623,10 @@ async function fetchWithSafeRedirects(
     const remainingMs = deadlineAt - Date.now();
     if (remainingMs <= 100) return null;
 
-    const pinned = await resolveSafePublicTarget(currentUrl, resolver);
+    const pinned =
+      hop === 0 && initialPinned
+        ? initialPinned
+        : await resolveSafePublicTarget(currentUrl, resolver);
     if (!pinned) return null;
 
     let response: MetadataHttpResponse;
@@ -795,6 +799,7 @@ export async function fetchBookmarkMetadata(
     true,
     resolver,
     requester,
+    initialPinned,
   );
 
   let title = "";

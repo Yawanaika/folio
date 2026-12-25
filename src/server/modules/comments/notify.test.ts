@@ -429,4 +429,78 @@ describe("comment webhook payloads, catch-up queries, and post auto-slug", () =>
       sqlite.close();
     }
   });
+
+  it("builds admin reply notification payload with actual target URL and auto-approves pending parent", () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const posts = createPostsService(db);
+      const comments = createCommentsService(db);
+
+      // Enable approval so visitor comment starts pending
+      comments.saveModerationSettings({
+        requireApproval: true,
+        allowGuestComments: true,
+      });
+
+      const post = posts.create({
+        kind: "post",
+        title: "性能调优实录",
+        slug: "perf-tuning-notes",
+        summary: "",
+        content: "正文",
+        cover: "",
+        tags: [],
+        status: "published",
+        isPinned: false,
+      });
+
+      const visitor = comments.createPublic(
+        createCommentInput.parse({
+          targetType: "post",
+          targetId: post.id,
+          authorName: "访客",
+          authorEmail: "reader@example.com",
+          content: "请问缓存怎么失效？",
+        }),
+        { visitorKey: "v-pending" },
+      );
+      expect(
+        comments
+          .listAdmin({ status: "pending" })
+          .items.some((item) => item.id === visitor.comment.id),
+      ).toBe(true);
+
+      const reply = comments.replyAsAdmin(
+        visitor.comment.id,
+        "通过领域 epoch 精确失效。",
+        "博主",
+      );
+
+      // Default buildNotificationPayload skips admin comments (for bot webhooks),
+      // while allowAdmin: true resolves the real post target for reply emails.
+      expect(
+        comments.buildNotificationPayload(reply.id, "https://blog.example.com"),
+      ).toBeNull();
+
+      const adminReplyPayload = comments.buildNotificationPayload(
+        reply.id,
+        "https://blog.example.com",
+        { allowAdmin: true },
+      );
+      expect(adminReplyPayload?.comment.target.label).toBe("文章《性能调优实录》");
+      expect(adminReplyPayload?.comment.target.url).toBe(
+        `https://blog.example.com/posts/perf-tuning-notes#comment-${reply.id}`,
+      );
+
+      // Replying as admin auto-approved the pending parent so the thread is visible
+      const pub = comments.listPublic("post", post.id);
+      expect(pub.total).toBe(2);
+      expect(pub.items[0]?.id).toBe(visitor.comment.id);
+      expect(pub.items[0]?.replies[0]?.id).toBe(reply.id);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

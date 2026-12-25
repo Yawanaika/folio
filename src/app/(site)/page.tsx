@@ -186,10 +186,11 @@ export default async function HomePage() {
   const recentMemosRes = memosService.listPublic({
     page: 1,
     size: 5,
+    includeTags: false,
   });
   const recentPosts = recentPostsRes.items;
   const recentMemos = recentMemosRes.items;
-  const projectCount = getProjectsService().listPublic().length;
+  const projectCount = getProjectsService().countPublic();
   const categories = taxonomyService
     .listCategories()
     .filter((c) => c.postCount > 0);
@@ -209,7 +210,7 @@ export default async function HomePage() {
     weeks: heatmapWeeks,
   });
 
-  const recentPhotos = getAlbumsService().listPublicPhotos().slice(0, 3);
+  const recentPhotos = getAlbumsService().listPublicPhotos(undefined, 3);
   const gamesView = await getGamesService().getPublicView({ allowSync: false });
   const spotlightGame = pickSpotlightGame(gamesView);
   const musicAvailability = getMusicService().getPublicMusicAvailability();
@@ -273,6 +274,8 @@ export default async function HomePage() {
                       src={leadPost.cover}
                       alt={leadPost.title}
                       className="lead-cover"
+                      fetchPriority="high"
+                      decoding="async"
                     />
                   </Link>
                 ) : null}
@@ -335,6 +338,7 @@ export default async function HomePage() {
                             alt={item.title}
                             className="editorial-pick-cover"
                             loading="lazy"
+                            decoding="async"
                           />
                         </Link>
                       ) : null}
@@ -470,6 +474,7 @@ export default async function HomePage() {
                               alt={photo.title || photo.caption || "书房摄影记录"}
                               className="home-film-img"
                               loading="lazy"
+                              decoding="async"
                             />
                           </>
                         )}
@@ -628,6 +633,7 @@ export default async function HomePage() {
                       alt={spotlightGame.title}
                       className="home-game-img"
                       loading="lazy"
+                      decoding="async"
                     />
                   ) : (
                     <span className="home-game-monogram" aria-hidden="true">

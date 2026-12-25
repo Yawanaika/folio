@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "node:crypto";
 import Meting from "@meting/core";
+import { getGlobalSingleton } from "@/server/cache/runtime-cache";
 import { TtlCache } from "@/server/http/ttl-cache";
 import {
   parseNeteaseIdList,
@@ -62,10 +63,22 @@ const FALLBACK_API = "https://api.injahow.cn/meting";
 const PROBE_TIMEOUT_MS = 6_000;
 const PROBE_BUDGET_MS = 12_000;
 
-const cache = new TtlCache<NeteaseResolveResult>(40);
+function getNeteaseCache(): TtlCache<NeteaseResolveResult> {
+  return getGlobalSingleton(
+    "music.neteaseResolveCache",
+    () => new TtlCache<NeteaseResolveResult>(40),
+  );
+}
+
+function getNeteaseInFlight(): Map<string, Promise<NeteaseResolveResult>> {
+  return getGlobalSingleton(
+    "music.neteaseInFlight",
+    () => new Map<string, Promise<NeteaseResolveResult>>(),
+  );
+}
 
 export function clearNeteaseResolveCache(): void {
-  cache.clear();
+  getNeteaseCache().clear();
 }
 
 function toHttps(url: string | undefined | null): string {
@@ -336,222 +349,237 @@ export async function resolveNeteaseSongs(params: {
       : `ids:${songIds.join(",")}`
   }|${trialPolicy}|${buildCookieFingerprint(params.cookie)}`;
 
+  const cache = getNeteaseCache();
   const cached = cache.get(cacheKey);
   if (cached) return cached;
 
-  const meting = createNeteaseMetingClient(params.cookie);
+  const inFlight = getNeteaseInFlight();
+  const existingTask = inFlight.get(cacheKey);
+  if (existingTask) return existingTask;
 
-  let rawTracks: RawNeteaseTrack[] = [];
-  let failedPlaylists = 0;
-  if (playlistIds.length > 0) {
-    const batches = await mapWithConcurrency(
-      playlistIds,
-      Math.min(CONCURRENCY, playlistIds.length),
-      async (plId) => {
-        try {
-          const raw = await meting.playlist(plId);
-          const parsed = JSON.parse(raw) as {
-            playlist?: { tracks?: RawNeteaseTrack[] };
-          };
-          const list = parsed?.playlist?.tracks;
-          return Array.isArray(list) ? list : [];
-        } catch {
-          failedPlaylists++;
-          return [] as RawNeteaseTrack[];
-        }
-      },
-    );
-    const seenTrackIds = new Set<string>();
-    for (const track of batches.flat()) {
-      const trackId = String(track.id ?? "");
-      if (!trackId || seenTrackIds.has(trackId)) continue;
-      seenTrackIds.add(trackId);
-      rawTracks.push(track);
-    }
-    if (rawTracks.length === 0 && failedPlaylists === playlistIds.length) {
-      return {
-        songs: [],
-        total: 0,
-        skipped: 0,
-        trialSkipped: 0,
-        trialCount: 0,
-        message: "网易云音乐接口暂时不可达，已优先展示自定义曲目。",
-      };
-    }
-  } else {
-    const batch = await mapWithConcurrency(
-      songIds,
-      CONCURRENCY,
-      async (id) => {
-        try {
-          const raw = await meting.song(id);
-          const parsed = JSON.parse(raw) as {
-            songs?: RawNeteaseTrack[];
-          };
-          return Array.isArray(parsed?.songs) ? parsed.songs : [];
-        } catch {
-          return [] as RawNeteaseTrack[];
-        }
-      },
-    );
-    rawTracks = batch.flat();
-  }
-
-  const total = rawTracks.length;
-  const limited = rawTracks.slice(0, MAX_TRACKS);
-  const deadline = Date.now() + PROBE_BUDGET_MS;
-
-  const resolved = await mapWithConcurrency(
-    limited,
-    CONCURRENCY,
-    async (track) => {
-      const trackId = String(track.id);
-      let src = "";
-      let isTrial = false;
-      let trialSeconds: number | undefined;
-
-      try {
-        const urlRaw = await meting.url(trackId, 320);
-        const parsed = JSON.parse(urlRaw) as { data?: RawNeteaseUrlItem[] };
-        const item = parsed?.data?.[0];
-        const rawUrl = item?.uf?.url || item?.url || "";
-        src = toHttps(rawUrl);
-
-        if (src) {
-          const trial = detectNeteaseTrial({
-            urlItem: item,
-            trackFee: track.fee,
-            trackDurationMs: track.dt,
-          });
-          isTrial = trial.isTrial;
-          trialSeconds = trial.trialSeconds;
-        }
-      } catch {
-        // Fall through to fallback probe.
-      }
-
-      if (
-        !src &&
-        track.fee !== 1 &&
-        track.fee !== 4 &&
-        (await fallbackPlayable(trackId, deadline))
-      ) {
-        src = fallbackUrl(trackId);
-      }
-
-      let cover = buildCoverUrl(track.al);
-      if (!cover) {
-        const picId = extractPicId(track.al);
-        if (picId) {
+  const task = (async (): Promise<NeteaseResolveResult> => {
+    let rawTracks: RawNeteaseTrack[] = [];
+    let failedPlaylists = 0;
+    if (playlistIds.length > 0) {
+      const batches = await mapWithConcurrency(
+        playlistIds,
+        Math.min(CONCURRENCY, playlistIds.length),
+        async (plId) => {
           try {
-            const picRaw = await meting.pic(picId, 300);
-            const parsed = JSON.parse(picRaw) as { url?: string };
-            cover = toHttps(parsed.url);
+            // Instantiate a fresh @meting/core client per concurrent request
+            // because Meting mutates `this.raw` / `this.error` on the instance.
+            const client = createNeteaseMetingClient(params.cookie);
+            const raw = await client.playlist(plId);
+            const parsed = JSON.parse(raw) as {
+              playlist?: { tracks?: RawNeteaseTrack[] };
+            };
+            const list = parsed?.playlist?.tracks;
+            return Array.isArray(list) ? list : [];
           } catch {
-            // Optional cover.
+            failedPlaylists++;
+            return [] as RawNeteaseTrack[];
+          }
+        },
+      );
+      const seenTrackIds = new Set<string>();
+      for (const track of batches.flat()) {
+        const trackId = String(track.id ?? "");
+        if (!trackId || seenTrackIds.has(trackId)) continue;
+        seenTrackIds.add(trackId);
+        rawTracks.push(track);
+      }
+      if (rawTracks.length === 0 && failedPlaylists === playlistIds.length) {
+        return {
+          songs: [],
+          total: 0,
+          skipped: 0,
+          trialSkipped: 0,
+          trialCount: 0,
+          message: "网易云音乐接口暂时不可达，已优先展示自定义曲目。",
+        };
+      }
+    } else {
+      const batch = await mapWithConcurrency(
+        songIds,
+        CONCURRENCY,
+        async (id) => {
+          try {
+            const client = createNeteaseMetingClient(params.cookie);
+            const raw = await client.song(id);
+            const parsed = JSON.parse(raw) as {
+              songs?: RawNeteaseTrack[];
+            };
+            return Array.isArray(parsed?.songs) ? parsed.songs : [];
+          } catch {
+            return [] as RawNeteaseTrack[];
+          }
+        },
+      );
+      rawTracks = batch.flat();
+    }
+
+    const total = rawTracks.length;
+    const limited = rawTracks.slice(0, MAX_TRACKS);
+    const deadline = Date.now() + PROBE_BUDGET_MS;
+
+    const resolved = await mapWithConcurrency(
+      limited,
+      CONCURRENCY,
+      async (track) => {
+        const trackId = String(track.id);
+        const client = createNeteaseMetingClient(params.cookie);
+        let src = "";
+        let isTrial = false;
+        let trialSeconds: number | undefined;
+
+        try {
+          const urlRaw = await client.url(trackId, 320);
+          const parsed = JSON.parse(urlRaw) as { data?: RawNeteaseUrlItem[] };
+          const item = parsed?.data?.[0];
+          const rawUrl = item?.uf?.url || item?.url || "";
+          src = toHttps(rawUrl);
+
+          if (src) {
+            const trial = detectNeteaseTrial({
+              urlItem: item,
+              trackFee: track.fee,
+              trackDurationMs: track.dt,
+            });
+            isTrial = trial.isTrial;
+            trialSeconds = trial.trialSeconds;
+          }
+        } catch {
+          // Fall through to fallback probe.
+        }
+
+        if (
+          !src &&
+          track.fee !== 1 &&
+          track.fee !== 4 &&
+          (await fallbackPlayable(trackId, deadline))
+        ) {
+          src = fallbackUrl(trackId);
+        }
+
+        let cover = buildCoverUrl(track.al);
+        if (!cover) {
+          const picId = extractPicId(track.al);
+          if (picId) {
+            try {
+              const picRaw = await client.pic(picId, 300);
+              const parsed = JSON.parse(picRaw) as { url?: string };
+              cover = toHttps(parsed.url);
+            } catch {
+              // Optional cover.
+            }
           }
         }
-      }
 
-      const artists = Array.isArray(track.ar)
-        ? track.ar
-            .map((a) => a.name?.trim())
-            .filter((name): name is string => Boolean(name))
-        : [];
-      const durationSeconds =
-        typeof track.dt === "number" && track.dt > 0
-          ? Math.round(track.dt / 1000)
-          : undefined;
+        const artists = Array.isArray(track.ar)
+          ? track.ar
+              .map((a) => a.name?.trim())
+              .filter((name): name is string => Boolean(name))
+          : [];
+        const durationSeconds =
+          typeof track.dt === "number" && track.dt > 0
+            ? Math.round(track.dt / 1000)
+            : undefined;
 
-      return {
-        song: {
-          id: `netease:${trackId}`,
-          title: track.name?.trim() || "未知曲目",
-          artist: artists.length > 0 ? artists.join(" / ") : "未知音乐人",
-          album: track.al?.name?.trim() || "",
-          cover,
-          src,
-          source: "netease" as const,
-          ...(isTrial ? { isTrial: true, trialSeconds } : {}),
-          ...(durationSeconds ? { durationSeconds } : {}),
-        },
-        hasUrl: src.length > 0,
-        isTrial,
-      };
-    },
-  );
+        return {
+          song: {
+            id: `netease:${trackId}`,
+            title: track.name?.trim() || "未知曲目",
+            artist: artists.length > 0 ? artists.join(" / ") : "未知音乐人",
+            album: track.al?.name?.trim() || "",
+            cover,
+            src,
+            source: "netease" as const,
+            ...(isTrial ? { isTrial: true, trialSeconds } : {}),
+            ...(durationSeconds ? { durationSeconds } : {}),
+          },
+          hasUrl: src.length > 0,
+          isTrial,
+        };
+      },
+    );
 
-  const songs: PlayableSong[] = [];
-  let unavailableSkipped = 0;
-  let trialSkipped = 0;
-  let trialCount = 0;
+    const songs: PlayableSong[] = [];
+    let unavailableSkipped = 0;
+    let trialSkipped = 0;
+    let trialCount = 0;
 
-  for (const entry of resolved) {
-    if (!entry.hasUrl) {
-      unavailableSkipped += 1;
-      continue;
-    }
-    if (entry.isTrial) {
-      if (trialPolicy === "skip") {
-        trialSkipped += 1;
+    for (const entry of resolved) {
+      if (!entry.hasUrl) {
+        unavailableSkipped += 1;
         continue;
       }
-      trialCount += 1;
+      if (entry.isTrial) {
+        if (trialPolicy === "skip") {
+          trialSkipped += 1;
+          continue;
+        }
+        trialCount += 1;
+      }
+      songs.push(entry.song);
     }
-    songs.push(entry.song);
-  }
 
-  const skipped = unavailableSkipped + trialSkipped;
-  const notices: string[] = [];
+    const skipped = unavailableSkipped + trialSkipped;
+    const notices: string[] = [];
 
-  if (failedPlaylists > 0 && playlistIds.length > 1) {
-    notices.push(`有 ${failedPlaylists} 个网易云歌单拉取失败，已展示其余歌单。`);
-  }
+    if (failedPlaylists > 0 && playlistIds.length > 1) {
+      notices.push(`有 ${failedPlaylists} 个网易云歌单拉取失败，已展示其余歌单。`);
+    }
 
-  if (songs.length === 0 && total > 0) {
-    if (trialSkipped > 0 && unavailableSkipped === 0) {
-      notices.push(
-        `歌单共 ${total} 首曲目，均为网易云 VIP 试听曲目（30~45 秒）且已按设置跳过。`,
-      );
+    if (songs.length === 0 && total > 0) {
+      if (trialSkipped > 0 && unavailableSkipped === 0) {
+        notices.push(
+          `歌单共 ${total} 首曲目，均为网易云 VIP 试听曲目（30~45 秒）且已按设置跳过。`,
+        );
+      } else {
+        notices.push(
+          `网易云返回 ${total} 首曲目，当前无完整可播放音源（${trialSkipped > 0 ? `含 ${trialSkipped} 首 VIP 试听、` : ""}${unavailableSkipped} 首版权受限）。`,
+        );
+      }
     } else {
-      notices.push(
-        `网易云返回 ${total} 首曲目，当前无完整可播放音源（${trialSkipped > 0 ? `含 ${trialSkipped} 首 VIP 试听、` : ""}${unavailableSkipped} 首版权受限）。`,
-      );
+      if (trialSkipped > 0 && unavailableSkipped > 0) {
+        notices.push(
+          `已自动跳过 ${trialSkipped} 首网易云 VIP 试听曲目（30~45 秒）与 ${unavailableSkipped} 首无版权曲目。`,
+        );
+      } else if (trialSkipped > 0) {
+        notices.push(
+          `已自动跳过 ${trialSkipped} 首网易云 VIP 试听曲目（30~45 秒）。`,
+        );
+      } else if (unavailableSkipped > 0) {
+        notices.push(`已跳过 ${unavailableSkipped} 首受版权限制的网易云曲目。`);
+      }
+
+      if (trialCount > 0) {
+        notices.push(`其中 ${trialCount} 首为网易云 VIP 试听片段，已在曲目单中标注。`);
+      }
     }
-  } else {
-    if (trialSkipped > 0 && unavailableSkipped > 0) {
-      notices.push(
-        `已自动跳过 ${trialSkipped} 首网易云 VIP 试听曲目（30~45 秒）与 ${unavailableSkipped} 首无版权曲目。`,
-      );
-    } else if (trialSkipped > 0) {
-      notices.push(
-        `已自动跳过 ${trialSkipped} 首网易云 VIP 试听曲目（30~45 秒）。`,
-      );
-    } else if (unavailableSkipped > 0) {
-      notices.push(`已跳过 ${unavailableSkipped} 首受版权限制的网易云曲目。`);
+
+    if (hasCookie && (trialSkipped > 0 || trialCount > 0)) {
+      notices.push("（当前配置的网易云 Cookie 可能已失效或非黑胶 VIP）");
     }
 
-    if (trialCount > 0) {
-      notices.push(`其中 ${trialCount} 首为网易云 VIP 试听片段，已在曲目单中标注。`);
+    const message = notices.join(" ");
+    const result: NeteaseResolveResult = {
+      songs,
+      total,
+      skipped,
+      trialSkipped,
+      trialCount,
+      message,
+    };
+
+    if (songs.length > 0 || trialSkipped > 0) {
+      cache.set(cacheKey, result, CACHE_TTL_MS);
     }
-  }
+    return result;
+  })().finally(() => {
+    inFlight.delete(cacheKey);
+  });
 
-  if (hasCookie && (trialSkipped > 0 || trialCount > 0)) {
-    notices.push("（当前配置的网易云 Cookie 可能已失效或非黑胶 VIP）");
-  }
-
-  const message = notices.join(" ");
-  const result: NeteaseResolveResult = {
-    songs,
-    total,
-    skipped,
-    trialSkipped,
-    trialCount,
-    message,
-  };
-
-  if (songs.length > 0 || trialSkipped > 0) {
-    cache.set(cacheKey, result, CACHE_TTL_MS);
-  }
-  return result;
+  inFlight.set(cacheKey, task);
+  return task;
 }

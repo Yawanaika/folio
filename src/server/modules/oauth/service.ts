@@ -269,38 +269,7 @@ export function createOAuthService(
     profile: NormalizedOAuthProfile,
   ): typeof oauthAccount.$inferSelect {
     const now = new Date();
-    const existing = db
-      .select()
-      .from(oauthAccount)
-      .where(
-        and(
-          eq(oauthAccount.provider, profile.provider),
-          eq(oauthAccount.providerUserId, profile.providerUserId),
-        ),
-      )
-      .get();
-
-    if (existing) {
-      const updated = db
-        .update(oauthAccount)
-        .set({
-          username: profile.username,
-          displayName: profile.displayName,
-          email: profile.email || existing.email,
-          avatar: profile.avatar || existing.avatar,
-          profileUrl: profile.profileUrl,
-          bio: profile.bio || existing.bio,
-          lastLoginAt: now,
-          updatedAt: now,
-        })
-        .where(eq(oauthAccount.id, existing.id))
-        .returning()
-        .get();
-      if (!updated) throw errors.internal("更新第三方账号信息失败");
-      return updated;
-    }
-
-    const created = db
+    const upserted = db
       .insert(oauthAccount)
       .values({
         provider: profile.provider,
@@ -315,10 +284,23 @@ export function createOAuthService(
         createdAt: now,
         updatedAt: now,
       })
+      .onConflictDoUpdate({
+        target: [oauthAccount.provider, oauthAccount.providerUserId],
+        set: {
+          username: profile.username,
+          displayName: profile.displayName,
+          ...(profile.email ? { email: profile.email } : {}),
+          ...(profile.avatar ? { avatar: profile.avatar } : {}),
+          profileUrl: profile.profileUrl,
+          ...(profile.bio ? { bio: profile.bio } : {}),
+          lastLoginAt: now,
+          updatedAt: now,
+        },
+      })
       .returning()
       .get();
-    if (!created) throw errors.internal("保存第三方账号信息失败");
-    return created;
+    if (!upserted) throw errors.internal("保存第三方账号信息失败");
+    return upserted;
   }
 
   async function finalizeIdentity(params: {
@@ -397,6 +379,17 @@ export function createOAuthService(
           provider: account.provider as OAuthProvider,
           returnTo: safeReturnTo,
         };
+      }
+
+      if (!env.SITE_READ_ONLY && (adminRow.failedLoginCount > 0 || adminRow.lockedUntil !== null)) {
+        db.update(adminUserTable)
+          .set({
+            failedLoginCount: 0,
+            lockedUntil: null,
+            updatedAt: new Date(nowMs),
+          })
+          .where(eq(adminUserTable.id, adminRow.id))
+          .run();
       }
 
       const adminToken = await signAdminToken({

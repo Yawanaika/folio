@@ -156,7 +156,34 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
   const selectPlaylist = useCallback(
     async (playlistSlug: string, autoPlay = false) => {
       if (!playlistSlug) return;
-      if (activePlaylist?.slug === playlistSlug && loadedRef.current) return;
+      if (activePlaylist?.slug === playlistSlug && loadedRef.current) {
+        if (autoPlay && !playingRef.current && audioRef.current) {
+          const audio = audioRef.current;
+          const activeSong = songs[currentIndex] ?? songs[0];
+          if (activeSong) {
+            if (audio.src !== activeSong.src) {
+              audio.src = activeSong.src;
+            }
+            setActivated(true);
+            const playSeq = ++playSeqRef.current;
+            void audio.play().then(
+              () => {
+                if (playSeq === playSeqRef.current) {
+                  playingRef.current = true;
+                  setPlaying(true);
+                }
+              },
+              () => {
+                if (playSeq === playSeqRef.current) {
+                  playingRef.current = false;
+                  setPlaying(false);
+                }
+              },
+            );
+          }
+        }
+        return;
+      }
       const data = await fetchAndApplyPlaylist(
         playlistSlug,
         "切换歌单失败，请稍后再试。",
@@ -201,7 +228,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [activePlaylist?.slug, fetchAndApplyPlaylist],
+    [activePlaylist?.slug, currentIndex, fetchAndApplyPlaylist, songs],
   );
 
   const pickNextIndex = useCallback(
@@ -305,11 +332,18 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     if (audio) {
       audio.src = firstSong.src;
       audio.currentTime = 0;
+      const playSeq = ++playSeqRef.current;
       try {
         await audio.play();
-        setPlaying(true);
+        if (playSeq === playSeqRef.current) {
+          playingRef.current = true;
+          setPlaying(true);
+        }
       } catch {
-        setPlaying(false);
+        if (playSeq === playSeqRef.current) {
+          playingRef.current = false;
+          setPlaying(false);
+        }
       }
     }
     return true;
@@ -347,6 +381,8 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stopAndHide = useCallback(() => {
+    playSeqRef.current += 1;
+    playingRef.current = false;
     const audio = audioRef.current;
     if (audio) {
       audio.pause();
@@ -416,9 +452,6 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     [currentTime, duration, seek],
   );
 
-  const progressPct =
-    duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
-
   const showMiniBar = activated && currentSong && pathname !== "/music";
 
   return (
@@ -470,13 +503,30 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
               playlists.length > 1 ? activePlaylist?.title : undefined
             }
             playing={playing}
-            progressPct={progressPct}
             onTogglePlay={togglePlay}
             onNext={next}
             onClose={stopAndHide}
+            progressBar={<MiniPlayerProgressBar />}
           />
         ) : null}
       </MusicPlayerProgressContext.Provider>
     </MusicPlayerContext.Provider>
+  );
+}
+
+function MiniPlayerProgressBar() {
+  const { currentTime, duration } = useMusicPlayerProgress();
+  const ratio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+  return (
+    <div className="mini-player-progress">
+      <div
+        className="mini-player-progress-fill"
+        style={{
+          width: "100%",
+          transform: `scaleX(${ratio.toFixed(4)})`,
+          transformOrigin: "left center",
+        }}
+      />
+    </div>
   );
 }

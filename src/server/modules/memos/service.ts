@@ -1,5 +1,6 @@
 import "server-only";
 import { and, count, desc, eq, gte } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { comment, likeRecord, memo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -49,23 +50,30 @@ export function createMemosService(db: AppDatabase) {
   }
 
   function collectPublicTags(): Array<{ name: string; count: number }> {
-    const rows = db
-      .select({ tags: memo.tags, content: memo.content })
-      .from(memo)
-      .where(eq(memo.isPublic, true))
-      .all();
-    const counts = new Map<string, number>();
-    for (const row of rows) {
-      for (const tag of parseMemoTags(row.tags, row.content)) {
-        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    return getDbCache(db).getOrCompute(["memos"], "memos:publicTags", () => {
+      const rows = db
+        .select({ tags: memo.tags, content: memo.content })
+        .from(memo)
+        .where(eq(memo.isPublic, true))
+        .all();
+      const counts = new Map<string, number>();
+      for (const row of rows) {
+        for (const tag of parseMemoTags(row.tags, row.content)) {
+          counts.set(tag, (counts.get(tag) ?? 0) + 1);
+        }
       }
-    }
-    return Array.from(counts.entries())
-      .map(([name, c]) => ({ name, count: c }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      return Array.from(counts.entries())
+        .map(([name, c]) => ({ name, count: c }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    });
   }
 
   return {
+    countAll(): number {
+      const row = db.select({ total: count() }).from(memo).get();
+      return row?.total ?? 0;
+    },
+
     listAdmin(params: { page?: number; size?: number } = {}): MemoListResult {
       const page = Math.max(1, params.page ?? 1);
       const size = Math.min(50, Math.max(1, params.size ?? 20));
@@ -96,64 +104,73 @@ export function createMemosService(db: AppDatabase) {
       tag?: string;
       page?: number;
       size?: number;
+      includeTags?: boolean;
     } = {}): MemoListResult {
       const page = Math.max(1, params.page ?? 1);
       const size = Math.min(50, Math.max(1, params.size ?? 20));
-      const cleanTag = params.tag?.replace(/^#+/, "").trim();
-      const tags = collectPublicTags();
+      const cleanTag = params.tag?.replace(/^#+/, "").trim() ?? "";
+      const includeTags = params.includeTags !== false;
+      const cacheKey = `memos:public:${cleanTag}:${page}:${size}:${includeTags ? 1 : 0}`;
 
-      const rw = createSiteMediaRewriter(db).rewrite;
+      return getDbCache(db).getOrCompute(
+        ["memos", "media"],
+        cacheKey,
+        () => {
+          const tags = includeTags ? collectPublicTags() : [];
+          const rw = createSiteMediaRewriter(db).rewrite;
 
-      if (cleanTag) {
-        const matchedRows = db
-          .select()
-          .from(memo)
-          .where(eq(memo.isPublic, true))
-          .orderBy(desc(memo.isPinned), desc(memo.createdAt))
-          .all()
-          .filter((row) =>
-            parseMemoTags(row.tags, row.content).includes(cleanTag),
-          );
+          if (cleanTag) {
+            const matchedRows = db
+              .select()
+              .from(memo)
+              .where(eq(memo.isPublic, true))
+              .orderBy(desc(memo.isPinned), desc(memo.createdAt))
+              .all()
+              .filter((row) =>
+                parseMemoTags(row.tags, row.content).includes(cleanTag),
+              );
 
-        const total = matchedRows.length;
-        const sliced = matchedRows
-          .slice((page - 1) * size, page * size)
-          .map((row) => toDto(row, rw));
-        return {
-          items: sliced,
-          total,
-          page,
-          size,
-          totalPages: Math.max(1, Math.ceil(total / size)),
-          tags,
-        };
-      }
+            const total = matchedRows.length;
+            const sliced = matchedRows
+              .slice((page - 1) * size, page * size)
+              .map((row) => toDto(row, rw));
+            return {
+              items: sliced,
+              total,
+              page,
+              size,
+              totalPages: Math.max(1, Math.ceil(total / size)),
+              tags,
+            };
+          }
 
-      const totalRow = db
-        .select({ total: count() })
-        .from(memo)
-        .where(eq(memo.isPublic, true))
-        .get();
-      const total = totalRow?.total ?? 0;
+          const totalRow = db
+            .select({ total: count() })
+            .from(memo)
+            .where(eq(memo.isPublic, true))
+            .get();
+          const total = totalRow?.total ?? 0;
 
-      const items = db
-        .select()
-        .from(memo)
-        .where(eq(memo.isPublic, true))
-        .orderBy(desc(memo.isPinned), desc(memo.createdAt))
-        .limit(size)
-        .offset((page - 1) * size)
-        .all()
-        .map((row) => toDto(row, rw));
+          const items = db
+            .select()
+            .from(memo)
+            .where(eq(memo.isPublic, true))
+            .orderBy(desc(memo.isPinned), desc(memo.createdAt))
+            .limit(size)
+            .offset((page - 1) * size)
+            .all()
+            .map((row) => toDto(row, rw));
 
-      return {
-        items,
-        total,
-        page,
-        size,
-        totalPages: Math.max(1, Math.ceil(total / size)),
-        tags,
-      };
+          return {
+            items,
+            total,
+            page,
+            size,
+            totalPages: Math.max(1, Math.ceil(total / size)),
+            tags,
+          };
+        },
+      );
     },
 
     getById(id: number): MemoDto | null {
@@ -181,6 +198,7 @@ export function createMemosService(db: AppDatabase) {
         .returning()
         .get();
       if (!created) throw errors.internal("发布碎碎念失败");
+      invalidateDbCache(db, ["memos"]);
       return toDto(created);
     },
 
@@ -220,6 +238,7 @@ export function createMemosService(db: AppDatabase) {
         .returning()
         .get();
       if (!updated) throw errors.notFound("碎碎念不存在");
+      invalidateDbCache(db, ["memos"]);
       return toDto(updated);
     },
 
@@ -244,15 +263,22 @@ export function createMemosService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+      invalidateDbCache(db, ["memos", "comments"]);
     },
 
     listPublicActivityTimestamps(since: Date): Date[] {
-      const rows = db
-        .select({ createdAt: memo.createdAt })
-        .from(memo)
-        .where(and(eq(memo.isPublic, true), gte(memo.createdAt, since)))
-        .all();
-      return rows.map((row) => row.createdAt);
+      return getDbCache(db).getOrCompute(
+        ["memos"],
+        `memos:activity:${since.getTime()}`,
+        () => {
+          const rows = db
+            .select({ createdAt: memo.createdAt })
+            .from(memo)
+            .where(and(eq(memo.isPublic, true), gte(memo.createdAt, since)))
+            .all();
+          return rows.map((row) => row.createdAt);
+        },
+      );
     },
   };
 }

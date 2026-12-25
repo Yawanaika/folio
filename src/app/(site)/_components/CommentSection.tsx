@@ -363,8 +363,15 @@ export function CommentSection({
     };
 
     const existingScript = document.getElementById("folio-turnstile-script");
+    let attachedScript: HTMLElement | null = null;
     if (existingScript) {
-      renderWidget();
+      const win = window as unknown as { turnstile?: unknown };
+      if (win.turnstile) {
+        renderWidget();
+      } else {
+        existingScript.addEventListener("load", renderWidget);
+        attachedScript = existingScript;
+      }
     } else {
       const script = document.createElement("script");
       script.id = "folio-turnstile-script";
@@ -372,12 +379,14 @@ export function CommentSection({
         "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
       script.async = true;
       script.defer = true;
-      script.onload = renderWidget;
+      script.addEventListener("load", renderWidget);
+      attachedScript = script;
       document.head.appendChild(script);
     }
 
     return () => {
       cancelled = true;
+      attachedScript?.removeEventListener("load", renderWidget);
       const win = window as unknown as {
         turnstile?: { remove?: (id: string) => void };
       };

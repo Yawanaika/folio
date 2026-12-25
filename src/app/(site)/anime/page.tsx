@@ -17,7 +17,10 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function AnimePage() {
-  const data = await getAnimeService().getPublicView({ allowSync: true });
+  const data = await getAnimeService().getPublicView({
+    allowSync: true,
+    ssrTimeoutMs: 2500,
+  });
 
   return (
     <div className="sheet-enter">

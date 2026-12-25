@@ -3,8 +3,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { eq } from "drizzle-orm";
+import { acknowledgeDbWrite } from "@/server/cache/runtime-cache";
 import { createSecretBox } from "@/server/crypto/secret-box";
 import type { AppDatabase } from "@/server/db/client";
 import { openDatabase } from "@/server/db/open";
@@ -27,6 +29,7 @@ import {
   type UpdateR2BackupSettingsInput,
 } from "./contracts";
 
+const gzipAsync = promisify(zlib.gzip);
 const R2_SETTINGS_KEY = "private.backup.r2";
 
 const r2SecretBox = createSecretBox({
@@ -111,30 +114,27 @@ export function createBackupService(db: AppDatabase) {
 
   function writeStored(next: StoredR2Settings): void {
     const now = new Date();
-    const existing = db
-      .select({ key: siteSetting.key })
-      .from(siteSetting)
-      .where(eq(siteSetting.key, R2_SETTINGS_KEY))
-      .get();
-    if (existing) {
-      db.update(siteSetting)
-        .set({ valueJson: next, updatedAt: now })
-        .where(eq(siteSetting.key, R2_SETTINGS_KEY))
-        .run();
-    } else {
-      db.insert(siteSetting)
-        .values({ key: R2_SETTINGS_KEY, valueJson: next, updatedAt: now })
-        .run();
-    }
+    db.insert(siteSetting)
+      .values({ key: R2_SETTINGS_KEY, valueJson: next, updatedAt: now })
+      .onConflictDoUpdate({
+        target: siteSetting.key,
+        set: { valueJson: next, updatedAt: now },
+      })
+      .run();
+    acknowledgeDbWrite(db);
   }
 
   function getRuntimeR2Config(): R2BackupConfig | null {
     const stored = readStored();
     if (stored && stored.bucket && stored.accessKeyEnc && stored.secretKeyEnc) {
+      const cleanAccountId = stored.accountId.trim();
+      const validAccountId = /^[a-z0-9-]{1,64}$/i.test(cleanAccountId)
+        ? cleanAccountId
+        : "";
       const endpoint =
         stored.endpoint.trim() ||
-        (stored.accountId.trim()
-          ? `https://${stored.accountId.trim()}.r2.cloudflarestorage.com`
+        (validAccountId
+          ? `https://${validAccountId}.r2.cloudflarestorage.com`
           : "");
       if (endpoint) {
         return {
@@ -156,6 +156,7 @@ export function createBackupService(db: AppDatabase) {
   async function createVerifiedHotBackupFile(): Promise<{
     tempDir: string;
     dbPath: string;
+    bytes: Buffer;
     meta: {
       file: string;
       createdAt: string;
@@ -172,66 +173,71 @@ export function createBackupService(db: AppDatabase) {
     }
 
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "folio-hot-backup-"));
-    const createdAt = new Date();
-    const stamp = `folio-${createdAt.toISOString().replace(/[:.]/g, "-")}`;
-    const dbPath = path.join(tempDir, `${stamp}.db`);
-
-    const source = openDatabase(sourcePath, {
-      readonly: true,
-      fileMustExist: true,
-    });
     try {
-      await source.backup(dbPath);
-    } finally {
-      source.close();
-    }
+      const createdAt = new Date();
+      const stamp = `folio-${createdAt.toISOString().replace(/[:.]/g, "-")}`;
+      const dbPath = path.join(tempDir, `${stamp}.db`);
 
-    let integrityOk = false;
-    let foreignKeyViolations = 0;
-    let migration: string | null = null;
-    const verifyConn = openDatabase(dbPath, {
-      readonly: true,
-      fileMustExist: true,
-    });
-    try {
-      const check = verifyConn.pragma("integrity_check") as Array<{
-        integrity_check: string;
-      }>;
-      integrityOk = check.length === 1 && check[0]?.integrity_check === "ok";
-      foreignKeyViolations = (
-        verifyConn.prepare("PRAGMA foreign_key_check").all() as unknown[]
-      ).length;
-      const mig = verifyConn
-        .prepare(
-          'SELECT "filename" FROM "__migrations" ORDER BY "applied_at" DESC, "filename" DESC LIMIT 1',
-        )
-        .get() as { filename: string } | undefined;
-      migration = mig?.filename ?? null;
-    } finally {
-      verifyConn.close();
-    }
+      const source = openDatabase(sourcePath, {
+        readonly: true,
+        fileMustExist: true,
+      });
+      try {
+        await source.backup(dbPath);
+      } finally {
+        source.close();
+      }
 
-    if (!integrityOk || foreignKeyViolations > 0) {
+      let integrityOk = false;
+      let foreignKeyViolations = 0;
+      let migration: string | null = null;
+      const verifyConn = openDatabase(dbPath, {
+        readonly: true,
+        fileMustExist: true,
+      });
+      try {
+        const check = verifyConn.pragma("integrity_check") as Array<{
+          integrity_check: string;
+        }>;
+        integrityOk = check.length === 1 && check[0]?.integrity_check === "ok";
+        foreignKeyViolations = (
+          verifyConn.prepare("PRAGMA foreign_key_check").all() as unknown[]
+        ).length;
+        const mig = verifyConn
+          .prepare(
+            'SELECT "filename" FROM "__migrations" ORDER BY "applied_at" DESC, "filename" DESC LIMIT 1',
+          )
+          .get() as { filename: string } | undefined;
+        migration = mig?.filename ?? null;
+      } finally {
+        verifyConn.close();
+      }
+
+      if (!integrityOk || foreignKeyViolations > 0) {
+        throw errors.internal("数据库热备完整性校验未通过");
+      }
+
+      const bytes = await fs.promises.readFile(dbPath);
+      const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+
+      return {
+        tempDir,
+        dbPath,
+        bytes,
+        meta: {
+          file: path.basename(dbPath),
+          createdAt: createdAt.toISOString(),
+          size: bytes.length,
+          sha256,
+          migration,
+          integrityOk,
+          foreignKeyViolations,
+        },
+      };
+    } catch (err) {
       fs.rmSync(tempDir, { recursive: true, force: true });
-      throw errors.internal("数据库热备完整性校验未通过");
+      throw err;
     }
-
-    const bytes = fs.readFileSync(dbPath);
-    const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
-
-    return {
-      tempDir,
-      dbPath,
-      meta: {
-        file: path.basename(dbPath),
-        createdAt: createdAt.toISOString(),
-        size: bytes.length,
-        sha256,
-        migration,
-        integrityOk,
-        foreignKeyViolations,
-      },
-    };
   }
 
   return {
@@ -396,7 +402,6 @@ export function createBackupService(db: AppDatabase) {
       }
 
       const snapshot = await createVerifiedHotBackupFile();
-      const prev = readStored();
       try {
         const result = await uploadDatabaseBackupToR2(
           config,
@@ -404,9 +409,12 @@ export function createBackupService(db: AppDatabase) {
           snapshot.meta,
           { prune: true },
         );
-        if (prev) {
+        // Re-read stored settings right before writing status so concurrent
+        // credential/bucket edits are never overwritten by a stale snapshot.
+        const latest = readStored();
+        if (latest) {
           writeStored({
-            ...prev,
+            ...latest,
             lastSyncedAt: new Date().toISOString(),
             lastSyncKey: result.dataKey,
             lastSyncBytes: result.uploadedBytes,
@@ -416,8 +424,9 @@ export function createBackupService(db: AppDatabase) {
         return { ...result, sha256: snapshot.meta.sha256 };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (prev) {
-          writeStored({ ...prev, lastSyncError: msg });
+        const latest = readStored();
+        if (latest) {
+          writeStored({ ...latest, lastSyncError: msg });
         }
         throw errors.upstream(`上传备份到 R2 失败：${msg}`);
       } finally {
@@ -433,13 +442,12 @@ export function createBackupService(db: AppDatabase) {
     }> {
       const snapshot = await createVerifiedHotBackupFile();
       try {
-        const raw = fs.readFileSync(snapshot.dbPath);
-        const compressed = zlib.gzipSync(raw, { level: 6 });
+        const compressed = await gzipAsync(snapshot.bytes, { level: 6 });
         return {
           filename: `${snapshot.meta.file}.gz`,
           buffer: compressed,
           sha256: snapshot.meta.sha256,
-          rawBytes: raw.length,
+          rawBytes: snapshot.bytes.length,
         };
       } finally {
         fs.rmSync(snapshot.tempDir, { recursive: true, force: true });

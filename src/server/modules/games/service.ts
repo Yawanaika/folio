@@ -1,5 +1,10 @@
 import "server-only";
 import { eq } from "drizzle-orm";
+import {
+  getDbCache,
+  getGlobalSingleton,
+  invalidateDbCache,
+} from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { env } from "@/server/env";
 import { siteSetting } from "@/server/db/schema";
@@ -39,7 +44,12 @@ export interface GamesServiceOptions {
   now?: () => number;
 }
 
-const inFlightSyncs = new Map<string, Promise<SteamSnapshotDto>>();
+function getInFlightSyncs(): Map<string, Promise<SteamSnapshotDto>> {
+  return getGlobalSingleton(
+    "games.inFlightSyncs",
+    () => new Map<string, Promise<SteamSnapshotDto>>(),
+  );
+}
 
 function parseStoredCache(raw: unknown): StoredSteamCache | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -109,6 +119,7 @@ export function createGamesService(
         set: { valueJson: next, updatedAt: now },
       })
       .run();
+    invalidateDbCache(db, ["games"]);
   }
 
   function resolveTarget(config: GamesPageConfig): {
@@ -164,6 +175,7 @@ export function createGamesService(
       return null;
     }
 
+    const inFlightSyncs = getInFlightSyncs();
     const lockKey = `${target.targetKey}:${target.apiKey ? "api" : "xml"}`;
     const prevCache = readCache();
     let runPromise = inFlightSyncs.get(lockKey);
@@ -275,6 +287,7 @@ export function createGamesService(
           set: { valueJson: next, updatedAt: now },
         })
         .run();
+      invalidateDbCache(db, ["games"]);
       return next;
     },
 
@@ -295,7 +308,46 @@ export function createGamesService(
 
     async getPublicView(opts?: {
       allowSync?: boolean;
+      ssrTimeoutMs?: number;
     }): Promise<GamesPublicView> {
+      const allowSync = (opts?.allowSync ?? true) && !env.SITE_READ_ONLY;
+      if (!allowSync) {
+        return getDbCache(db).getOrCompute(
+          ["games", "media", "settings"],
+          "games:publicView:noSync",
+          () => {
+            const rawConfig = getConfig();
+            const rewriteMedia = createSiteMediaRewriter(db).rewrite;
+            const config: GamesPageConfig = {
+              ...rawConfig,
+              gameNotes: rawConfig.gameNotes.map((n) => ({
+                ...n,
+                coverUrl: n.coverUrl ? rewriteMedia(n.coverUrl) : "",
+              })),
+              games: rawConfig.games
+                .filter((g) => g.visible)
+                .map((g) => ({
+                  ...g,
+                  coverUrl: g.coverUrl ? rewriteMedia(g.coverUrl) : "",
+                })),
+            };
+            const target = resolveTarget(rawConfig);
+            const cache = rawConfig.steamEnabled ? readCache() : null;
+            const snapshot =
+              cache?.targetKey === target.targetKey && cache.snapshot !== null
+                ? cache.snapshot
+                : null;
+            return {
+              config,
+              steam: snapshot,
+              steamConfigured:
+                rawConfig.steamEnabled && Boolean(target.identifier),
+              resolvedHandle: target.displayHandle,
+            };
+          },
+        );
+      }
+
       const rawConfig = getConfig();
       const rewriteMedia = createSiteMediaRewriter(db).rewrite;
 
@@ -323,8 +375,7 @@ export function createGamesService(
 
         snapshot = hasMatchingSnapshot ? cache.snapshot : null;
 
-        const allowSync = (opts?.allowSync ?? true) && !env.SITE_READ_ONLY;
-        if (allowSync && rawConfig.autoSync && target.identifier) {
+        if (rawConfig.autoSync && target.identifier) {
           const fresh = isCacheFresh(
             cache,
             target.targetKey,
@@ -332,12 +383,27 @@ export function createGamesService(
           );
           if (!fresh) {
             if (snapshot) {
-              void executeSync({ config: rawConfig, throwOnError: false });
+              void executeSync({ config: rawConfig, throwOnError: false }).catch(
+                () => {},
+              );
             } else {
-              snapshot = await executeSync({
+              const syncPromise = executeSync({
                 config: rawConfig,
                 throwOnError: false,
-              });
+              }).catch(() => null);
+              const budgetMs = opts?.ssrTimeoutMs;
+              if (budgetMs && budgetMs > 0) {
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                snapshot = await Promise.race([
+                  syncPromise,
+                  new Promise<null>((resolve) => {
+                    timer = setTimeout(() => resolve(null), budgetMs);
+                  }),
+                ]);
+                if (timer) clearTimeout(timer);
+              } else {
+                snapshot = await syncPromise;
+              }
             }
           }
         }

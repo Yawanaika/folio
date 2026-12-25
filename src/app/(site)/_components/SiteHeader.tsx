@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,8 +15,12 @@ import type {
   HeroSignatureConfig,
   NavTabItem,
 } from "@/server/modules/settings/contracts";
-import { CommandPalette } from "./CommandPalette";
 import { isExternalHref } from "./format";
+
+const CommandPalette = dynamic(
+  () => import("./CommandPalette").then((m) => m.CommandPalette),
+  { ssr: false },
+);
 
 interface ViewTransitionLike {
   ready: Promise<void>;
@@ -123,24 +128,24 @@ export function SiteHeader({
   }, [pathname]);
 
   // On homepage with fullscreen hero, keep Y. monogram until the main hero signature completely leaves the viewport
-  const [heroRevealed, setHeroRevealed] = useState(false);
+  const [revealedPath, setRevealedPath] = useState<string | null>(null);
+  const heroRevealed = isHomeHeroPage && revealedPath === pathname;
 
   useEffect(() => {
-    if (!isHomeHeroPage) return;
+    if (!isHomeHeroPage) {
+      return;
+    }
 
     let rafId = 0;
+    const heroShell = document.querySelector<HTMLElement>(".home-hero-shell");
+    const heroHeading = heroShell?.querySelector<HTMLElement>(".home-hero-title") ?? null;
 
     const syncReveal = () => {
       // Short-circuit at or above page top (prevents macOS rubber-band overscroll thrashing)
       if (window.scrollY <= 0) {
-        setHeroRevealed((prev) => (prev ? false : prev));
+        setRevealedPath((prev) => (prev === pathname ? null : prev));
         return;
       }
-
-      const heroShell = document.querySelector<HTMLElement>(".home-hero-shell");
-      const heroHeading = heroShell?.querySelector<HTMLElement>(
-        ".home-hero-title",
-      );
 
       let shouldReveal = false;
       if (heroShell) {
@@ -154,10 +159,12 @@ export function SiteHeader({
         shouldReveal = window.scrollY > 360;
       }
 
-      setHeroRevealed((prev) => (prev === shouldReveal ? prev : shouldReveal));
+      setRevealedPath((prev) =>
+        shouldReveal ? pathname : prev === pathname ? null : prev,
+      );
     };
 
-    const onScroll = () => {
+    const onScrollOrResize = () => {
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
@@ -166,10 +173,9 @@ export function SiteHeader({
     };
 
     syncReveal();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", syncReveal);
+    window.addEventListener("scroll", onScrollOrResize, { passive: true });
+    window.addEventListener("resize", onScrollOrResize, { passive: true });
 
-    const heroShell = document.querySelector<HTMLElement>(".home-hero-shell");
     const mo =
       heroShell && typeof MutationObserver !== "undefined"
         ? new MutationObserver(syncReveal)
@@ -183,11 +189,13 @@ export function SiteHeader({
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", syncReveal);
+      window.removeEventListener("scroll", onScrollOrResize);
+      window.removeEventListener("resize", onScrollOrResize);
       mo?.disconnect();
     };
-  }, [isHomeHeroPage]);
+  }, [isHomeHeroPage, pathname]);
+
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
 
   const showMonogram = isHomeHeroPage && !heroRevealed;
   // Use the exact same stroke weight on both monogram and expanded signature at navbar height
@@ -432,22 +440,24 @@ export function SiteHeader({
               </>
             )}
           </span>
-          <span className="site-wordmark-monogram" aria-hidden={!showMonogram}>
-            {signature.enabled ? (
-              <HeroSignatureSvg
-                text={title}
-                config={signature}
-                mode="monogram"
-                strokeWidthOverride={headerStrokeWidth}
-                className="site-wordmark-sig-svg"
-              />
-            ) : (
-              <span className="site-wordmark-monogram-letter">
-                <span>{titleInitial}</span>
-                <span className="site-wordmark-dot" aria-hidden="true" />
-              </span>
-            )}
-          </span>
+          {isHomeHeroPage ? (
+            <span className="site-wordmark-monogram" aria-hidden={!showMonogram}>
+              {signature.enabled ? (
+                <HeroSignatureSvg
+                  text={title}
+                  config={signature}
+                  mode="monogram"
+                  strokeWidthOverride={headerStrokeWidth}
+                  className="site-wordmark-sig-svg"
+                />
+              ) : (
+                <span className="site-wordmark-monogram-letter">
+                  <span>{titleInitial}</span>
+                  <span className="site-wordmark-dot" aria-hidden="true" />
+                </span>
+              )}
+            </span>
+          ) : null}
         </Link>
 
         <nav className="site-nav" aria-label="主导航">
@@ -780,10 +790,10 @@ export function SiteHeader({
         </nav>
       </div>
     </header>
-    {searchTab ? (
+    {searchTab && paletteOpen ? (
       <CommandPalette
         open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
+        onClose={closePalette}
         navTabs={navTabs}
         onToggleTheme={toggleTheme}
       />

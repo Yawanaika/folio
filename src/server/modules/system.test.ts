@@ -128,4 +128,43 @@ describe("settings, audit, auth, and admin route guard", () => {
       vi.resetModules();
     }
   });
+
+  it("resets expired lockout counter instead of re-locking on first wrong attempt", async () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const hash = await hashPassword("initial-strong-pass-123");
+      const admin = db
+        .insert(user)
+        .values({
+          username: "admin",
+          passwordHash: hash,
+          displayName: "Admin",
+          isAdmin: true,
+        })
+        .returning()
+        .get()!;
+      const auth = createAuthService(db);
+      // Simulate an already-expired lockout with 5 failed attempts
+      sqlite
+        .prepare(
+          "UPDATE user SET failed_login_count = 5, locked_until = ? WHERE id = ?",
+        )
+        .run(Date.now() - 60_000, admin.id);
+
+      // One wrong attempt after lockout expires should reset counter to 1 (not re-lock!)
+      await expect(
+        auth.login({ username: "admin", password: "wrong-password-1" }),
+      ).rejects.toThrow();
+
+      const row = sqlite
+        .prepare("SELECT failed_login_count, locked_until FROM user WHERE id = ?")
+        .get(admin.id) as { failed_login_count: number; locked_until: number | null };
+      expect(row.failed_login_count).toBe(1);
+      expect(row.locked_until).toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
 });

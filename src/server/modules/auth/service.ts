@@ -1,5 +1,6 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { acknowledgeDbWrite } from "@/server/cache/runtime-cache";
 import { hashPassword, verifyPassword } from "@/server/auth/password";
 import {
   signAdminToken,
@@ -60,19 +61,37 @@ function parseRecoveryHashes(raw: string): string[] {
 export function createAuthService(db: AppDatabase) {
   function recordFailedAttempt(account: typeof user.$inferSelect, nowMs: number) {
     if (env.SITE_READ_ONLY) return;
-    const nextCount = (account.failedLoginCount ?? 0) + 1;
-    const lockedUntil =
-      nextCount >= MAX_FAILED_LOGIN_ATTEMPTS
-        ? new Date(nowMs + LOGIN_LOCKOUT_MS)
-        : null;
-    db.update(user)
-      .set({
-        failedLoginCount: nextCount,
-        lockedUntil,
-        updatedAt: new Date(nowMs),
-      })
-      .where(eq(user.id, account.id))
-      .run();
+    db.transaction(
+      (tx) => {
+        const fresh = tx
+          .select({
+            failedLoginCount: user.failedLoginCount,
+            lockedUntil: user.lockedUntil,
+          })
+          .from(user)
+          .where(eq(user.id, account.id))
+          .get();
+        if (!fresh) return;
+        // If a previous lockout has already expired, start a fresh failure window at 1.
+        const lockExpired =
+          fresh.lockedUntil !== null && fresh.lockedUntil.getTime() <= nowMs;
+        const nextCount = lockExpired ? 1 : (fresh.failedLoginCount ?? 0) + 1;
+        const lockedUntil =
+          nextCount >= MAX_FAILED_LOGIN_ATTEMPTS
+            ? new Date(nowMs + LOGIN_LOCKOUT_MS)
+            : null;
+        tx.update(user)
+          .set({
+            failedLoginCount: nextCount,
+            lockedUntil,
+            updatedAt: new Date(nowMs),
+          })
+          .where(eq(user.id, account.id))
+          .run();
+      },
+      { behavior: "immediate" },
+    );
+    acknowledgeDbWrite(db);
   }
 
   function clearFailedAttempts(userId: number, nowMs: number) {
@@ -85,6 +104,7 @@ export function createAuthService(db: AppDatabase) {
       })
       .where(eq(user.id, userId))
       .run();
+    acknowledgeDbWrite(db);
   }
 
   function assertNotLocked(account: typeof user.$inferSelect, nowMs: number) {
@@ -109,21 +129,35 @@ export function createAuthService(db: AppDatabase) {
     if (verifyTotpCode(secret, code, nowMs)) {
       return true;
     }
-    const storedHashes = parseRecoveryHashes(account.totpRecoveryHashesJson);
-    const { matched, remainingHashes } = consumeRecoveryCode(code, storedHashes);
-    if (matched) {
-      if (!env.SITE_READ_ONLY) {
-        db.update(user)
-          .set({
-            totpRecoveryHashesJson: JSON.stringify(remainingHashes),
-            updatedAt: new Date(nowMs),
-          })
+    // Atomically verify & consume one-time recovery code inside an immediate tx
+    // so concurrent requests cannot double-spend the same recovery code.
+    return db.transaction(
+      (tx) => {
+        const fresh = tx
+          .select({ totpRecoveryHashesJson: user.totpRecoveryHashesJson })
+          .from(user)
           .where(eq(user.id, account.id))
-          .run();
-      }
-      return true;
-    }
-    return false;
+          .get();
+        if (!fresh) return false;
+        const storedHashes = parseRecoveryHashes(fresh.totpRecoveryHashesJson);
+        const { matched, remainingHashes } = consumeRecoveryCode(
+          code,
+          storedHashes,
+        );
+        if (!matched) return false;
+        if (!env.SITE_READ_ONLY) {
+          tx.update(user)
+            .set({
+              totpRecoveryHashesJson: JSON.stringify(remainingHashes),
+              updatedAt: new Date(nowMs),
+            })
+            .where(eq(user.id, account.id))
+            .run();
+        }
+        return true;
+      },
+      { behavior: "immediate" },
+    );
   }
 
   return {
@@ -280,19 +314,22 @@ export function createAuthService(db: AppDatabase) {
 
       const encrypted = encryptTotpSecret(input.secret.toUpperCase().replace(/\s+/g, ""));
       const recovery = generateRecoveryCodes(8);
-      const nextVersion = account.tokenVersion + 1;
 
-      db.update(user)
+      const updated = db
+        .update(user)
         .set({
           totpSecretEnc: encrypted,
           totpEnabled: true,
           totpRecoveryHashesJson: JSON.stringify(recovery.hashes),
-          tokenVersion: nextVersion,
+          tokenVersion: sql`${user.tokenVersion} + 1`,
           updatedAt: new Date(nowMs),
         })
         .where(eq(user.id, userId))
-        .run();
+        .returning({ tokenVersion: user.tokenVersion })
+        .get();
+      acknowledgeDbWrite(db);
 
+      const nextVersion = updated?.tokenVersion ?? account.tokenVersion + 1;
       const token = await signAdminToken({
         userId: account.id,
         username: account.username,
@@ -325,18 +362,21 @@ export function createAuthService(db: AppDatabase) {
         throw errors.validation("两步验证码或恢复码不正确");
       }
 
-      const nextVersion = account.tokenVersion + 1;
-      db.update(user)
+      const updated = db
+        .update(user)
         .set({
           totpSecretEnc: "",
           totpEnabled: false,
           totpRecoveryHashesJson: "[]",
-          tokenVersion: nextVersion,
+          tokenVersion: sql`${user.tokenVersion} + 1`,
           updatedAt: new Date(nowMs),
         })
         .where(eq(user.id, userId))
-        .run();
+        .returning({ tokenVersion: user.tokenVersion })
+        .get();
+      acknowledgeDbWrite(db);
 
+      const nextVersion = updated?.tokenVersion ?? account.tokenVersion + 1;
       const token = await signAdminToken({
         userId: account.id,
         username: account.username,
@@ -402,16 +442,19 @@ export function createAuthService(db: AppDatabase) {
       }
 
       const nextHash = await hashPassword(input.newPassword);
-      const nextVersion = account.tokenVersion + 1;
-      db.update(user)
+      const updated = db
+        .update(user)
         .set({
           passwordHash: nextHash,
-          tokenVersion: nextVersion,
+          tokenVersion: sql`${user.tokenVersion} + 1`,
           updatedAt: new Date(),
         })
         .where(eq(user.id, userId))
-        .run();
+        .returning({ tokenVersion: user.tokenVersion })
+        .get();
+      acknowledgeDbWrite(db);
 
+      const nextVersion = updated?.tokenVersion ?? account.tokenVersion + 1;
       const token = await signAdminToken({
         userId: account.id,
         username: account.username,
@@ -449,19 +492,14 @@ export function createAuthService(db: AppDatabase) {
     },
 
     revokeSessions(userId: number): void {
-      const account = db
-        .select({ id: user.id, tokenVersion: user.tokenVersion })
-        .from(user)
-        .where(eq(user.id, userId))
-        .get();
-      if (!account) return;
       db.update(user)
         .set({
-          tokenVersion: account.tokenVersion + 1,
+          tokenVersion: sql`${user.tokenVersion} + 1`,
           updatedAt: new Date(),
         })
         .where(eq(user.id, userId))
         .run();
+      acknowledgeDbWrite(db);
     },
   };
 }

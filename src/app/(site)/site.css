@@ -87,10 +87,17 @@
   font-size: var(--text-base);
   line-height: 1.75;
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
   transition:
     background-color 240ms ease,
     color 240ms ease;
+}
+
+/* Scope kerning/ligature shaping to display headings rather than every body node */
+.site-root .home-hero-title,
+.site-root .page-title,
+.site-root .article-title,
+.site-root .archive-year {
+  text-rendering: optimizeLegibility;
 }
 
 /* Warm Dark Study Theme */
@@ -172,7 +179,7 @@ html[data-theme="dark"] .prose pre {
   border: 1px solid var(--rule);
 }
 
-/* Subtle paper grain overlay (feTurbulence, opacity 0.03, below sticky header) */
+/* Subtle paper grain overlay (pre-baked 64x64 tileable PNG avoids live SVG feTurbulence rasterization) */
 .site-root::before {
   content: "";
   position: fixed;
@@ -180,8 +187,9 @@ html[data-theme="dark"] .prose pre {
   pointer-events: none;
   z-index: 15;
   opacity: 0.03;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-image: url("data:image/png;base64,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");
   background-repeat: repeat;
+  background-size: 64px 64px;
 }
 
 /* Ambient Window Daylight (Light) & Warm Study Lamp Glow (Dark) */
@@ -2556,11 +2564,10 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   gap: 4px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(20, 20, 19, 0.78);
+  background: rgba(20, 20, 19, 0.84);
   color: #f8f5ef;
   font-size: 0.75rem;
   letter-spacing: 0.03em;
-  backdrop-filter: blur(4px);
   pointer-events: none;
 }
 
@@ -3101,9 +3108,12 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
 }
 
 .mini-player-progress-fill {
+  width: 100%;
   height: 100%;
   background: var(--vermilion);
-  transition: width 250ms linear;
+  transform-origin: left center;
+  transition: transform 250ms linear;
+  will-change: transform;
 }
 
 .mini-player-inner {
@@ -3312,6 +3322,8 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   background: transparent;
   border: 1px solid var(--rule-subtle);
   border-radius: 6px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 150px;
   transition:
     transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 180ms ease,
@@ -3480,6 +3492,8 @@ html[data-theme="dark"] .site-nav-theme-btn .theme-icon-moon {
   border-top-color: var(--rule);
   border-radius: 6px;
   background: transparent;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
   transition:
     background-color 180ms ease,
     border-color 180ms ease,
@@ -6870,8 +6884,7 @@ html[data-reading-focus="true"] .site-footer:hover {
   font-size: 0.72rem;
   font-weight: 600;
   color: #f7f4ee;
-  background: rgba(44, 90, 78, 0.92);
-  backdrop-filter: blur(4px);
+  background: rgba(44, 90, 78, 0.94);
 }
 
 .games-activity-body {
@@ -7240,8 +7253,7 @@ html[data-reading-focus="true"] .site-footer:hover {
   font-size: 0.72rem;
   font-weight: 600;
   color: #f7f4ee;
-  background: rgba(20, 20, 19, 0.76);
-  backdrop-filter: blur(4px);
+  background: rgba(20, 20, 19, 0.84);
 }
 
 .games-pinned-chip {
@@ -7253,8 +7265,7 @@ html[data-reading-focus="true"] .site-footer:hover {
   font-size: 0.7rem;
   font-weight: 600;
   color: #f7f4ee;
-  background: rgba(194, 59, 43, 0.9);
-  backdrop-filter: blur(4px);
+  background: rgba(194, 59, 43, 0.94);
 }
 
 .games-cover-hours {
@@ -7268,8 +7279,7 @@ html[data-reading-focus="true"] .site-footer:hover {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: #f7f4ee;
-  background: rgba(20, 20, 19, 0.78);
-  backdrop-filter: blur(4px);
+  background: rgba(20, 20, 19, 0.85);
 }
 
 .games-platform-body {
@@ -8585,6 +8595,8 @@ html[data-reading-focus="true"] .site-footer:hover {
 .anime-card {
   display: flex;
   flex-direction: column;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
 }
 
 .anime-card-trigger {
@@ -8687,29 +8699,28 @@ html[data-reading-focus="true"] .site-footer:hover {
   font-size: 0.7rem;
   font-weight: 600;
   line-height: 1.4;
-  backdrop-filter: blur(6px);
-  background: rgba(21, 20, 19, 0.72);
+  background: rgba(21, 20, 19, 0.82);
   color: #f7f4ee;
 }
 
 .anime-status-chip.is-watching {
-  background: rgba(44, 90, 78, 0.88);
+  background: rgba(44, 90, 78, 0.92);
 }
 
 .anime-status-chip.is-watched {
-  background: rgba(28, 27, 25, 0.78);
+  background: rgba(28, 27, 25, 0.85);
 }
 
 .anime-status-chip.is-wish {
-  background: rgba(147, 98, 34, 0.88);
+  background: rgba(147, 98, 34, 0.92);
 }
 
 .anime-status-chip.is-on_hold {
-  background: rgba(92, 88, 82, 0.86);
+  background: rgba(92, 88, 82, 0.9);
 }
 
 .anime-status-chip.is-dropped {
-  background: rgba(120, 44, 38, 0.85);
+  background: rgba(120, 44, 38, 0.9);
 }
 
 .anime-rate-chip {
@@ -9621,7 +9632,7 @@ html[data-reading-focus="true"] .site-footer:hover {
 }
 .skip-to-content:focus {
   top: 14px;
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--vermilion);
   outline-offset: 2px;
 }
 
@@ -9638,7 +9649,7 @@ html[data-reading-focus="true"] .site-footer:hover {
   background: linear-gradient(
     90deg,
     var(--rule) 25%,
-    var(--surface-hover, rgba(128, 128, 128, 0.14)) 50%,
+    var(--paper-hover) 50%,
     var(--rule) 75%
   );
   background-size: 200% 100%;
@@ -9660,8 +9671,8 @@ html[data-reading-focus="true"] .site-footer:hover {
   padding: 0.95rem 1.15rem;
   border-radius: 6px;
   border: 1px solid var(--rule);
-  border-left: 3px solid var(--accent);
-  background: var(--surface, rgba(128, 128, 128, 0.05));
+  border-left: 3px solid var(--vermilion);
+  background: var(--paper-card);
 }
 .prose .prose-callout-title {
   font-size: 0.8rem;
@@ -9669,7 +9680,7 @@ html[data-reading-focus="true"] .site-footer:hover {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   margin-bottom: 0.45rem;
-  color: var(--accent);
+  color: var(--vermilion);
 }
 .prose .prose-callout-body > :first-child { margin-top: 0; }
 .prose .prose-callout-body > :last-child { margin-bottom: 0; }
@@ -9708,7 +9719,7 @@ html[data-reading-focus="true"] .site-footer:hover {
 }
 .prose-heading-anchor:hover,
 .prose-heading-anchor.copied {
-  color: var(--accent);
+  color: var(--vermilion);
 }
 
 /* Math formatting */
@@ -9724,7 +9735,7 @@ html[data-reading-focus="true"] .site-footer:hover {
   padding: 1rem 1.25rem;
   margin: 1.4rem 0;
   border-radius: 6px;
-  background: var(--surface, rgba(128, 128, 128, 0.05));
+  background: var(--paper-card);
   border: 1px solid var(--rule);
   overflow-x: auto;
 }
@@ -9778,11 +9789,12 @@ html[data-reading-focus="true"] .site-footer:hover {
   .site-footer,
   .site-margin-folio,
   .reading-progress-track,
-  .article-toc,
-  .article-floating-tools,
-  .post-engagement,
-  .comment-section,
-  .floating-mini-player,
+  .toc-aside,
+  .reader-floating-tools,
+  .article-actions-row,
+  .like-button,
+  .comments-block,
+  .mini-player,
   .prose-code-toolbar,
   .prose-heading-anchor {
     display: none !important;

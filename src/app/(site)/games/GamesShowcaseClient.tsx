@@ -12,14 +12,16 @@ import {
   GAME_PLATFORM_GROUP_LABELS,
   GAME_VIEW_TAB_LABELS,
   PLATFORM_GAME_STATUS_LABELS,
-  type GameNoteEntry,
   type GamePlatformGroup,
-  type GamesPublicView,
   type GameViewTab,
-  type PlatformGameEntry,
   type PlatformGameStatus,
-  type SteamGameBadgeDto,
-  type SteamGameItemDto,
+} from "@/lib/games-meta";
+import type {
+  GameNoteEntry,
+  GamesPublicView,
+  PlatformGameEntry,
+  SteamGameBadgeDto,
+  SteamGameItemDto,
 } from "@/server/modules/games/contracts";
 
 function formatPlaytime(minutes: number, unit: string): string {

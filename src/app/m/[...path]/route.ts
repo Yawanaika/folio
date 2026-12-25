@@ -6,7 +6,10 @@ import { getAdminSession } from "@/server/auth/guard";
 import { getDb } from "@/server/db/client";
 import { AppError } from "@/server/http/errors";
 import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
-import { assertPublicImagebedTarget } from "@/server/modules/imagebed/client";
+import {
+  assertPublicImagebedTarget,
+  getImagebedHttpAgents,
+} from "@/server/modules/imagebed/client";
 import { readPublicMediaRewriteConfig } from "@/server/modules/imagebed/public-url";
 import { isRemotePathBlurred } from "@/server/modules/media/blur";
 import { getOAuthService } from "@/server/modules/oauth";
@@ -153,6 +156,7 @@ async function proxyMediaRequest(
     .toLowerCase();
   const isHttps = endpoint.protocol === "https:";
   const requester = isHttps ? httpsRequest : httpRequest;
+  const { httpAgent, httpsAgent } = getImagebedHttpAgents();
 
   const fwdHeaders: Record<string, string> = {
     Host: endpoint.host,
@@ -168,8 +172,16 @@ async function proxyMediaRequest(
   }
 
   return new Promise<Response>((resolve) => {
+    let settled = false;
+    const finish = (response: Response) => {
+      if (settled) return;
+      settled = true;
+      resolve(response);
+    };
+
     const req = requester(
       {
+        agent: isHttps ? httpsAgent : httpAgent,
         protocol: endpoint.protocol,
         hostname: pinned.address,
         family: pinned.family,
@@ -184,6 +196,20 @@ async function proxyMediaRequest(
         clearTimeout(timer);
         upstreamRes.setTimeout(30_000, () => {
           upstreamRes.destroy(new Error("Upstream media stream idle timeout"));
+        });
+
+        const onClientAbort = () => {
+          upstreamRes.destroy();
+          req.destroy();
+        };
+        if (request.signal.aborted) {
+          onClientAbort();
+          finish(new Response(null, { status: 499 }));
+          return;
+        }
+        request.signal.addEventListener("abort", onClientAbort, { once: true });
+        upstreamRes.once("close", () => {
+          request.signal.removeEventListener("abort", onClientAbort);
         });
 
         const status = upstreamRes.statusCode ?? 502;
@@ -208,11 +234,11 @@ async function proxyMediaRequest(
             headers.set("Cache-Control", "no-store");
           }
           if (status === 304 || method === "HEAD") {
-            resolve(new Response(null, { status, headers }));
+            finish(new Response(null, { status, headers }));
             return;
           }
           headers.set("Content-Type", "text/plain; charset=utf-8");
-          resolve(
+          finish(
             new Response(status === 404 ? "Not Found" : "Upstream media error", {
               status: status >= 400 && status < 600 ? status : 502,
               headers,
@@ -261,22 +287,32 @@ async function proxyMediaRequest(
 
         if (method === "HEAD") {
           upstreamRes.resume();
-          resolve(new Response(null, { status, headers }));
+          finish(new Response(null, { status, headers }));
           return;
         }
 
         const webStream = Readable.toWeb(upstreamRes) as ReadableStream;
-        resolve(new Response(webStream, { status, headers }));
+        finish(new Response(webStream, { status, headers }));
       },
     );
+
+    const onPreHeaderAbort = () => {
+      clearTimeout(timer);
+      req.destroy();
+      finish(new Response(null, { status: 499 }));
+    };
+    request.signal.addEventListener("abort", onPreHeaderAbort, { once: true });
 
     const timer = setTimeout(() => {
       req.destroy(new Error("Upstream media proxy timeout"));
     }, UPSTREAM_TIMEOUT_MS);
-    req.once("close", () => clearTimeout(timer));
+    req.once("close", () => {
+      clearTimeout(timer);
+      request.signal.removeEventListener("abort", onPreHeaderAbort);
+    });
     req.on("error", () => {
       clearTimeout(timer);
-      resolve(new Response("Upstream media error", { status: 502 }));
+      finish(new Response("Upstream media error", { status: 502 }));
     });
     req.end();
   });

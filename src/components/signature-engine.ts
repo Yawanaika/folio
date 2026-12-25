@@ -625,6 +625,9 @@ function hasNonLatinChars(text: string): boolean {
   return /[^\x20-\x7E]/.test(text);
 }
 
+const SIGNATURE_CACHE_MAX = 48;
+const signatureCache = new Map<string, GeneratedSignature>();
+
 /**
  * Generate a complete, dynamic calligraphic SVG signature from the current Masthead title.
  * - Uses the exact hand-crafted Yawanaika preset when title is "Yawanaika" (case-insensitive).
@@ -633,6 +636,23 @@ function hasNonLatinChars(text: string): boolean {
  * - Monogram strokes share the EXACT same coordinate space (viewBox height 112) & stroke origin as the full signature.
  */
 export function generateSignatureFromTitle(
+  rawTitle: string,
+  style: HeroSignatureStyle,
+  accent: HeroSignatureAccent,
+): GeneratedSignature {
+  const cacheKey = `${rawTitle}\0${style}\0${accent}`;
+  const cached = signatureCache.get(cacheKey);
+  if (cached) return cached;
+  const generated = computeSignatureFromTitle(rawTitle, style, accent);
+  if (signatureCache.size >= SIGNATURE_CACHE_MAX) {
+    const oldest = signatureCache.keys().next().value;
+    if (oldest !== undefined) signatureCache.delete(oldest);
+  }
+  signatureCache.set(cacheKey, generated);
+  return generated;
+}
+
+function computeSignatureFromTitle(
   rawTitle: string,
   style: HeroSignatureStyle,
   accent: HeroSignatureAccent,

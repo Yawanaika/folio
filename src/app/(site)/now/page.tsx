@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import { renderMarkdown } from "@/server/markdown";
+import { getRequestNowConfig } from "@/server/loaders";
+import { renderMarkdownCached } from "@/server/markdown";
 import { getAnimeService } from "@/server/modules/anime";
-import { getNowService } from "@/server/modules/now";
 import {
   buildPageMetadata,
   loadSafePublicSettings,
@@ -13,7 +13,7 @@ import { NowAnimeWatchingSection } from "./NowAnimeWatchingSection";
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const nowData = getNowService().get();
+  const nowData = getRequestNowConfig();
   return buildPageMetadata({
     title: nowData.title || "此刻 · Now",
     description:
@@ -23,13 +23,16 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function NowPage() {
-  const nowData = getNowService().get();
+  const nowData = getRequestNowConfig();
   const watchingAnime = getAnimeService().getNowWatchingSnippet({
     allowSync: true,
   });
   const settings = loadSafePublicSettings();
   const html = nowData.markdown.trim()
-    ? await renderMarkdown(nowData.markdown)
+    ? await renderMarkdownCached(
+        `now:${nowData.updatedAt}`,
+        nowData.markdown,
+      )
     : "";
   const nonEmptySections = nowData.sections.filter((s) => s.items.length > 0);
   const locationText = nowData.location.trim() || settings.hero.location.trim();

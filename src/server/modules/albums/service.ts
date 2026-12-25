@@ -1,5 +1,6 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { isSqliteUniqueError } from "@/server/db/errors";
 import { album, comment, photo } from "@/server/db/schema";
@@ -79,37 +80,56 @@ export function createAlbumsService(db: AppDatabase) {
 
   return {
     listPublicAlbums(): AlbumDto[] {
-      const rw = createSiteMediaRewriter(db).rewrite;
-      return db
-        .select()
-        .from(album)
-        .where(eq(album.isPublic, true))
-        .orderBy(asc(album.sortOrder), desc(album.createdAt))
-        .all()
-        .map((row) => toAlbumDto(row, rw));
+      return getDbCache(db).getOrCompute(
+        ["albums", "media"],
+        "albums:public",
+        () => {
+          const rw = createSiteMediaRewriter(db).rewrite;
+          return db
+            .select()
+            .from(album)
+            .where(eq(album.isPublic, true))
+            .orderBy(asc(album.sortOrder), desc(album.createdAt))
+            .all()
+            .map((row) => toAlbumDto(row, rw));
+        },
+      );
     },
 
-    listPublicPhotos(albumSlug?: string): PhotoDto[] {
-      const conditions = [eq(album.isPublic, true)];
-      if (albumSlug) {
-        conditions.push(eq(album.slug, albumSlug));
-      }
-      const rows = db
-        .select({
-          photo,
-          albumTitle: album.title,
-          albumSlug: album.slug,
-        })
-        .from(photo)
-        .innerJoin(album, eq(photo.albumId, album.id))
-        .where(and(...conditions))
-        .orderBy(asc(photo.sortOrder), desc(photo.createdAt), desc(photo.id))
-        .all();
+    listPublicPhotos(albumSlug?: string, limit?: number): PhotoDto[] {
+      const normalizedLimit =
+        typeof limit === "number" && Number.isFinite(limit) && limit > 0
+          ? Math.trunc(limit)
+          : undefined;
+      const cacheKey = `albums:publicPhotos:${albumSlug ?? ""}:${normalizedLimit ?? "all"}`;
 
-      const rw = createSiteMediaRewriter(db).rewrite;
-      return rows.map((r) =>
-        toPhotoDto(r.photo, { title: r.albumTitle, slug: r.albumSlug }, rw, true),
-      );
+      return getDbCache(db).getOrCompute(["albums", "media"], cacheKey, () => {
+        const conditions = [eq(album.isPublic, true)];
+        if (albumSlug) {
+          conditions.push(eq(album.slug, albumSlug));
+        }
+        const query = db
+          .select({
+            photo,
+            albumTitle: album.title,
+            albumSlug: album.slug,
+          })
+          .from(photo)
+          .innerJoin(album, eq(photo.albumId, album.id))
+          .where(and(...conditions))
+          .orderBy(asc(photo.sortOrder), desc(photo.createdAt), desc(photo.id));
+
+        const rows = normalizedLimit ? query.limit(normalizedLimit).all() : query.all();
+        const rw = createSiteMediaRewriter(db).rewrite;
+        return rows.map((r) =>
+          toPhotoDto(
+            r.photo,
+            { title: r.albumTitle, slug: r.albumSlug },
+            rw,
+            true,
+          ),
+        );
+      });
     },
 
     listAdminAlbums(): AlbumDto[] {
@@ -163,6 +183,7 @@ export function createAlbumsService(db: AppDatabase) {
         throw error;
       }
       if (!created) throw errors.internal("创建相册失败");
+      invalidateDbCache(db, ["albums"]);
       return toAlbumDto(created);
     },
 
@@ -199,6 +220,7 @@ export function createAlbumsService(db: AppDatabase) {
         throw error;
       }
       if (!updated) throw errors.notFound("相册不存在");
+      invalidateDbCache(db, ["albums"]);
       return toAlbumDto(updated);
     },
 
@@ -220,12 +242,12 @@ export function createAlbumsService(db: AppDatabase) {
             .map((p) => p.id);
 
           tx.delete(album).where(eq(album.id, id)).run();
-          if (photoIds.length > 0) {
+          for (let i = 0; i < photoIds.length; i += 500) {
             tx.delete(comment)
               .where(
                 and(
                   eq(comment.targetType, "photo"),
-                  inArray(comment.targetId, photoIds),
+                  inArray(comment.targetId, photoIds.slice(i, i + 500)),
                 ),
               )
               .run();
@@ -233,10 +255,11 @@ export function createAlbumsService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+      invalidateDbCache(db, ["albums", "comments"]);
     },
 
     addPhoto(input: CreatePhotoInput): PhotoDto {
-      return db.transaction(
+      const dto = db.transaction(
         (tx) => {
           const targetAlbum = tx
             .select()
@@ -282,6 +305,8 @@ export function createAlbumsService(db: AppDatabase) {
         },
         { behavior: "immediate" },
       );
+      invalidateDbCache(db, ["albums"]);
+      return dto;
     },
 
     updatePhoto(id: number, input: UpdatePhotoInput): PhotoDto {
@@ -304,14 +329,15 @@ export function createAlbumsService(db: AppDatabase) {
         .returning()
         .get();
       if (!updated) throw errors.notFound("照片不存在");
+      invalidateDbCache(db, ["albums"]);
       return toPhotoDto(updated);
     },
 
     deletePhoto(id: number): { id: number; albumId: number } {
-      return db.transaction(
+      const deleted = db.transaction(
         (tx) => {
           const existing = tx
-            .select({ id: photo.id, albumId: photo.albumId })
+            .select({ id: photo.id, albumId: photo.albumId, url: photo.url })
             .from(photo)
             .where(eq(photo.id, id))
             .get();
@@ -323,11 +349,34 @@ export function createAlbumsService(db: AppDatabase) {
               and(eq(comment.targetType, "photo"), eq(comment.targetId, id)),
             )
             .run();
+
+          // If the deleted photo was used as the album cover, promote the next remaining photo (or clear).
+          const parentAlbum = tx
+            .select({ id: album.id, cover: album.cover })
+            .from(album)
+            .where(eq(album.id, existing.albumId))
+            .get();
+          if (parentAlbum && parentAlbum.cover === existing.url) {
+            const replacement = tx
+              .select({ url: photo.url })
+              .from(photo)
+              .where(eq(photo.albumId, existing.albumId))
+              .orderBy(asc(photo.sortOrder), desc(photo.createdAt), desc(photo.id))
+              .limit(1)
+              .get();
+            tx.update(album)
+              .set({ cover: replacement?.url ?? "", updatedAt: new Date() })
+              .where(eq(album.id, existing.albumId))
+              .run();
+          }
+
           syncAlbumCount(tx, existing.albumId);
-          return existing;
+          return { id: existing.id, albumId: existing.albumId };
         },
         { behavior: "immediate" },
       );
+      invalidateDbCache(db, ["albums", "comments"]);
+      return deleted;
     },
   };
 }

@@ -180,8 +180,10 @@ const MAX_IMAGE_DIMENSION = 8192;
 
   const isAnimated = Boolean(metadata.pages && metadata.pages > 1);
   let outputBuffer = rawBuffer;
-  let width = metadata.width ?? 0;
-  let height = metadata.height ?? 0;
+  const width = metadata.width ?? 0;
+  // For animated GIF/WebP sharp reports stacked total height in `metadata.height`;
+  // `pageHeight` reflects the actual per-frame height.
+  const height = (isAnimated ? metadata.pageHeight : undefined) ?? metadata.height ?? 0;
 
   if (
     width > MAX_IMAGE_DIMENSION ||
@@ -190,6 +192,9 @@ const MAX_IMAGE_DIMENSION = 8192;
   ) {
     throw errors.validation("图片分辨率过高，请压缩后再上传");
   }
+
+  let finalWidth = width;
+  let finalHeight = height;
 
   if (!isAnimated && formatInfo.ext !== "gif") {
     try {
@@ -200,14 +205,14 @@ const MAX_IMAGE_DIMENSION = 8192;
         .rotate()
         .toBuffer({ resolveWithObject: true });
       outputBuffer = processed.data;
-      width = processed.info.width;
-      height = processed.info.height;
+      finalWidth = processed.info.width;
+      finalHeight = processed.info.height;
     } catch {
       throw errors.validation("图片处理失败，请检查文件是否损坏");
     }
   }
 
-  if (width <= 0 || height <= 0) {
+  if (finalWidth <= 0 || finalHeight <= 0) {
     throw errors.validation("无法读取图片尺寸");
   }
 
@@ -217,8 +222,8 @@ const MAX_IMAGE_DIMENSION = 8192;
     filename: buildUploadFilename(formatInfo.ext),
     mime: formatInfo.mime,
     ext: formatInfo.ext,
-    width,
-    height,
+    width: finalWidth,
+    height: finalHeight,
     sizeBytes: outputBuffer.length,
   };
 }

@@ -28,6 +28,14 @@ export function PostsTableClient({
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const didMountRef = useRef(false);
   const requestIdRef = useRef(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearPendingFilterReload = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
 
   const loadPosts = useCallback(
     async (opts: {
@@ -73,14 +81,22 @@ export function PostsTableClient({
       return;
     }
     const timer = setTimeout(() => {
+      debounceTimerRef.current = null;
       setPage(1);
       void loadPosts({ page: 1, kind, status, q });
     }, 220);
-    return () => clearTimeout(timer);
+    debounceTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (debounceTimerRef.current === timer) {
+        debounceTimerRef.current = null;
+      }
+    };
   }, [kind, loadPosts, q, status]);
 
   async function onDelete(id: number, title: string) {
     if (!window.confirm(`确认删除《${title}》？此操作不可撤销。`)) return;
+    clearPendingFilterReload();
     setDeletingId(id);
     setError(null);
     try {
@@ -307,6 +323,7 @@ export function PostsTableClient({
                 className="admin-btn admin-btn-sm"
                 disabled={page <= 1 || loading}
                 onClick={() => {
+                  clearPendingFilterReload();
                   const next = page - 1;
                   setPage(next);
                   void loadPosts({ page: next, kind, status, q });
@@ -319,6 +336,7 @@ export function PostsTableClient({
                 className="admin-btn admin-btn-sm"
                 disabled={page >= data.totalPages || loading}
                 onClick={() => {
+                  clearPendingFilterReload();
                   const next = page + 1;
                   setPage(next);
                   void loadPosts({ page: next, kind, status, q });

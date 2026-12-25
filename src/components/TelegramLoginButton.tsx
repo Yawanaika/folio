@@ -150,7 +150,6 @@ export function TelegramLoginButton({
 
   useEffect(() => {
     mountedRef.current = true;
-    ensureTelegramSdkLoaded();
     return () => {
       mountedRef.current = false;
       cleanupPopup();
@@ -309,7 +308,12 @@ export function TelegramLoginButton({
       type="button"
       className={className}
       disabled={busy}
-      onClick={openTelegramPopup}
+      onPointerEnter={ensureTelegramSdkLoaded}
+      onFocus={ensureTelegramSdkLoaded}
+      onClick={() => {
+        ensureTelegramSdkLoaded();
+        openTelegramPopup();
+      }}
     >
       <OAuthProviderIcon provider="telegram" size={iconSize} />
       <span>{busy ? "验证中…" : label}</span>

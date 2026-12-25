@@ -180,49 +180,45 @@ export function HomeHero({
   useEffect(() => {
     if (!hero.enabled) return;
 
-    let rafId = 0;
+    let scrollRafId = 0;
+    let resizeRafId = 0;
 
-    const measureAndSync = () => {
+    // Cache layout metrics in a closure updated ONLY on mount / ResizeObserver / rAF resize,
+    // so scroll frames read ONLY `window.scrollY` with zero synchronous reflows.
+    let cachedHeaderHeight = 66;
+    let cachedShellHeight = 0;
+    let cachedCompactHeight = 0;
+    let cachedRange = 1;
+    let cachedEffectiveRange = 1;
+    let lastWrittenHeaderHeight = -1;
+
+    const syncScroll = () => {
       const shell = shellRef.current;
       const stage = stageRef.current;
-      const compact = compactRef.current;
-      if (!shell || !stage || !compact) return;
+      if (!shell || !stage || cachedShellHeight <= 0) return;
 
-      const headerEl = document.querySelector<HTMLElement>(".site-header");
-      const headerHeight = headerEl
-        ? Math.round(headerEl.getBoundingClientRect().height)
-        : 66;
-      const shellHeight = shell.offsetHeight;
-      const compactHeight = compact.offsetHeight;
-      const range = Math.max(1, shellHeight - compactHeight);
-
-      const y = Math.max(0, Math.min(window.scrollY, range));
+      const y = Math.max(0, Math.min(window.scrollY, cachedRange));
       const prev = lastSyncRef.current;
       if (
         prev &&
         prev.y === y &&
-        prev.shellHeight === shellHeight &&
-        prev.compactHeight === compactHeight &&
-        prev.headerHeight === headerHeight
+        prev.shellHeight === cachedShellHeight &&
+        prev.compactHeight === cachedCompactHeight &&
+        prev.headerHeight === cachedHeaderHeight
       ) {
         return;
       }
-      lastSyncRef.current = { y, shellHeight, compactHeight, headerHeight };
+      lastSyncRef.current = {
+        y,
+        shellHeight: cachedShellHeight,
+        compactHeight: cachedCompactHeight,
+        headerHeight: cachedHeaderHeight,
+      };
 
-      if (!prev || prev.headerHeight !== headerHeight) {
-        shell.style.setProperty("--site-header-h", `${headerHeight}px`);
-      }
-
-      const maxScroll = Math.max(
-        1,
-        document.documentElement.scrollHeight - window.innerHeight,
-      );
-      const effectiveRange = Math.max(1, Math.min(range, maxScroll));
-      rangeRef.current = effectiveRange;
-      const p = Math.min(1, y / effectiveRange);
+      const p = Math.min(1, y / cachedEffectiveRange);
       const stageHeight = Math.max(
-        compactHeight,
-        shellHeight - Math.round(p * range),
+        cachedCompactHeight,
+        cachedShellHeight - Math.round(p * cachedRange),
       );
 
       shell.style.setProperty("--hero-p", p.toFixed(4));
@@ -234,33 +230,73 @@ export function HomeHero({
       );
     };
 
+    const headerEl = document.querySelector<HTMLElement>(".site-header");
+
+    const measureLayout = () => {
+      const shell = shellRef.current;
+      const compact = compactRef.current;
+      if (!shell || !compact) return;
+
+      // Batch all layout reads before any style writes to avoid forced reflows.
+      const headerHeight = headerEl
+        ? Math.round(headerEl.getBoundingClientRect().height)
+        : 66;
+      const shellHeight = shell.offsetHeight;
+      const compactHeight = compact.offsetHeight;
+      const docScrollHeight = document.documentElement.scrollHeight;
+      const winHeight = window.innerHeight;
+
+      cachedHeaderHeight = headerHeight;
+      cachedShellHeight = shellHeight;
+      cachedCompactHeight = compactHeight;
+      cachedRange = Math.max(1, shellHeight - compactHeight);
+      const maxScroll = Math.max(1, docScrollHeight - winHeight);
+      cachedEffectiveRange = Math.max(1, Math.min(cachedRange, maxScroll));
+      rangeRef.current = cachedEffectiveRange;
+
+      if (lastWrittenHeaderHeight !== headerHeight) {
+        lastWrittenHeaderHeight = headerHeight;
+        shell.style.setProperty("--site-header-h", `${headerHeight}px`);
+      }
+
+      syncScroll();
+    };
+
     const onScroll = () => {
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-        measureAndSync();
+      if (scrollRafId) return;
+      scrollRafId = window.requestAnimationFrame(() => {
+        scrollRafId = 0;
+        syncScroll();
       });
     };
 
-    measureAndSync();
+    const onResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = 0;
+        measureLayout();
+      });
+    };
+
+    measureLayout();
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", measureAndSync);
+    window.addEventListener("resize", onResize, { passive: true });
 
     const ro =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => measureAndSync())
+        ? new ResizeObserver(onResize)
         : null;
     if (ro) {
       if (shellRef.current) ro.observe(shellRef.current);
       if (compactRef.current) ro.observe(compactRef.current);
-      const headerEl = document.querySelector<HTMLElement>(".site-header");
       if (headerEl) ro.observe(headerEl);
     }
 
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
+      if (scrollRafId) window.cancelAnimationFrame(scrollRafId);
+      if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", measureAndSync);
+      window.removeEventListener("resize", onResize);
       ro?.disconnect();
     };
   }, [hero.enabled]);

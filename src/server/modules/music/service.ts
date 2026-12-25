@@ -1,6 +1,8 @@
 import "server-only";
 import { and, asc, count, desc, eq, isNull, or } from "drizzle-orm";
+import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
+import { isSqliteUniqueError } from "@/server/db/errors";
 import { env } from "@/server/env";
 import { musicPlaylist, musicTrack, siteSetting } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -391,24 +393,33 @@ export function createMusicService(db: AppDatabase) {
       if (dup) throw errors.conflict("歌单 Slug 已存在，请更换");
 
       const now = new Date();
-      const created = db
-        .insert(musicPlaylist)
-        .values({
-          title: input.title,
-          slug: baseSlug,
-          description: input.description,
-          cover: input.cover,
-          sourceMode: input.sourceMode,
-          neteasePlaylistId: input.neteasePlaylistId,
-          neteaseSongIds: input.neteaseSongIds,
-          sortOrder: input.sortOrder,
-          isVisible: input.isVisible,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning()
-        .get();
+      let created: typeof musicPlaylist.$inferSelect | undefined;
+      try {
+        created = db
+          .insert(musicPlaylist)
+          .values({
+            title: input.title,
+            slug: baseSlug,
+            description: input.description,
+            cover: input.cover,
+            sourceMode: input.sourceMode,
+            neteasePlaylistId: input.neteasePlaylistId,
+            neteaseSongIds: input.neteaseSongIds,
+            sortOrder: input.sortOrder,
+            isVisible: input.isVisible,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning()
+          .get();
+      } catch (error) {
+        if (isSqliteUniqueError(error)) {
+          throw errors.conflict("歌单 Slug 已存在，请更换");
+        }
+        throw error;
+      }
       if (!created) throw errors.internal("创建歌单失败");
+      invalidateDbCache(db, ["music"]);
       return toPlaylistDto(created, 0);
     },
 
@@ -433,54 +444,69 @@ export function createMusicService(db: AppDatabase) {
         }
       }
 
-      const updated = db
-        .update(musicPlaylist)
-        .set({
-          ...(input.title !== undefined ? { title: input.title } : {}),
-          ...(nextSlug !== undefined ? { slug: nextSlug } : {}),
-          ...(input.description !== undefined
-            ? { description: input.description }
-            : {}),
-          ...(input.cover !== undefined ? { cover: input.cover } : {}),
-          ...(input.sourceMode !== undefined
-            ? { sourceMode: input.sourceMode }
-            : {}),
-          ...(input.neteasePlaylistId !== undefined
-            ? { neteasePlaylistId: input.neteasePlaylistId }
-            : {}),
-          ...(input.neteaseSongIds !== undefined
-            ? { neteaseSongIds: input.neteaseSongIds }
-            : {}),
-          ...(input.sortOrder !== undefined
-            ? { sortOrder: input.sortOrder }
-            : {}),
-          ...(input.isVisible !== undefined
-            ? { isVisible: input.isVisible }
-            : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(musicPlaylist.id, id))
-        .returning()
-        .get();
+      let updated: typeof musicPlaylist.$inferSelect | undefined;
+      try {
+        updated = db
+          .update(musicPlaylist)
+          .set({
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(nextSlug !== undefined ? { slug: nextSlug } : {}),
+            ...(input.description !== undefined
+              ? { description: input.description }
+              : {}),
+            ...(input.cover !== undefined ? { cover: input.cover } : {}),
+            ...(input.sourceMode !== undefined
+              ? { sourceMode: input.sourceMode }
+              : {}),
+            ...(input.neteasePlaylistId !== undefined
+              ? { neteasePlaylistId: input.neteasePlaylistId }
+              : {}),
+            ...(input.neteaseSongIds !== undefined
+              ? { neteaseSongIds: input.neteaseSongIds }
+              : {}),
+            ...(input.sortOrder !== undefined
+              ? { sortOrder: input.sortOrder }
+              : {}),
+            ...(input.isVisible !== undefined
+              ? { isVisible: input.isVisible }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(musicPlaylist.id, id))
+          .returning()
+          .get();
+      } catch (error) {
+        if (isSqliteUniqueError(error)) {
+          throw errors.conflict("歌单 Slug 已存在，请更换");
+        }
+        throw error;
+      }
       if (!updated) throw errors.notFound("歌单不存在");
 
+      invalidateDbCache(db, ["music"]);
       const counts = countTracksByPlaylist(false);
       return toPlaylistDto(updated, counts.get(updated.id) ?? 0);
     },
 
     deletePlaylist(id: number): void {
-      const all = db
-        .select({ id: musicPlaylist.id })
-        .from(musicPlaylist)
-        .all();
-      if (all.length <= 1) {
-        throw errors.badRequest("至少保留一个歌单，无法删除最后一个歌单");
-      }
-      const res = db
-        .delete(musicPlaylist)
-        .where(eq(musicPlaylist.id, id))
-        .run();
-      if (res.changes === 0) throw errors.notFound("歌单不存在");
+      db.transaction(
+        (tx) => {
+          const all = tx
+            .select({ id: musicPlaylist.id })
+            .from(musicPlaylist)
+            .all();
+          if (all.length <= 1) {
+            throw errors.badRequest("至少保留一个歌单，无法删除最后一个歌单");
+          }
+          const res = tx
+            .delete(musicPlaylist)
+            .where(eq(musicPlaylist.id, id))
+            .run();
+          if (res.changes === 0) throw errors.notFound("歌单不存在");
+        },
+        { behavior: "immediate" },
+      );
+      invalidateDbCache(db, ["music"]);
     },
 
     listAdminTracks(playlistId?: number): MusicTrackDto[] {
@@ -602,12 +628,14 @@ export function createMusicService(db: AppDatabase) {
         .returning()
         .get();
       if (!updated) throw errors.notFound("曲目不存在");
+      invalidateDbCache(db, ["music"]);
       return toTrackDto(updated);
     },
 
     deleteTrack(id: number): void {
       const res = db.delete(musicTrack).where(eq(musicTrack.id, id)).run();
       if (res.changes === 0) throw errors.notFound("曲目不存在");
+      invalidateDbCache(db, ["music"]);
     },
 
     async getPlayablePlaylist(
@@ -699,60 +727,68 @@ export function createMusicService(db: AppDatabase) {
       available: boolean;
       playlistTitle: string;
     } {
-      const playlists = db
-        .select()
-        .from(musicPlaylist)
-        .where(eq(musicPlaylist.isVisible, true))
-        .orderBy(asc(musicPlaylist.sortOrder), asc(musicPlaylist.id))
-        .all();
+      return getDbCache(db).getOrCompute(
+        ["music", "settings"],
+        "music:publicAvailability",
+        () => {
+          const playlists = db
+            .select()
+            .from(musicPlaylist)
+            .where(eq(musicPlaylist.isVisible, true))
+            .orderBy(asc(musicPlaylist.sortOrder), asc(musicPlaylist.id))
+            .all();
 
-      const visibleTracksRow = db
-        .select({ total: count() })
-        .from(musicTrack)
-        .where(eq(musicTrack.isVisible, true))
-        .get();
-      const totalVisibleTracks = visibleTracksRow?.total ?? 0;
+          const visibleTracksRow = db
+            .select({ total: count() })
+            .from(musicTrack)
+            .where(eq(musicTrack.isVisible, true))
+            .get();
+          const totalVisibleTracks = visibleTracksRow?.total ?? 0;
 
-      if (playlists.length === 0) {
-        if (totalVisibleTracks > 0) {
-          return { available: true, playlistTitle: "书房精选" };
-        }
-        const legacy = readLegacyConfig();
-        const hasLegacyNetease =
-          (legacy.mode === "netease" || legacy.mode === "both") &&
-          (parseNeteaseIdList(legacy.neteasePlaylistId, 10).length > 0 ||
-            parseNeteaseIdList(legacy.neteaseSongIds, 40).length > 0);
-        return {
-          available: hasLegacyNetease,
-          playlistTitle: hasLegacyNetease ? "书房精选" : "",
-        };
-      }
+          if (playlists.length === 0) {
+            if (totalVisibleTracks > 0) {
+              return { available: true, playlistTitle: "书房精选" };
+            }
+            const legacy = readLegacyConfig();
+            const hasLegacyNetease =
+              (legacy.mode === "netease" || legacy.mode === "both") &&
+              (parseNeteaseIdList(legacy.neteasePlaylistId, 10).length > 0 ||
+                parseNeteaseIdList(legacy.neteaseSongIds, 40).length > 0);
+            return {
+              available: hasLegacyNetease,
+              playlistTitle: hasLegacyNetease ? "书房精选" : "",
+            };
+          }
 
-      const trackCounts = countTracksByPlaylist(true);
-      const unassignedRow = db
-        .select({ total: count() })
-        .from(musicTrack)
-        .where(and(eq(musicTrack.isVisible, true), isNull(musicTrack.playlistId)))
-        .get();
-      const unassignedCount = unassignedRow?.total ?? 0;
+          const trackCounts = countTracksByPlaylist(true);
+          const unassignedRow = db
+            .select({ total: count() })
+            .from(musicTrack)
+            .where(
+              and(eq(musicTrack.isVisible, true), isNull(musicTrack.playlistId)),
+            )
+            .get();
+          const unassignedCount = unassignedRow?.total ?? 0;
 
-      for (let i = 0; i < playlists.length; i += 1) {
-        const pl = playlists[i]!;
-        const ownTracks =
-          (trackCounts.get(pl.id) ?? 0) + (i === 0 ? unassignedCount : 0);
-        const hasCustom =
-          (pl.sourceMode === "tracks" || pl.sourceMode === "both") &&
-          ownTracks > 0;
-        const hasNetease =
-          (pl.sourceMode === "netease" || pl.sourceMode === "both") &&
-          (parseNeteaseIdList(pl.neteasePlaylistId, 10).length > 0 ||
-            parseNeteaseIdList(pl.neteaseSongIds, 40).length > 0);
-        if (hasCustom || hasNetease) {
-          return { available: true, playlistTitle: pl.title };
-        }
-      }
+          for (let i = 0; i < playlists.length; i += 1) {
+            const pl = playlists[i]!;
+            const ownTracks =
+              (trackCounts.get(pl.id) ?? 0) + (i === 0 ? unassignedCount : 0);
+            const hasCustom =
+              (pl.sourceMode === "tracks" || pl.sourceMode === "both") &&
+              ownTracks > 0;
+            const hasNetease =
+              (pl.sourceMode === "netease" || pl.sourceMode === "both") &&
+              (parseNeteaseIdList(pl.neteasePlaylistId, 10).length > 0 ||
+                parseNeteaseIdList(pl.neteaseSongIds, 40).length > 0);
+            if (hasCustom || hasNetease) {
+              return { available: true, playlistTitle: pl.title };
+            }
+          }
 
-      return { available: false, playlistTitle: "" };
+          return { available: false, playlistTitle: "" };
+        },
+      );
     },
   };
 }

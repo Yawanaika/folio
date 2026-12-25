@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { parseBlurredMediaUrl } from "@/lib/media-blur";
+import {
+  parseBlurredMediaUrl,
+  type ParsedBlurredMediaUrl,
+} from "@/lib/media-blur";
 import { useVisitorAuth } from "./VisitorAuthContext";
 
 interface ProtectedImageProps {
@@ -12,13 +15,45 @@ interface ProtectedImageProps {
   loading?: "lazy" | "eager";
   width?: number;
   height?: number;
+  /** Optional already-revealed object URL (e.g. reused by gallery lightbox to avoid re-fetching). */
+  initialRevealedSrc?: string | null;
   /** Called only when clicking an image that is already sharp/unblurred. */
   onClickRevealed?: (resolvedSrc: string) => void;
   /** Compact badge styling for grid thumbnails (e.g. memos/photos). */
   compact?: boolean;
 }
 
-export function ProtectedImage({
+/**
+ * Hook-free fast path for normal (non-blurred) images so they never subscribe
+ * to VisitorAuthContext or re-render when visitor auth state updates.
+ */
+export function ProtectedImage(props: ProtectedImageProps) {
+  const parsed = parseBlurredMediaUrl(props.src);
+  if (!parsed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={props.src}
+        alt={props.alt}
+        className={props.className}
+        loading={props.loading ?? "lazy"}
+        decoding="async"
+        fetchPriority={props.loading === "eager" ? "high" : undefined}
+        width={props.width}
+        height={props.height}
+        onClick={
+          props.onClickRevealed
+            ? () => props.onClickRevealed!(props.src)
+            : undefined
+        }
+      />
+    );
+  }
+
+  return <BlurredProtectedImage {...props} parsed={parsed} />;
+}
+
+function BlurredProtectedImage({
   src,
   alt,
   className,
@@ -26,11 +61,12 @@ export function ProtectedImage({
   loading = "lazy",
   width,
   height,
+  initialRevealedSrc = null,
   onClickRevealed,
   compact = false,
-}: ProtectedImageProps) {
-  const parsed = parseBlurredMediaUrl(src);
-  const parsedMediaId = parsed?.mediaId ?? null;
+  parsed,
+}: ProtectedImageProps & { parsed: ParsedBlurredMediaUrl }) {
+  const parsedMediaId = parsed.mediaId;
   const { authLoaded, isSignedIn, ensureLoaded, refresh, openLoginModal } =
     useVisitorAuth();
 
@@ -54,7 +90,12 @@ export function ProtectedImage({
   const [resolved, setResolved] = useState<{
     forSrc: string;
     objectUrl: string;
-  } | null>(null);
+    owned: boolean;
+  } | null>(() =>
+    initialRevealedSrc
+      ? { forSrc: src, objectUrl: initialRevealedSrc, owned: false }
+      : null,
+  );
   const [errorState, setErrorState] = useState<{
     forSrc: string;
     text: string;
@@ -67,38 +108,22 @@ export function ProtectedImage({
 
   // Eagerly check auth status only when this image is actually blur-protected
   useEffect(() => {
-    if (parsedMediaId === null) return;
     void ensureLoaded();
   }, [parsedMediaId, ensureLoaded]);
 
-  // Revoke each created blob URL whenever it is replaced or on unmount
+  // Revoke only blob URLs created by this instance (never external borrowed URLs)
   useEffect(() => {
-    const objectUrl = resolved?.objectUrl;
-    if (!objectUrl) return;
+    if (!resolved?.owned || !resolved.objectUrl) return;
+    const objectUrl = resolved.objectUrl;
     return () => {
       URL.revokeObjectURL(objectUrl);
     };
-  }, [resolved?.objectUrl]);
-
-  if (!parsed) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={src}
-        alt={alt}
-        className={className}
-        loading={loading}
-        width={width}
-        height={height}
-        onClick={onClickRevealed ? () => onClickRevealed(src) : undefined}
-      />
-    );
-  }
+  }, [resolved?.objectUrl, resolved?.owned]);
 
   async function handleRevealClick(e: React.MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
-    if (!parsed || loadingFull) return;
+    if (loadingFull) return;
 
     setErrorState(null);
     const snapshot = authLoaded ? { isSignedIn } : await ensureLoaded();
@@ -140,7 +165,7 @@ export function ProtectedImage({
         return;
       }
       const objUrl = URL.createObjectURL(blob);
-      setResolved({ forSrc: requestedSrc, objectUrl: objUrl });
+      setResolved({ forSrc: requestedSrc, objectUrl: objUrl, owned: true });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (mountedRef.current) {
@@ -177,6 +202,7 @@ export function ProtectedImage({
         alt={alt}
         className={`${className ?? ""}${revealed ? "" : " folio-blur-img"}`.trim()}
         loading={loading}
+        decoding="async"
         width={width}
         height={height}
         onClick={(e) => {

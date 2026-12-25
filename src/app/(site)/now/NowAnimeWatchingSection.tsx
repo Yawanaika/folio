@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import {
-  ANIME_MEDIA_TYPE_SHORT_LABELS,
-  type AnimeItemDto,
-  type AnimeNowWatchingSnippet,
+import { ANIME_MEDIA_TYPE_SHORT_LABELS } from "@/lib/anime-meta";
+import type {
+  AnimeItemDto,
+  AnimeNowWatchingSnippet,
 } from "@/server/modules/anime/contracts";
 
 function NowAnimeThumb({ item }: { item: AnimeItemDto }) {

@@ -56,17 +56,22 @@ interface PostEditorClientProps {
   categories: CategoryDto[];
 }
 
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+
 function toDatetimeLocalValue(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
+  const shanghai = new Date(d.getTime() + SHANGHAI_OFFSET_MS);
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${shanghai.getUTCFullYear()}-${pad(shanghai.getUTCMonth() + 1)}-${pad(shanghai.getUTCDate())}T${pad(shanghai.getUTCHours())}:${pad(shanghai.getUTCMinutes())}`;
 }
 
 function fromDatetimeLocalValue(value: string): string | null {
-  if (!value.trim()) return null;
-  const d = new Date(value);
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const hasExplicitOffset = /(?:[zZ]|[+-]\d{2}:\d{2})$/.test(trimmed);
+  const d = new Date(hasExplicitOffset ? trimmed : `${trimmed}+08:00`);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
@@ -178,24 +183,30 @@ export function PostEditorClient({
   useEffect(() => {
     if (viewMode === "write") return;
     let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
         const res = await adminApi.post<{
           html: string;
           wordCount: number;
           readingTime: number;
-        }>("/api/admin/markdown/preview", { markdown: content });
+        }>(
+          "/api/admin/markdown/preview",
+          { markdown: content },
+          { signal: controller.signal },
+        );
         if (!cancelled) {
           setPreviewHtml(res.html);
           setMetrics({ wordCount: res.wordCount, readingTime: res.readingTime });
         }
       } catch {
-        // Ignore transient preview errors while typing.
+        // Ignore transient or aborted preview errors while typing.
       }
     }, 350);
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [content, viewMode]);
 
@@ -237,24 +248,29 @@ export function PostEditorClient({
     };
   }, [buildSnapshot, mode, pendingDraft, postId, slug, title]);
 
+  const beforeUnloadCheckRef = useRef<() => boolean>(() => false);
+  useEffect(() => {
+    beforeUnloadCheckRef.current = () => {
+      const serialized = JSON.stringify(buildSnapshot());
+      return mode === "create"
+        ? Boolean(title.trim() || content.trim() || summary.trim())
+        : lastCleanSnapshotRef.current !== null &&
+            serialized !== lastCleanSnapshotRef.current;
+    };
+  }, [buildSnapshot, content, mode, summary, title]);
+
   // Warn before accidentally closing/reloading tab with unsaved changes
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (savingRef.current) return;
-      const serialized = JSON.stringify(buildSnapshot());
-      const isDirty =
-        mode === "create"
-          ? Boolean(title.trim() || content.trim() || summary.trim())
-          : lastCleanSnapshotRef.current !== null &&
-            serialized !== lastCleanSnapshotRef.current;
-      if (isDirty) {
+      if (beforeUnloadCheckRef.current()) {
         event.preventDefault();
         event.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [buildSnapshot, content, mode, summary, title]);
+  }, []);
 
   const handleSave = useCallback(async () => {
     if (savingRef.current) return;
@@ -347,17 +363,22 @@ export function PostEditorClient({
     title,
   ]);
 
+  const handleSaveRef = useRef(handleSave);
+  useEffect(() => {
+    handleSaveRef.current = handleSave;
+  }, [handleSave]);
+
   // Cmd/Ctrl + S shortcut
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        void handleSave();
+        void handleSaveRef.current();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleSave]);
+  }, []);
 
   function insertAtCursor(snippet: string) {
     const el = textareaRef.current;
@@ -524,6 +545,7 @@ export function PostEditorClient({
       tags: restoredTags,
       status: restored.status,
       isPinned: restored.isPinned,
+      publishedAt: restored.publishedAt,
       scheduledAt: restored.scheduledAt,
     });
     lastCleanSnapshotRef.current = JSON.stringify({

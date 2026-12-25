@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+import { getGlobalSingleton } from "@/server/cache/runtime-cache";
 import { getDb } from "@/server/db/client";
 import { getAdminSession } from "@/server/auth/guard";
 import { errors } from "@/server/http/errors";
@@ -29,7 +31,12 @@ const SAFE_IMAGE_MIMES = new Set([
   "image/bmp",
 ]);
 
-const inFlightBlurGenerations = new Map<string, Promise<Buffer>>();
+function getInFlightBlurGenerations(): Map<string, Promise<Buffer>> {
+  return getGlobalSingleton(
+    "media.inFlightBlurGenerations",
+    () => new Map<string, Promise<Buffer>>(),
+  );
+}
 
 function resolveSafeImageMime(rawMime: string, fallbackMime: string): string {
   const first = rawMime.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -92,8 +99,21 @@ export async function GET(
           throw errors.badRequest("仅图片资源支持模糊预览");
         }
         const cacheKey = `${mediaItem.id}:${mediaItem.remotePath}`;
+        const blurEtag = `W/"blur-${crypto.createHash("sha1").update(cacheKey).digest("hex").slice(0, 16)}"`;
+        if (request.headers.get("if-none-match") === blurEtag) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              ETag: blurEtag,
+              "Cache-Control": "public, max-age=86400",
+              "X-Folio-Media-Variant": "blur",
+            },
+          });
+        }
+
         let blurred = getCachedBlurredPreview(cacheKey);
         if (!blurred) {
+          const inFlightBlurGenerations = getInFlightBlurGenerations();
           let task = inFlightBlurGenerations.get(cacheKey);
           if (!task) {
             task = (async () => {
@@ -135,6 +155,7 @@ export async function GET(
           headers: {
             "Content-Type": "image/webp",
             "Content-Length": String(blurred.length),
+            ETag: blurEtag,
             "Cache-Control": "public, max-age=86400",
             "X-Content-Type-Options": "nosniff",
             "X-Folio-Media-Variant": "blur",

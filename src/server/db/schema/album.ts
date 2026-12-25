@@ -41,5 +41,6 @@ export const photo = sqliteTable(
   },
   (t) => [
     index("idx_photo_album_sort").on(t.albumId, t.sortOrder, t.createdAt),
+    index("idx_photo_album_sort_id").on(t.albumId, t.sortOrder, t.id),
   ],
 );

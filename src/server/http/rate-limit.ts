@@ -1,3 +1,4 @@
+import { getGlobalSingleton } from "@/server/cache/runtime-cache";
 import { errors } from "./errors";
 import { getClientIp } from "./ip";
 
@@ -85,7 +86,12 @@ export class SlidingWindowLimiter {
   }
 }
 
-const defaultLimiter = new SlidingWindowLimiter();
+function getDefaultLimiter(): SlidingWindowLimiter {
+  return getGlobalSingleton(
+    "http.rateLimiter",
+    () => new SlidingWindowLimiter(),
+  );
+}
 
 export const rateLimits = {
   login: { name: "login", limit: 10, windowMs: 15 * 60_000 },
@@ -98,6 +104,7 @@ export const rateLimits = {
   bangumiSync: { name: "bangumi-sync", limit: 6, windowMs: 60_000 },
   mediaSync: { name: "media-sync", limit: 10, windowMs: 60_000 },
   mediaFile: { name: "media-file", limit: 120, windowMs: 60_000 },
+  ogImage: { name: "og-image", limit: 60, windowMs: 60_000 },
   bookmarkMetadata: { name: "bookmark-metadata", limit: 30, windowMs: 60_000 },
   adminTest: { name: "admin-test", limit: 15, windowMs: 60_000 },
   markdownPreview: { name: "markdown-preview", limit: 60, windowMs: 60_000 },
@@ -106,7 +113,7 @@ export const rateLimits = {
 export function enforceRateLimit(
   request: Request,
   rule: RateLimitRule,
-  limiter: SlidingWindowLimiter = defaultLimiter,
+  limiter: SlidingWindowLimiter = getDefaultLimiter(),
 ): void {
   const key = `${rule.name}:${getClientIp(request)}`;
   const result = limiter.check(key, rule.limit, rule.windowMs);

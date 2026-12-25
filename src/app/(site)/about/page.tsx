@@ -1,16 +1,16 @@
 import type { Metadata } from "next";
-import { getPostsService } from "@/server/modules/posts";
+import { getRequestPublicPostBySlug } from "@/server/loaders";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
-  getSettingsService,
+  loadSafePublicSettings,
 } from "@/server/modules/settings";
 import { StandalonePageView } from "../_components/StandalonePageView";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const aboutPost = getPostsService().getPublicBySlug("about");
+  const aboutPost = getRequestPublicPostBySlug("about");
   if (aboutPost && aboutPost.kind === "page") {
     return buildPageMetadata({
       title: aboutPost.title || "关于",
@@ -28,8 +28,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function AboutPage() {
-  const settings = getSettingsService().getPublic();
-  const aboutPost = getPostsService().getPublicBySlug("about");
+  const settings = loadSafePublicSettings();
+  const aboutPost = getRequestPublicPostBySlug("about");
 
   if (aboutPost && aboutPost.kind === "page") {
     return <StandalonePageView page={aboutPost} />;

@@ -92,11 +92,16 @@ export async function verifyPassword(
 
   if (expected.length === 0) return false;
 
-  const derived = await scryptAsync(password, salt, expected.length, {
-    N: n,
-    r,
-    p,
-  });
+  let derived: Buffer;
+  try {
+    derived = await scryptAsync(password, salt, expected.length, {
+      N: n,
+      r,
+      p,
+    });
+  } catch {
+    return false;
+  }
 
   return (
     derived.length === expected.length &&

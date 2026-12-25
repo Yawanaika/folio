@@ -246,20 +246,12 @@ async function r2Fetch(
   fetcher: typeof fetch = fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(new Error("Cloudflare R2 request timed out")),
-    timeoutMs,
-  );
-  try {
-    return await fetcher(url.toString(), {
-      ...init,
-      redirect: "error",
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+  // Keep timeout active through response body streaming (not cleared on headers).
+  return fetcher(url.toString(), {
+    ...init,
+    redirect: "error",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
 }
 
 export async function r2HeadBucket(
@@ -275,6 +267,7 @@ export async function r2HeadBucket(
     payloadHash: sha256Hex(""),
   });
   const response = await r2Fetch(url, { method: "HEAD", headers }, fetcher);
+  await response.body?.cancel().catch(() => {});
   if (!response.ok) {
     throw new Error(`R2 HeadBucket failed (HTTP ${response.status})`);
   }
@@ -315,6 +308,7 @@ export async function r2PutObject(
       `R2 PutObject failed (${key}, HTTP ${response.status}): ${errText.slice(0, 240)}`,
     );
   }
+  await response.body?.cancel().catch(() => {});
 }
 
 export async function r2GetObject(
@@ -351,6 +345,7 @@ export async function r2DeleteObject(
     payloadHash: sha256Hex(""),
   });
   const response = await r2Fetch(url, { method: "DELETE", headers }, fetcher);
+  await response.body?.cancel().catch(() => {});
   if (!response.ok && response.status !== 404) {
     throw new Error(`R2 DeleteObject failed (${key}, HTTP ${response.status})`);
   }
@@ -358,11 +353,11 @@ export async function r2DeleteObject(
 
 function decodeXmlEntities(raw: string): string {
   return raw
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
 }
 
 function extractXmlTag(block: string, tag: string): string {

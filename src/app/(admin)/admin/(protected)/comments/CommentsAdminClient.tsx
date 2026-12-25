@@ -68,6 +68,7 @@ export function CommentsAdminClient({
   const [emailFromName, setEmailFromName] = useState("");
   const [emailReplyTo, setEmailReplyTo] = useState("");
   const [notifLoaded, setNotifLoaded] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
   const [savingAdvanced, setSavingAdvanced] = useState(false);
   const [replyingId, setReplyingId] = useState<number | null>(null);
   const [replyContent, setReplyContent] = useState("");
@@ -166,7 +167,7 @@ export function CommentsAdminClient({
 
   async function onSubmitReply(e: SubmitEvent, parentId: number) {
     e.preventDefault();
-    if (!replyContent.trim()) return;
+    if (replyBusy || !replyContent.trim()) return;
     setReplyBusy(true);
     setNotice(null);
     try {
@@ -251,6 +252,7 @@ export function CommentsAdminClient({
     const next = !advancedOpen;
     setAdvancedOpen(next);
     if (next && !notifLoaded) {
+      setNotifError(null);
       try {
         const cfg = await adminApi.get<{
           emailEnabled: boolean;
@@ -267,8 +269,13 @@ export function CommentsAdminClient({
         setEmailFromName(cfg.emailFromName);
         setEmailReplyTo(cfg.emailReplyTo);
         setNotifLoaded(true);
-      } catch {
-        // Ignore if session doesn't have cookie privilege
+      } catch (err) {
+        setNotifError(
+          getApiErrorMessage(
+            err,
+            "未能读取邮件通知配置，保存高级设置时将跳过邮件配置以防覆盖。",
+          ),
+        );
       }
     }
   }
@@ -292,22 +299,29 @@ export function CommentsAdminClient({
         turnstileSiteKey: turnstileSiteKey.trim(),
       });
 
-      await adminApi.put("/api/admin/comments/notifications", {
-        emailEnabled,
-        emailProvider,
-        emailEndpoint: emailEndpoint.trim(),
-        ...(emailApiKey.trim() ? { emailApiKey: emailApiKey.trim() } : {}),
-        emailFrom: emailFrom.trim(),
-        emailFromName: emailFromName.trim(),
-        emailReplyTo: emailReplyTo.trim(),
-        ...(turnstileSecretKey.trim()
-          ? { turnstileSecretKey: turnstileSecretKey.trim() }
-          : {}),
-      });
+      if (notifLoaded) {
+        await adminApi.put("/api/admin/comments/notifications", {
+          emailEnabled,
+          emailProvider,
+          emailEndpoint: emailEndpoint.trim(),
+          ...(emailApiKey.trim() ? { emailApiKey: emailApiKey.trim() } : {}),
+          emailFrom: emailFrom.trim(),
+          emailFromName: emailFromName.trim(),
+          emailReplyTo: emailReplyTo.trim(),
+          ...(turnstileSecretKey.trim()
+            ? { turnstileSecretKey: turnstileSecretKey.trim() }
+            : {}),
+        });
+      }
 
       setEmailApiKey("");
       setTurnstileSecretKey("");
-      setNotice({ type: "ok", text: "反垃圾策略与回复邮件通知配置已保存" });
+      setNotice({
+        type: "ok",
+        text: notifLoaded
+          ? "反垃圾策略与回复邮件通知配置已保存"
+          : "反垃圾策略已保存（邮件通知配置未加载，已跳过以免覆盖）",
+      });
     } catch (err) {
       setNotice({
         type: "error",
@@ -504,10 +518,19 @@ export function CommentsAdminClient({
             </div>
 
             <div style={{ borderTop: "1px solid var(--admin-border)", paddingTop: 12 }}>
+              {notifError ? (
+                <div
+                  className="admin-banner admin-banner-error"
+                  style={{ marginBottom: 10 }}
+                >
+                  <span>{notifError}</span>
+                </div>
+              ) : null}
               <label className="admin-checkbox" style={{ marginBottom: 10 }}>
                 <input
                   type="checkbox"
                   checked={emailEnabled}
+                  disabled={!notifLoaded}
                   onChange={(e) => setEmailEnabled(e.target.checked)}
                 />
                 <span>开启评论回复邮件通知（访客留有邮箱且未退订时发送）</span>

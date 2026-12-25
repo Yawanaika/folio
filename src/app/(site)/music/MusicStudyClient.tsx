@@ -20,6 +20,27 @@ const MODE_LABELS = {
   shuffle: "随机播放",
 } as const;
 
+function TurntableScrubber({ hasSong }: { hasSong: boolean }) {
+  const { currentTime, duration, seek } = useMusicPlayerProgress();
+  return (
+    <div className="turntable-scrubber">
+      <span className="turntable-time">{formatClock(currentTime)}</span>
+      <input
+        type="range"
+        className="turntable-range"
+        min={0}
+        max={duration || 100}
+        step={0.5}
+        value={Math.min(currentTime, duration || 100)}
+        disabled={!hasSong || duration <= 0}
+        onChange={(e) => seek(Number(e.target.value))}
+        aria-label="播放进度"
+      />
+      <span className="turntable-time">{formatClock(duration)}</span>
+    </div>
+  );
+}
+
 export function MusicStudyClient() {
   const {
     playlists,
@@ -42,7 +63,6 @@ export function MusicStudyClient() {
     setVolume,
     cyclePlayMode,
   } = useMusicPlayer();
-  const { currentTime, duration, seek } = useMusicPlayerProgress();
 
   useEffect(() => {
     void loadPlaylist();
@@ -138,21 +158,7 @@ export function MusicStudyClient() {
             </p>
           </div>
 
-          <div className="turntable-scrubber">
-            <span className="turntable-time">{formatClock(currentTime)}</span>
-            <input
-              type="range"
-              className="turntable-range"
-              min={0}
-              max={duration || 100}
-              step={0.5}
-              value={Math.min(currentTime, duration || 100)}
-              disabled={!currentSong || duration <= 0}
-              onChange={(e) => seek(Number(e.target.value))}
-              aria-label="播放进度"
-            />
-            <span className="turntable-time">{formatClock(duration)}</span>
-          </div>
+          <TurntableScrubber hasSong={Boolean(currentSong)} />
 
           <div className="turntable-controls">
             <button
