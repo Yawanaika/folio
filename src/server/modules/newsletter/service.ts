@@ -14,7 +14,7 @@ import {
   createCommentMailerStore,
   dispatchReplyEmail,
 } from "@/server/modules/comments/mailer";
-import { getSettingsService } from "@/server/modules/settings";
+import { createSettingsService } from "@/server/modules/settings/service";
 import type {
   BroadcastNewsletterInput,
   NewsletterAdminOverview,
@@ -36,6 +36,7 @@ function escapeHtml(raw: string): string {
 
 export function createNewsletterService(db: AppDatabase) {
   const mailerStore = createCommentMailerStore(db);
+  const settingsService = createSettingsService(db);
 
   return {
     async subscribe(
@@ -103,7 +104,7 @@ export function createNewsletterService(db: AppDatabase) {
       invalidateDbCache(db, ["newsletter"]);
 
       const siteUrl = getPublicSiteUrl();
-      const siteTitle = getSettingsService().getPublic().title || "Folio";
+      const siteTitle = settingsService.getPublic().title || "Folio";
       const confirmUrl = `${siteUrl}/api/newsletter/confirm?token=${encodeURIComponent(rawConfirmToken)}`;
 
       const subject = `[${siteTitle}] 请确认你的文章订阅`;
@@ -283,7 +284,7 @@ export function createNewsletterService(db: AppDatabase) {
       }
 
       const siteUrl = getPublicSiteUrl();
-      const siteTitle = getSettingsService().getPublic().title || "Folio";
+      const siteTitle = settingsService.getPublic().title || "Folio";
       const postPath =
         targetPost.kind === "note"
           ? `/notes/${targetPost.slug}`

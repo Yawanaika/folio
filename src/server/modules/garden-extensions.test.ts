@@ -29,6 +29,7 @@ import {
 } from "@/server/modules/redirects";
 import { createSearchService } from "@/server/modules/search";
 import { createSeriesService } from "@/server/modules/series";
+import { createSettingsService } from "@/server/modules/settings";
 
 describe("Garden, reading, community, redirects, and analytics extensions", () => {
   it("renders Tufte sidenotes from GFM footnotes while sanitizing XSS", async () => {
@@ -364,6 +365,9 @@ describe("Garden, reading, community, redirects, and analytics extensions", () =
     try {
       runMigrations(sqlite);
       const db = createDb(sqlite);
+      createSettingsService(db).upsertMany({
+        settings: { "site.title": "木樨书房" },
+      });
       const mailer = createCommentMailerStore(db);
       mailer.update({
         emailEnabled: true,
@@ -411,6 +415,7 @@ describe("Garden, reading, community, redirects, and analytics extensions", () =
       );
       expect(subRes.status).toBe("pending");
       expect(sentPayloads).toHaveLength(1);
+      expect(sentPayloads[0]!.subject).toContain("[木樨书房]");
 
       // Extract confirmation token from sent email text
       const tokenMatch = /token=([A-Za-z0-9_-]+)/.exec(sentPayloads[0]!.text);
@@ -424,6 +429,7 @@ describe("Garden, reading, community, redirects, and analytics extensions", () =
       expect(broadcast.recipientCount).toBe(1);
       expect(broadcast.sentCount).toBe(1);
       expect(sentPayloads).toHaveLength(2);
+      expect(sentPayloads[1]!.subject).toContain("[木樨书房]");
 
       const unsubMatch = /unsubscribe\?token=([A-Za-z0-9_-]+)/.exec(
         sentPayloads[1]!.text,
