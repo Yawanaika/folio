@@ -2,12 +2,21 @@
 
 import Link from "next/link";
 import { useRef, useState, type SubmitEvent } from "react";
-import { Check, MessageSquareReply, ShieldAlert, Trash2 } from "lucide-react";
+import {
+  Check,
+  MessageSquareReply,
+  Send,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react";
 import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import type { CommentStatus, CommentTargetType } from "@/server/db/schema";
 import type {
   AdminCommentDto,
   AdminCommentListResult,
+  CommentNotificationConfigView,
+  EmailProvider,
+  SmtpSecurityMode,
 } from "@/server/modules/comments/contracts";
 import {
   AdminNoticeBanner,
@@ -29,8 +38,12 @@ const STATUS_META: Record<CommentStatus, { label: string; cls: string }> = {
 
 export function CommentsAdminClient({
   initialData,
+  initialNotificationConfig,
+  initialOpenAdvanced = false,
 }: {
   initialData: AdminCommentListResult;
+  initialNotificationConfig: CommentNotificationConfigView;
+  initialOpenAdvanced?: boolean;
 }) {
   const [items, setItems] = useState<AdminCommentDto[]>(initialData.items);
   const [pendingCount, setPendingCount] = useState(initialData.pendingCount);
@@ -44,7 +57,7 @@ export function CommentsAdminClient({
   const [targetFilter, setTargetFilter] = useState<"" | CommentTargetType>("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [batchBusy, setBatchBusy] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(initialOpenAdvanced);
   const [blockedKeywordsText, setBlockedKeywordsText] = useState(
     (initialData.settings.blockedKeywords ?? []).join("\n"),
   );
@@ -58,17 +71,40 @@ export function CommentsAdminClient({
     initialData.settings.turnstileSiteKey ?? "",
   );
   const [turnstileSecretKey, setTurnstileSecretKey] = useState("");
-  const [emailEnabled, setEmailEnabled] = useState(false);
-  const [emailProvider, setEmailProvider] = useState<"resend" | "webhook">(
-    "resend",
+  const [emailEnabled, setEmailEnabled] = useState(
+    initialNotificationConfig.emailEnabled,
   );
-  const [emailEndpoint, setEmailEndpoint] = useState("");
+  const [emailProvider, setEmailProvider] = useState<EmailProvider>(
+    initialNotificationConfig.emailProvider,
+  );
+  const [emailEndpoint, setEmailEndpoint] = useState(
+    initialNotificationConfig.emailEndpoint,
+  );
   const [emailApiKey, setEmailApiKey] = useState("");
-  const [emailFrom, setEmailFrom] = useState("");
-  const [emailFromName, setEmailFromName] = useState("");
-  const [emailReplyTo, setEmailReplyTo] = useState("");
-  const [notifLoaded, setNotifLoaded] = useState(false);
-  const [notifError, setNotifError] = useState<string | null>(null);
+  const [emailApiKeyConfigured, setEmailApiKeyConfigured] = useState(
+    initialNotificationConfig.emailApiKeyConfigured,
+  );
+  const [emailFrom, setEmailFrom] = useState(initialNotificationConfig.emailFrom);
+  const [emailFromName, setEmailFromName] = useState(
+    initialNotificationConfig.emailFromName,
+  );
+  const [emailReplyTo, setEmailReplyTo] = useState(
+    initialNotificationConfig.emailReplyTo,
+  );
+  const [smtpHost, setSmtpHost] = useState(initialNotificationConfig.smtpHost);
+  const [smtpPort, setSmtpPort] = useState(
+    String(initialNotificationConfig.smtpPort || 587),
+  );
+  const [smtpSecurity, setSmtpSecurity] = useState<SmtpSecurityMode>(
+    initialNotificationConfig.smtpSecurity,
+  );
+  const [smtpUser, setSmtpUser] = useState(initialNotificationConfig.smtpUser);
+  const [mailDirty, setMailDirty] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState(
+    initialNotificationConfig.emailReplyTo || "",
+  );
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testNotice, setTestNotice] = useState<AdminNotice>(null);
   const [savingAdvanced, setSavingAdvanced] = useState(false);
   const [replyingId, setReplyingId] = useState<number | null>(null);
   const [replyContent, setReplyContent] = useState("");
@@ -248,35 +284,49 @@ export function CommentsAdminClient({
     }
   }
 
-  async function toggleAdvancedPanel() {
-    const next = !advancedOpen;
-    setAdvancedOpen(next);
-    if (next && !notifLoaded) {
-      setNotifError(null);
-      try {
-        const cfg = await adminApi.get<{
-          emailEnabled: boolean;
-          emailProvider: "resend" | "webhook";
-          emailEndpoint: string;
-          emailFrom: string;
-          emailFromName: string;
-          emailReplyTo: string;
-        }>("/api/admin/comments/notifications");
-        setEmailEnabled(cfg.emailEnabled);
-        setEmailProvider(cfg.emailProvider);
-        setEmailEndpoint(cfg.emailEndpoint);
-        setEmailFrom(cfg.emailFrom);
-        setEmailFromName(cfg.emailFromName);
-        setEmailReplyTo(cfg.emailReplyTo);
-        setNotifLoaded(true);
-      } catch (err) {
-        setNotifError(
-          getApiErrorMessage(
-            err,
-            "未能读取邮件通知配置，保存高级设置时将跳过邮件配置以防覆盖。",
-          ),
-        );
-      }
+  function toggleAdvancedPanel() {
+    setAdvancedOpen((prev) => !prev);
+  }
+
+  function onSmtpSecurityChange(nextSec: SmtpSecurityMode) {
+    setSmtpSecurity(nextSec);
+    setMailDirty(true);
+    const trimmedPort = smtpPort.trim();
+    if (
+      !trimmedPort ||
+      trimmedPort === "587" ||
+      trimmedPort === "465" ||
+      trimmedPort === "25"
+    ) {
+      setSmtpPort(nextSec === "tls" ? "465" : nextSec === "none" ? "25" : "587");
+    }
+  }
+
+  async function onSendTestEmail() {
+    const recipient = testEmailTo.trim();
+    if (!recipient) {
+      setTestNotice({ type: "error", text: "请先填写测试收件邮箱" });
+      return;
+    }
+    setTestingEmail(true);
+    setTestNotice(null);
+    try {
+      const res = await adminApi.post<{
+        ok: boolean;
+        provider: EmailProvider;
+        to: string;
+      }>("/api/admin/comments/notifications/test", { to: recipient });
+      setTestNotice({
+        type: "ok",
+        text: `测试邮件已通过 ${res.provider.toUpperCase()} 发往 ${res.to}，请检查收件箱（及垃圾箱）。`,
+      });
+    } catch (err) {
+      setTestNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "发送测试邮件失败"),
+      });
+    } finally {
+      setTestingEmail(false);
     }
   }
 
@@ -284,6 +334,7 @@ export function CommentsAdminClient({
     e.preventDefault();
     setSavingAdvanced(true);
     setNotice(null);
+    setTestNotice(null);
     try {
       const blockedKeywords = blockedKeywordsText
         .split(/[\n,，]+/)
@@ -299,8 +350,10 @@ export function CommentsAdminClient({
         turnstileSiteKey: turnstileSiteKey.trim(),
       });
 
-      if (notifLoaded) {
-        await adminApi.put("/api/admin/comments/notifications", {
+      const parsedSmtpPort = Number.parseInt(smtpPort, 10);
+      const savedMail = await adminApi.put<CommentNotificationConfigView>(
+        "/api/admin/comments/notifications",
+        {
           emailEnabled,
           emailProvider,
           emailEndpoint: emailEndpoint.trim(),
@@ -308,19 +361,29 @@ export function CommentsAdminClient({
           emailFrom: emailFrom.trim(),
           emailFromName: emailFromName.trim(),
           emailReplyTo: emailReplyTo.trim(),
+          smtpHost: smtpHost.trim(),
+          smtpPort:
+            Number.isInteger(parsedSmtpPort) &&
+            parsedSmtpPort >= 1 &&
+            parsedSmtpPort <= 65535
+              ? parsedSmtpPort
+              : 587,
+          smtpSecurity,
+          smtpUser: smtpUser.trim(),
           ...(turnstileSecretKey.trim()
             ? { turnstileSecretKey: turnstileSecretKey.trim() }
             : {}),
-        });
-      }
+        },
+      );
 
       setEmailApiKey("");
       setTurnstileSecretKey("");
+      setEmailApiKeyConfigured(savedMail.emailApiKeyConfigured);
+      setSmtpPort(String(savedMail.smtpPort || 587));
+      setMailDirty(false);
       setNotice({
         type: "ok",
-        text: notifLoaded
-          ? "反垃圾策略与回复邮件通知配置已保存"
-          : "反垃圾策略已保存（邮件通知配置未加载，已跳过以免覆盖）",
+        text: "反垃圾策略与邮件发送通道配置已保存",
       });
     } catch (err) {
       setNotice({
@@ -518,22 +581,18 @@ export function CommentsAdminClient({
             </div>
 
             <div style={{ borderTop: "1px solid var(--admin-border)", paddingTop: 12 }}>
-              {notifError ? (
-                <div
-                  className="admin-banner admin-banner-error"
-                  style={{ marginBottom: 10 }}
-                >
-                  <span>{notifError}</span>
-                </div>
-              ) : null}
               <label className="admin-checkbox" style={{ marginBottom: 10 }}>
                 <input
                   type="checkbox"
                   checked={emailEnabled}
-                  disabled={!notifLoaded}
-                  onChange={(e) => setEmailEnabled(e.target.checked)}
+                  onChange={(e) => {
+                    setEmailEnabled(e.target.checked);
+                    setMailDirty(true);
+                  }}
                 />
-                <span>开启评论回复邮件通知（访客留有邮箱且未退订时发送）</span>
+                <span>
+                  开启邮件发送通道（同时用于评论回复提醒与 Newsletter 邮件订阅）
+                </span>
               </label>
               <div className="admin-grid-2">
                 <div className="admin-field">
@@ -541,31 +600,138 @@ export function CommentsAdminClient({
                   <select
                     className="admin-select"
                     value={emailProvider}
-                    onChange={(e) =>
-                      setEmailProvider(e.target.value as "resend" | "webhook")
-                    }
+                    onChange={(e) => {
+                      setEmailProvider(e.target.value as EmailProvider);
+                      setMailDirty(true);
+                    }}
                   >
-                    <option value="resend">Resend API（推荐）</option>
+                    <option value="resend">Resend API</option>
+                    <option value="smtp">SMTP（Oracle OCI / 通用邮局）</option>
                     <option value="webhook">自定义邮件网关 Webhook</option>
                   </select>
                 </div>
-                <div className="admin-field">
-                  <label className="admin-label">API Key / Bearer Token</label>
-                  <input
-                    type="password"
-                    className="admin-input"
-                    value={emailApiKey}
-                    onChange={(e) => setEmailApiKey(e.target.value)}
-                    placeholder="留空保持现有密钥"
-                  />
-                </div>
+
+                {emailProvider === "smtp" ? (
+                  <>
+                    <div className="admin-field">
+                      <label className="admin-label">SMTP 主机</label>
+                      <input
+                        className="admin-input"
+                        value={smtpHost}
+                        onChange={(e) => {
+                          setSmtpHost(e.target.value);
+                          setMailDirty(true);
+                        }}
+                        placeholder="smtp.email.ap-tokyo-1.oci.oraclecloud.com"
+                      />
+                    </div>
+                    <div className="admin-field">
+                      <label className="admin-label">加密方式</label>
+                      <select
+                        className="admin-select"
+                        value={smtpSecurity}
+                        onChange={(e) =>
+                          onSmtpSecurityChange(e.target.value as SmtpSecurityMode)
+                        }
+                      >
+                        <option value="starttls">
+                          STARTTLS（端口 587，Oracle OCI 推荐）
+                        </option>
+                        <option value="tls">SSL/TLS（端口 465）</option>
+                        <option value="none">无加密（仅限内网中继）</option>
+                      </select>
+                    </div>
+                    <div className="admin-field">
+                      <label className="admin-label">SMTP 端口</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        className="admin-input"
+                        value={smtpPort}
+                        onChange={(e) => {
+                          setSmtpPort(e.target.value);
+                          setMailDirty(true);
+                        }}
+                        placeholder="587"
+                      />
+                    </div>
+                    <div className="admin-field">
+                      <label className="admin-label">SMTP 用户名</label>
+                      <input
+                        className="admin-input"
+                        value={smtpUser}
+                        onChange={(e) => {
+                          setSmtpUser(e.target.value);
+                          setMailDirty(true);
+                        }}
+                        placeholder="ocid1.user.oc1..xxxx 或邮局账号"
+                      />
+                    </div>
+                    <div className="admin-field">
+                      <label className="admin-label">SMTP 密码</label>
+                      <input
+                        type="password"
+                        className="admin-input"
+                        value={emailApiKey}
+                        onChange={(e) => {
+                          setEmailApiKey(e.target.value);
+                          setMailDirty(true);
+                        }}
+                        placeholder={
+                          emailApiKeyConfigured
+                            ? "已加密保存，留空保持不变"
+                            : "填入 OCI SMTP Password"
+                        }
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="admin-field">
+                      <label className="admin-label">API Key / Bearer Token</label>
+                      <input
+                        type="password"
+                        className="admin-input"
+                        value={emailApiKey}
+                        onChange={(e) => {
+                          setEmailApiKey(e.target.value);
+                          setMailDirty(true);
+                        }}
+                        placeholder={
+                          emailApiKeyConfigured
+                            ? "已加密保存，留空保持不变"
+                            : "填入 API Key / Bearer Token"
+                        }
+                      />
+                    </div>
+                    {emailProvider === "webhook" ? (
+                      <div className="admin-field">
+                        <label className="admin-label">自定义 Webhook URL</label>
+                        <input
+                          className="admin-input"
+                          value={emailEndpoint}
+                          onChange={(e) => {
+                            setEmailEndpoint(e.target.value);
+                            setMailDirty(true);
+                          }}
+                          placeholder="https://mail-relay.example.com/send"
+                        />
+                      </div>
+                    ) : null}
+                  </>
+                )}
+
                 <div className="admin-field">
                   <label className="admin-label">发件人邮箱</label>
                   <input
                     className="admin-input"
                     value={emailFrom}
-                    onChange={(e) => setEmailFrom(e.target.value)}
-                    placeholder="noreply@example.com"
+                    onChange={(e) => {
+                      setEmailFrom(e.target.value);
+                      setMailDirty(true);
+                    }}
+                    placeholder="noreply@yourdomain.com"
                   />
                 </div>
                 <div className="admin-field">
@@ -573,7 +739,10 @@ export function CommentsAdminClient({
                   <input
                     className="admin-input"
                     value={emailFromName}
-                    onChange={(e) => setEmailFromName(e.target.value)}
+                    onChange={(e) => {
+                      setEmailFromName(e.target.value);
+                      setMailDirty(true);
+                    }}
                     placeholder="Folio 书房"
                   />
                 </div>
@@ -582,22 +751,23 @@ export function CommentsAdminClient({
                   <input
                     className="admin-input"
                     value={emailReplyTo}
-                    onChange={(e) => setEmailReplyTo(e.target.value)}
-                    placeholder="owner@example.com"
+                    onChange={(e) => {
+                      setEmailReplyTo(e.target.value);
+                      setMailDirty(true);
+                    }}
+                    placeholder="Cloudflare 路由收信邮箱，如 me@yourdomain.com"
                   />
                 </div>
-                {emailProvider === "webhook" ? (
-                  <div className="admin-field">
-                    <label className="admin-label">自定义 Webhook URL</label>
-                    <input
-                      className="admin-input"
-                      value={emailEndpoint}
-                      onChange={(e) => setEmailEndpoint(e.target.value)}
-                      placeholder="https://mail-relay.example.com/send"
-                    />
-                  </div>
-                ) : null}
               </div>
+
+              {emailProvider === "smtp" ? (
+                <p className="admin-help" style={{ marginTop: 8 }}>
+                  Oracle Cloud (OCI) Email Delivery 提示：请先在 OCI 控制台的{" "}
+                  <strong>Email Delivery → Approved Senders</strong> 添加上方发件人邮箱，
+                  用户名与密码取自用户设置中的 <strong>SMTP Credentials</strong>；
+                  搭配 Cloudflare Email Routing 收信时，将 Reply-To 设为 CF 转发邮箱即可。
+                </p>
+              ) : null}
             </div>
 
             <div className="admin-actions">
@@ -608,6 +778,54 @@ export function CommentsAdminClient({
               >
                 {savingAdvanced ? "保存中…" : "保存高级策略与邮件设置"}
               </button>
+            </div>
+
+            <div
+              style={{
+                borderTop: "1px dashed var(--admin-border)",
+                paddingTop: 12,
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "flex-end",
+                  gap: 8,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div className="admin-field" style={{ flex: "1 1 240px", margin: 0 }}>
+                  <label className="admin-label">发送测试邮件（验证已保存配置）</label>
+                  <input
+                    type="email"
+                    className="admin-input"
+                    value={testEmailTo}
+                    onChange={(e) => setTestEmailTo(e.target.value)}
+                    placeholder={emailReplyTo || "输入你的收件邮箱，如 you@example.com"}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="admin-btn"
+                  disabled={testingEmail || savingAdvanced || mailDirty}
+                  onClick={onSendTestEmail}
+                >
+                  <Send size={14} />
+                  <span>{testingEmail ? "发送中…" : "发送测试邮件"}</span>
+                </button>
+              </div>
+              {mailDirty ? (
+                <p className="admin-help" style={{ margin: 0 }}>
+                  检测到邮件配置有未保存修改，请先点击「保存高级策略与邮件设置」后再发送测试邮件。
+                </p>
+              ) : null}
+              <AdminNoticeBanner
+                notice={testNotice}
+                onDismiss={() => setTestNotice(null)}
+              />
             </div>
           </form>
         </section>

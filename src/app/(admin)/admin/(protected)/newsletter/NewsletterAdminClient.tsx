@@ -105,10 +105,10 @@ export function NewsletterAdminClient({
         <div>
           <h1 className="admin-title">邮件订阅 (Newsletter)</h1>
           <p className="admin-subtitle">
-            复用评论模块的 Resend / Webhook 邮件通道，支持双确认订阅、一键退订与文章推送
+            复用评论模块的 Resend / SMTP / Webhook 邮件通道，支持双确认订阅、一键退订与文章推送
           </p>
         </div>
-        <Link href="/admin/comments" className="admin-btn admin-btn-sm">
+        <Link href="/admin/comments?panel=mail" className="admin-btn admin-btn-sm">
           配置邮件发送通道 →
         </Link>
       </header>
@@ -116,7 +116,7 @@ export function NewsletterAdminClient({
       {!overview.mailConfigured ? (
         <div className="admin-banner admin-banner-error">
           <span>
-            尚未配置邮件发送通道。请前往「评论留言 → 高级设置」开启并填写 Resend API Key 或自定义邮件 Webhook。
+            尚未配置邮件发送通道。请前往「评论留言 → 高级设置」开启并填写 Resend API Key、SMTP（如 Oracle OCI）或自定义邮件 Webhook。
           </span>
         </div>
       ) : null}

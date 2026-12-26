@@ -68,7 +68,7 @@ export function createNewsletterService(db: AppDatabase) {
       const mailConfig = mailerStore.getRuntimeMailConfig();
       if (!mailConfig) {
         throw errors.badRequest(
-          "站点尚未配置邮件发送通道，请管理员先在「评论留言 → 高级设置」中配置 Resend 或邮件网关。",
+          "站点尚未配置邮件发送通道，请管理员先在「评论留言 → 高级设置」中配置 Resend、SMTP 或邮件网关。",
         );
       }
 

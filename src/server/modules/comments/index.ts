@@ -17,7 +17,9 @@ export {
   createCommentMailerStore,
   dispatchReplyEmail,
   notifyCommentReplyEmailAsync,
+  sendEmailWithDiagnostic,
   verifyUnsubscribeToken,
+  type RuntimeMailConfig,
 } from "./mailer";
 export { verifyTurnstileToken } from "./turnstile";
 export { createCommentsService } from "./service";

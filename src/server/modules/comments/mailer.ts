@@ -7,11 +7,19 @@ import { comment, commentEmailOptout, siteSetting } from "@/server/db/schema";
 import { getAuthSecret, getPublicSiteUrl } from "@/server/env";
 import { errors } from "@/server/http/errors";
 import { logError } from "@/server/http/logger";
-import { getSettingsService } from "@/server/modules/settings";
+import { createSettingsService } from "@/server/modules/settings/service";
 import type {
   CommentNotificationConfigView,
+  EmailProvider,
+  SmtpSecurityMode,
   UpdateCommentNotificationConfigInput,
 } from "./contracts";
+import {
+  extractBareEmail,
+  sendSmtpMail,
+  SmtpError,
+  validateSmtpHost,
+} from "./smtp-client";
 
 const MAILER_SETTINGS_KEY = "private.comments.mailer";
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
@@ -25,14 +33,39 @@ const mailerSecretBox = createSecretBox({
 
 interface StoredMailerConfig {
   emailEnabled: boolean;
-  emailProvider: "resend" | "webhook";
+  emailProvider: EmailProvider;
   emailEndpoint: string;
   emailApiKeyEnc: string;
   emailFrom: string;
   emailFromName: string;
   emailReplyTo: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecurity: SmtpSecurityMode;
+  smtpUser: string;
   turnstileSecretEnc: string;
 }
+
+export type RuntimeMailConfig =
+  | {
+      provider: "resend" | "webhook";
+      endpoint: string;
+      apiKey: string;
+      from: string;
+      replyTo?: string;
+    }
+  | {
+      provider: "smtp";
+      host: string;
+      port: number;
+      security: SmtpSecurityMode;
+      username: string;
+      password: string;
+      from: string;
+      fromAddress: string;
+      fromName: string;
+      replyTo?: string;
+    };
 
 export function hashNotificationEmail(email: string): string {
   return crypto
@@ -83,6 +116,22 @@ export function verifyUnsubscribeToken(token: string): string | null {
   return email;
 }
 
+function parseProvider(raw: unknown): EmailProvider {
+  if (raw === "webhook" || raw === "smtp") return raw;
+  return "resend";
+}
+
+function parseSmtpSecurity(raw: unknown): SmtpSecurityMode {
+  if (raw === "tls" || raw === "none") return raw;
+  return "starttls";
+}
+
+function parseSmtpPort(raw: unknown): number {
+  const n = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10);
+  if (Number.isInteger(n) && n >= 1 && n <= 65535) return n;
+  return 587;
+}
+
 function parseStoredMailer(raw: unknown): StoredMailerConfig {
   if (!raw || typeof raw !== "object") {
     return {
@@ -93,18 +142,26 @@ function parseStoredMailer(raw: unknown): StoredMailerConfig {
       emailFrom: "",
       emailFromName: "",
       emailReplyTo: "",
+      smtpHost: "",
+      smtpPort: 587,
+      smtpSecurity: "starttls",
+      smtpUser: "",
       turnstileSecretEnc: "",
     };
   }
   const o = raw as Record<string, unknown>;
   return {
     emailEnabled: Boolean(o.emailEnabled),
-    emailProvider: o.emailProvider === "webhook" ? "webhook" : "resend",
+    emailProvider: parseProvider(o.emailProvider),
     emailEndpoint: typeof o.emailEndpoint === "string" ? o.emailEndpoint : "",
     emailApiKeyEnc: typeof o.emailApiKeyEnc === "string" ? o.emailApiKeyEnc : "",
     emailFrom: typeof o.emailFrom === "string" ? o.emailFrom : "",
     emailFromName: typeof o.emailFromName === "string" ? o.emailFromName : "",
     emailReplyTo: typeof o.emailReplyTo === "string" ? o.emailReplyTo : "",
+    smtpHost: typeof o.smtpHost === "string" ? o.smtpHost : "",
+    smtpPort: parseSmtpPort(o.smtpPort),
+    smtpSecurity: parseSmtpSecurity(o.smtpSecurity),
+    smtpUser: typeof o.smtpUser === "string" ? o.smtpUser : "",
     turnstileSecretEnc:
       typeof o.turnstileSecretEnc === "string" ? o.turnstileSecretEnc : "",
   };
@@ -142,16 +199,26 @@ export function createCommentMailerStore(db: AppDatabase) {
   return {
     getView(): CommentNotificationConfigView {
       const stored = readStored();
+      const envSecret =
+        stored.emailProvider === "smtp"
+          ? process.env.SMTP_PASS?.trim()
+          : process.env.RESEND_API_KEY?.trim();
       return {
         emailEnabled: stored.emailEnabled,
         emailProvider: stored.emailProvider,
         emailEndpoint: stored.emailEndpoint,
-        emailApiKeyConfigured: Boolean(
-          stored.emailApiKeyEnc || process.env.RESEND_API_KEY?.trim(),
-        ),
+        emailApiKeyConfigured: Boolean(stored.emailApiKeyEnc || envSecret),
         emailFrom: stored.emailFrom || process.env.MAIL_FROM?.trim() || "",
         emailFromName: stored.emailFromName,
         emailReplyTo: stored.emailReplyTo,
+        smtpHost: stored.smtpHost || process.env.SMTP_HOST?.trim() || "",
+        smtpPort: stored.smtpHost
+          ? stored.smtpPort
+          : parseSmtpPort(process.env.SMTP_PORT),
+        smtpSecurity: stored.smtpHost
+          ? stored.smtpSecurity
+          : parseSmtpSecurity(process.env.SMTP_SECURITY),
+        smtpUser: stored.smtpUser || process.env.SMTP_USER?.trim() || "",
         turnstileSecretConfigured: Boolean(
           stored.turnstileSecretEnc || process.env.TURNSTILE_SECRET_KEY?.trim(),
         ),
@@ -174,6 +241,42 @@ export function createCommentMailerStore(db: AppDatabase) {
         }
       }
 
+      const nextSmtpHost =
+        input.smtpHost !== undefined ? input.smtpHost.trim() : prev.smtpHost;
+      const nextSmtpPort =
+        input.smtpPort !== undefined ? input.smtpPort : prev.smtpPort;
+      const nextSmtpSecurity =
+        input.smtpSecurity !== undefined ? input.smtpSecurity : prev.smtpSecurity;
+      const nextSmtpUser =
+        input.smtpUser !== undefined ? input.smtpUser.trim() : prev.smtpUser;
+
+      if (nextSmtpHost) {
+        try {
+          validateSmtpHost(nextSmtpHost);
+        } catch (err) {
+          throw errors.validation(
+            err instanceof Error ? err.message : "SMTP 主机格式无效",
+          );
+        }
+      }
+      if (/[\r\n\0]/.test(nextSmtpUser)) {
+        throw errors.validation("SMTP 用户名包含非法字符");
+      }
+      if (input.emailFrom.trim()) {
+        try {
+          extractBareEmail(input.emailFrom);
+        } catch {
+          throw errors.validation("发件人邮箱格式无效");
+        }
+      }
+      if (input.emailReplyTo.trim()) {
+        try {
+          extractBareEmail(input.emailReplyTo);
+        } catch {
+          throw errors.validation("Reply-To 邮箱格式无效");
+        }
+      }
+
       const emailApiKeyEnc = input.emailApiKey?.trim()
         ? mailerSecretBox.encrypt(input.emailApiKey.trim())
         : prev.emailApiKeyEnc;
@@ -191,6 +294,10 @@ export function createCommentMailerStore(db: AppDatabase) {
         emailFrom: input.emailFrom.trim(),
         emailFromName: input.emailFromName.trim(),
         emailReplyTo: input.emailReplyTo.trim(),
+        smtpHost: nextSmtpHost,
+        smtpPort: parseSmtpPort(nextSmtpPort),
+        smtpSecurity: parseSmtpSecurity(nextSmtpSecurity),
+        smtpUser: nextSmtpUser,
         turnstileSecretEnc,
       });
       return this.getView();
@@ -208,15 +315,62 @@ export function createCommentMailerStore(db: AppDatabase) {
       return process.env.TURNSTILE_SECRET_KEY?.trim() || null;
     },
 
-    getRuntimeMailConfig(): {
-      provider: "resend" | "webhook";
-      endpoint: string;
-      apiKey: string;
-      from: string;
-      replyTo?: string;
-    } | null {
+    getRuntimeMailConfig(): RuntimeMailConfig | null {
       const stored = readStored();
       if (!stored.emailEnabled) return null;
+
+      const fromEmail = stored.emailFrom || process.env.MAIL_FROM?.trim() || "";
+      if (!fromEmail) return null;
+
+      const cleanFromName = stored.emailFromName
+        .replace(/[\r\n<>"]/g, " ")
+        .trim();
+      const from = cleanFromName
+        ? `${cleanFromName} <${fromEmail}>`
+        : fromEmail;
+
+      if (stored.emailProvider === "smtp") {
+        const host = stored.smtpHost || process.env.SMTP_HOST?.trim() || "";
+        if (!host) return null;
+        const port = stored.smtpHost
+          ? stored.smtpPort
+          : parseSmtpPort(process.env.SMTP_PORT);
+        const security = stored.smtpHost
+          ? stored.smtpSecurity
+          : parseSmtpSecurity(process.env.SMTP_SECURITY);
+        const username = stored.smtpUser || process.env.SMTP_USER?.trim() || "";
+        let password = "";
+        if (stored.emailApiKeyEnc) {
+          try {
+            password = mailerSecretBox.decrypt(stored.emailApiKeyEnc);
+          } catch {
+            return null;
+          }
+        } else {
+          password = process.env.SMTP_PASS?.trim() || "";
+        }
+        // Require credentials unless explicitly configured for unauthenticated LAN relay
+        if (security !== "none" && (!username || !password)) {
+          return null;
+        }
+        if ((username && !password) || (!username && password)) {
+          return null;
+        }
+
+        return {
+          provider: "smtp",
+          host,
+          port,
+          security,
+          username,
+          password,
+          from,
+          fromAddress: fromEmail,
+          fromName: cleanFromName,
+          replyTo: stored.emailReplyTo || undefined,
+        };
+      }
+
       let apiKey = "";
       if (stored.emailApiKeyEnc) {
         try {
@@ -227,21 +381,13 @@ export function createCommentMailerStore(db: AppDatabase) {
       } else {
         apiKey = process.env.RESEND_API_KEY?.trim() || "";
       }
-      const fromEmail = stored.emailFrom || process.env.MAIL_FROM?.trim() || "";
-      if (!apiKey || !fromEmail) return null;
+      if (!apiKey) return null;
 
       const endpoint =
         stored.emailProvider === "webhook"
           ? stored.emailEndpoint
           : stored.emailEndpoint || RESEND_ENDPOINT;
       if (!endpoint) return null;
-
-      const cleanFromName = stored.emailFromName
-        .replace(/[\r\n<>"]/g, " ")
-        .trim();
-      const from = cleanFromName
-        ? `${cleanFromName} <${fromEmail}>`
-        : fromEmail;
 
       return {
         provider: stored.emailProvider,
@@ -272,22 +418,44 @@ export function createCommentMailerStore(db: AppDatabase) {
   };
 }
 
-export async function dispatchReplyEmail(
+export async function sendEmailWithDiagnostic(
   mail: {
     to: string;
     subject: string;
     html: string;
     text: string;
   },
-  config: {
-    provider: "resend" | "webhook";
-    endpoint: string;
-    apiKey: string;
-    from: string;
-    replyTo?: string;
-  },
+  config: RuntimeMailConfig,
   fetcher: typeof fetch = fetch,
-): Promise<boolean> {
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (config.provider === "smtp") {
+    try {
+      await sendSmtpMail({
+        host: config.host,
+        port: config.port,
+        security: config.security,
+        username: config.username,
+        password: config.password,
+        fromAddress: config.fromAddress,
+        fromName: config.fromName,
+        to: mail.to,
+        replyTo: config.replyTo,
+        subject: mail.subject,
+        html: mail.html,
+        text: mail.text,
+      });
+      return { ok: true };
+    } catch (err) {
+      const msg =
+        err instanceof SmtpError
+          ? err.message
+          : err instanceof Error
+            ? `SMTP 发信异常：${err.message}`
+            : "SMTP 发信失败";
+      return { ok: false, error: msg };
+    }
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(new Error("Reply email request timed out")),
@@ -323,11 +491,46 @@ export async function dispatchReplyEmail(
       redirect: "error",
       signal: controller.signal,
     });
-    await res.body?.cancel().catch(() => {});
-    return res.ok;
+    if (res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return { ok: true };
+    }
+    const errBody = await res
+      .text()
+      .then((t) => t.slice(0, 240))
+      .catch(() => "");
+    return {
+      ok: false,
+      error: `邮件接口返回 HTTP ${res.status}${errBody ? `：${errBody}` : ""}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? `邮件接口请求失败：${err.message}` : "邮件接口请求失败",
+    };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function dispatchReplyEmail(
+  mail: {
+    to: string;
+    subject: string;
+    html: string;
+    text: string;
+  },
+  config: RuntimeMailConfig,
+  fetcher: typeof fetch = fetch,
+): Promise<boolean> {
+  const result = await sendEmailWithDiagnostic(mail, config, fetcher);
+  if (!result.ok) {
+    logError("Failed to dispatch email", result.error, {
+      provider: config.provider,
+    });
+    return false;
+  }
+  return true;
 }
 
 export function notifyCommentReplyEmailAsync(
@@ -368,7 +571,7 @@ export function notifyCommentReplyEmailAsync(
 
       const { getCommentsService } = await import("./index");
       const siteUrl = getPublicSiteUrl();
-      const siteTitle = getSettingsService().getPublic().title || "Folio";
+      const siteTitle = createSettingsService(db).getPublic().title || "Folio";
       const payload = getCommentsService().buildNotificationPayload(
         replyRow.id,
         siteUrl,

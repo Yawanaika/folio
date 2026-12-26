@@ -95,31 +95,49 @@ export const commentModerationSettingsSchema = z.object({
   turnstileSiteKey: z.string().trim().max(200).default(""),
 });
 
+export type EmailProvider = "resend" | "webhook" | "smtp";
+export type SmtpSecurityMode = "starttls" | "tls" | "none";
+
 export const updateCommentNotificationConfigInput = z.object({
   emailEnabled: z.boolean().default(false),
-  emailProvider: z.enum(["resend", "webhook"]).default("resend"),
+  emailProvider: z.enum(["resend", "webhook", "smtp"]).default("resend"),
   emailEndpoint: z.string().trim().max(400).default(""),
   emailApiKey: z.string().trim().max(256).optional(),
   emailFrom: z.string().trim().max(160).default(""),
   emailFromName: z.string().trim().max(80).default(""),
   emailReplyTo: z.string().trim().max(160).default(""),
+  smtpHost: z.string().trim().max(253).optional(),
+  smtpPort: z.coerce.number().int().min(1).max(65535).optional(),
+  smtpSecurity: z.enum(["starttls", "tls", "none"]).optional(),
+  smtpUser: z.string().trim().max(256).optional(),
   turnstileSecretKey: z.string().trim().max(256).optional(),
   clearTurnstileSecret: z.boolean().optional(),
+});
+
+export const testCommentNotificationEmailInput = z.object({
+  to: z.email("请输入有效的测试收件邮箱").max(160),
 });
 
 export type BatchCommentActionInput = z.infer<typeof batchCommentActionInput>;
 export type UpdateCommentNotificationConfigInput = z.infer<
   typeof updateCommentNotificationConfigInput
 >;
+export type TestCommentNotificationEmailInput = z.infer<
+  typeof testCommentNotificationEmailInput
+>;
 
 export interface CommentNotificationConfigView {
   emailEnabled: boolean;
-  emailProvider: "resend" | "webhook";
+  emailProvider: EmailProvider;
   emailEndpoint: string;
   emailApiKeyConfigured: boolean;
   emailFrom: string;
   emailFromName: string;
   emailReplyTo: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecurity: SmtpSecurityMode;
+  smtpUser: string;
   turnstileSecretConfigured: boolean;
 }
 
