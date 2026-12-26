@@ -188,6 +188,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
           INNER JOIN "post" AS p ON p."id" = "post_search"."rowid"
           WHERE "post_search" MATCH ?
             AND p."status" = 'published'
+            AND p."visibility" = 'public'
             ${kindClause}
           ORDER BY bm25("post_search", 10.0, 5.0, 1.0) ASC, p."published_at" DESC
           LIMIT ?
@@ -223,6 +224,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
         p."published_at"
       FROM "post" AS p
       WHERE p."status" = 'published'
+        AND p."visibility" = 'public'
         ${kindClause}
         AND ${tokenClauses.join(" AND ")}
       ORDER BY
@@ -362,7 +364,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
         .prepare(
           `SELECT m."id", m."content", m."created_at"
            FROM "memo" AS m
-           WHERE m."is_public" = 1 AND ${clauses.join(" AND ")}
+           WHERE m."is_public" = 1 AND m."visibility" = 'public' AND ${clauses.join(" AND ")}
            ORDER BY m."is_pinned" DESC, m."created_at" DESC
            LIMIT ?`,
         )

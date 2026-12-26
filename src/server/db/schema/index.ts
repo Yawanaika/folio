@@ -15,3 +15,8 @@ export * from "./github-user";
 export * from "./oauth-account";
 export * from "./comment";
 export * from "./anime";
+export * from "./series";
+export * from "./book";
+export * from "./newsletter";
+export * from "./redirect";
+export * from "./webauthn";

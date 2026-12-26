@@ -401,23 +401,216 @@ function rehypeCallouts() {
 }
 
 /**
- * Adds `target="_blank" rel="noopener noreferrer"` to external `http(s)://` links.
+ * Adds `target="_blank" rel="noopener noreferrer"` to external `http(s)://` links,
+ * and marks internal `/posts/<slug>` & `/notes/<slug>` links with `data-wiki-slug`
+ * so the reader can display hover preview cards.
  */
 function rehypeExternalLinks() {
+  const internalPostPattern = /^\/(?:posts|notes)\/([a-z0-9][a-z0-9-]*)$/i;
   return (tree: HastNode) => {
     const walk = (node: HastNode) => {
       if (
         node.type === "element" &&
         node.tagName === "a" &&
-        typeof node.properties?.href === "string" &&
-        /^https?:\/\//i.test(node.properties.href)
+        typeof node.properties?.href === "string"
       ) {
-        node.properties.target = "_blank";
-        node.properties.rel = "noopener noreferrer";
+        const href = node.properties.href;
+        if (/^https?:\/\//i.test(href)) {
+          node.properties.target = "_blank";
+          node.properties.rel = "noopener noreferrer";
+        } else {
+          const m = internalPostPattern.exec(href);
+          if (m?.[1]) {
+            node.properties["data-wiki-slug"] = m[1].toLowerCase();
+            const existingClass = Array.isArray(node.properties.className)
+              ? (node.properties.className as string[])
+              : typeof node.properties.className === "string"
+                ? [node.properties.className]
+                : [];
+            if (!existingClass.includes("prose-wiki-link")) {
+              node.properties.className = [...existingClass, "prose-wiki-link"];
+            }
+          }
+        }
       }
       node.children?.forEach(walk);
     };
     walk(tree);
+  };
+}
+
+function cloneHastNode(node: HastNode): HastNode {
+  return {
+    type: node.type,
+    tagName: node.tagName,
+    value: node.value,
+    properties: node.properties ? { ...node.properties } : undefined,
+    children: node.children ? node.children.map(cloneHastNode) : undefined,
+  };
+}
+
+function stripFootnoteBackrefs(nodes: HastNode[]): HastNode[] {
+  const out: HastNode[] = [];
+  for (const child of nodes) {
+    if (
+      child.type === "element" &&
+      child.tagName === "a" &&
+      (child.properties?.dataFootnoteBackref !== undefined ||
+        child.properties?.["data-footnote-backref"] !== undefined ||
+        (Array.isArray(child.properties?.className) &&
+          (child.properties.className as string[]).includes(
+            "data-footnote-backref",
+          )))
+    ) {
+      continue;
+    }
+    const cloned: HastNode = {
+      ...child,
+      properties: child.properties ? { ...child.properties } : undefined,
+      children: child.children
+        ? stripFootnoteBackrefs(child.children)
+        : undefined,
+    };
+    out.push(cloned);
+  }
+  return out;
+}
+
+/**
+ * Enhances GFM footnotes into Tufte-style marginalia sidenotes after sanitization.
+ * On wide viewports CSS floats each `<aside class="prose-sidenote">` into the margin;
+ * on narrower viewports tapping the superscript toggles the inline note while
+ * retaining the fallback footnotes list at the end of the article.
+ */
+function rehypeTufteSidenotes() {
+  return (tree: HastNode) => {
+    const footnoteMap = new Map<string, HastNode[]>();
+    let footnotesSection: HastNode | null = null;
+
+    const findFootnotes = (node: HastNode) => {
+      if (
+        node.type === "element" &&
+        node.tagName === "section" &&
+        (node.properties?.dataFootnotes !== undefined ||
+          node.properties?.["data-footnotes"] !== undefined ||
+          (Array.isArray(node.properties?.className) &&
+            (node.properties.className as string[]).includes("footnotes")))
+      ) {
+        footnotesSection = node;
+        return;
+      }
+      node.children?.forEach(findFootnotes);
+    };
+    findFootnotes(tree);
+    if (!footnotesSection) return;
+
+    const section = footnotesSection as HastNode;
+    const normalizeFootnoteKey = (rawId: string) =>
+      rawId.replace(/^(?:user-content-)+/i, "");
+
+    const footnoteDomIdMap = new Map<string, string>();
+    const collectItems = (node: HastNode) => {
+      if (
+        node.type === "element" &&
+        node.tagName === "li" &&
+        typeof node.properties?.id === "string"
+      ) {
+        const cleaned = stripFootnoteBackrefs(node.children ?? []);
+        // Unwrap single-paragraph footnote for cleaner inline/margin flow
+        const bodyNodes =
+          cleaned.length === 1 &&
+          cleaned[0]?.type === "element" &&
+          cleaned[0]?.tagName === "p"
+            ? (cleaned[0].children ?? [])
+            : cleaned;
+        const normKey = normalizeFootnoteKey(node.properties.id);
+        footnoteMap.set(normKey, bodyNodes);
+        footnoteDomIdMap.set(normKey, node.properties.id);
+        return;
+      }
+      node.children?.forEach(collectItems);
+    };
+    collectItems(section);
+    if (footnoteMap.size === 0) return;
+
+    const existingCls = Array.isArray(section.properties?.className)
+      ? (section.properties.className as string[])
+      : typeof section.properties?.className === "string"
+        ? [section.properties.className]
+        : [];
+    section.properties = {
+      ...(section.properties ?? {}),
+      className: [...existingCls, "prose-footnotes-fallback"],
+    };
+
+    const injectSidenotes = (node: HastNode) => {
+      if (!node.children || node === section) return;
+      const nextChildren: HastNode[] = [];
+      for (const child of node.children) {
+        if (child.type === "element" && child.tagName === "sup" && child.children) {
+          const anchor = child.children.find(
+            (c) =>
+              c.type === "element" &&
+              c.tagName === "a" &&
+              typeof c.properties?.href === "string" &&
+              c.properties.href.startsWith("#"),
+          );
+          const rawTargetId = anchor
+            ? String(anchor.properties?.href ?? "").slice(1)
+            : "";
+          const normKey = rawTargetId ? normalizeFootnoteKey(rawTargetId) : "";
+          const noteNodes = normKey ? footnoteMap.get(normKey) : undefined;
+          if (anchor && noteNodes) {
+            const resolvedDomId = footnoteDomIdMap.get(normKey) ?? rawTargetId;
+            const label = collectText(anchor).trim() || "•";
+            anchor.properties = {
+              ...(anchor.properties ?? {}),
+              href: `#${resolvedDomId}`,
+              "data-sidenote-trigger": normKey,
+            };
+            nextChildren.push({
+              type: "element",
+              tagName: "span",
+              properties: {
+                className: ["prose-sidenote-wrap"],
+                "data-sidenote-id": normKey,
+              },
+              children: [
+                child,
+                {
+                  type: "element",
+                  tagName: "span",
+                  properties: {
+                    className: ["prose-sidenote"],
+                    role: "note",
+                    "data-sidenote-body": normKey,
+                  },
+                  children: [
+                    {
+                      type: "element",
+                      tagName: "span",
+                      properties: { className: ["prose-sidenote-num"] },
+                      children: [{ type: "text", value: label }],
+                    },
+                    {
+                      type: "element",
+                      tagName: "span",
+                      properties: { className: ["prose-sidenote-content"] },
+                      children: noteNodes.map(cloneHastNode),
+                    },
+                  ],
+                },
+              ],
+            });
+            continue;
+          }
+        }
+        injectSidenotes(child);
+        nextChildren.push(child);
+      }
+      node.children = nextChildren;
+    };
+    injectSidenotes(tree);
   };
 }
 
@@ -567,6 +760,7 @@ const parseAndSanitizeProcessor = unified()
   .use(rehypeSanitize)
   .use(rehypeCallouts)
   .use(rehypeExternalLinks)
+  .use(rehypeTufteSidenotes)
   .use(rehypeMathExpressions)
   .use(rehypeVideoEmbeds)
   .freeze();

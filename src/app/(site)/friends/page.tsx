@@ -6,7 +6,7 @@ import {
   loadSafePublicSettings,
   toAbsoluteSiteUrl,
 } from "@/server/modules/settings";
-import { hostnameOf } from "../_components/format";
+import { formatEditorialDate, hostnameOf } from "../_components/format";
 import { FriendExchangeCard } from "./FriendExchangeCard";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default function FriendsPage() {
-  const items = getFriendsService().listPublic();
+  const friendsService = getFriendsService();
+  const items = friendsService.listPublic();
+  const feedItems = friendsService.listPublicFeed(24);
   const settings = loadSafePublicSettings();
   const siteUrl = getPublicSiteUrl();
 
@@ -122,6 +124,52 @@ export default function FriendsPage() {
           ))}
         </div>
       )}
+
+      {feedItems.length > 0 ? (
+        <section className="friends-feed-section" aria-label="邻里近况">
+          <h2 className="section-heading">
+            <span>邻里近况 · 友链朋友圈</span>
+            <span className="section-more">最近 {feedItems.length} 篇</span>
+          </h2>
+          <ul className="friends-feed-list">
+            {feedItems.map((entry) => (
+              <li key={entry.id} className="friends-feed-item">
+                <a
+                  href={entry.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="friends-feed-link"
+                >
+                  <div className="friends-feed-head">
+                    <span className="friends-feed-author">
+                      {entry.friendAvatar ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={entry.friendAvatar}
+                          alt=""
+                          className="friends-feed-avatar"
+                          loading="lazy"
+                        />
+                      ) : null}
+                      <span>{entry.friendName}</span>
+                    </span>
+                    <time
+                      className="friends-feed-date"
+                      dateTime={entry.publishedAt}
+                    >
+                      {formatEditorialDate(entry.publishedAt)}
+                    </time>
+                  </div>
+                  <div className="friends-feed-title">{entry.title}</div>
+                  {entry.summary ? (
+                    <p className="friends-feed-summary">{entry.summary}</p>
+                  ) : null}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <FriendExchangeCard
         site={{

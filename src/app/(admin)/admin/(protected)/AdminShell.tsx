@@ -4,8 +4,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  ArrowRightLeft,
   ArrowUpRight,
   BarChart3,
+  BookMarked,
+  BookOpen,
   Bookmark,
   Camera,
   Clock3,
@@ -15,9 +18,11 @@ import {
   FolderTree,
   Gamepad2,
   Image as ImageIcon,
+  Inbox,
   LayoutDashboard,
   Link2,
   LogOut,
+  Mail,
   MessageSquare,
   Music,
   PenLine,
@@ -53,7 +58,9 @@ const NAV_GROUPS = [
     label: "内容创作",
     items: [
       { href: "/admin/posts", label: "内容管理", icon: FileText, exact: false },
+      { href: "/admin/series", label: "专栏连载", icon: BookOpen, exact: false },
       { href: "/admin/memos", label: "碎碎念", icon: Sparkles, exact: false },
+      { href: "/admin/capture", label: "快捷收集", icon: Inbox, exact: false },
       { href: "/admin/now", label: "此刻 Now", icon: Clock3, exact: false },
       { href: "/admin/taxonomy", label: "分类与标签", icon: FolderTree, exact: false },
       { href: "/admin/media", label: "媒体库", icon: ImageIcon, exact: false },
@@ -63,7 +70,9 @@ const NAV_GROUPS = [
     label: "互动与馆藏",
     items: [
       { href: "/admin/comments", label: "评论留言", icon: MessageSquare, exact: false },
+      { href: "/admin/newsletter", label: "邮件订阅", icon: Mail, exact: false },
       { href: "/admin/bookmarks", label: "书签收藏", icon: Bookmark, exact: false },
+      { href: "/admin/books", label: "书单笔记", icon: BookMarked, exact: false },
       { href: "/admin/albums", label: "照片墙", icon: Camera, exact: false },
       { href: "/admin/music", label: "音乐歌单", icon: Music, exact: false },
       { href: "/admin/games", label: "游戏藏馆", icon: Gamepad2, exact: false },
@@ -76,6 +85,7 @@ const NAV_GROUPS = [
   {
     label: "系统",
     items: [
+      { href: "/admin/redirects", label: "重定向短链", icon: ArrowRightLeft, exact: false },
       { href: "/admin/settings", label: "站点与图床", icon: Settings, exact: false },
       { href: "/admin/audit", label: "审计日志", icon: ScrollText, exact: false },
     ],

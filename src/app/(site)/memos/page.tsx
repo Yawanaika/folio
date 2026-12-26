@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { getServerContentAccessContext } from "@/server/auth/content-unlock";
 import { getMemosService } from "@/server/modules/memos";
 import {
   buildPageMetadata,
@@ -33,11 +34,17 @@ export default async function MemosPage({
   const page = parsePageParam(sp.page);
 
   const settings = loadSafePublicSettings();
-  const initialData = getMemosService().listPublic({
+  const memosService = getMemosService();
+  const rawList = memosService.listPublic({
     tag: activeTag || undefined,
     page,
     size: 20,
   });
+  const accessCtx = await getServerContentAccessContext();
+  const initialData = {
+    ...rawList,
+    items: memosService.maskLockedItems(rawList.items, accessCtx),
+  };
 
   return (
     <div className="sheet-enter">

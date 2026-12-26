@@ -1,4 +1,7 @@
 import { z } from "zod";
+import type { ContentVisibility } from "@/server/db/schema";
+
+const memoVisibilitySchema = z.enum(["public", "password", "auth"]);
 
 const imageUrlSchema = z
   .string()
@@ -18,6 +21,9 @@ export const createMemoInput = z.object({
   mood: z.string().trim().max(40).default(""),
   isPinned: z.boolean().default(false),
   isPublic: z.boolean().default(true),
+  visibility: memoVisibilitySchema.optional(),
+  accessPassword: z.string().trim().max(128).optional(),
+  accessHint: z.string().trim().max(200).optional(),
 });
 
 export const updateMemoInput = z
@@ -28,6 +34,10 @@ export const updateMemoInput = z
     mood: z.string().trim().max(40).optional(),
     isPinned: z.boolean().optional(),
     isPublic: z.boolean().optional(),
+    visibility: memoVisibilitySchema.optional(),
+    accessPassword: z.string().trim().max(128).optional(),
+    clearAccessPassword: z.boolean().optional(),
+    accessHint: z.string().trim().max(200).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, {
     message: "至少提供一个修改字段",
@@ -45,6 +55,10 @@ export interface MemoDto {
   mood: string;
   isPinned: boolean;
   isPublic: boolean;
+  visibility?: ContentVisibility;
+  accessHint?: string;
+  hasPassword?: boolean;
+  locked?: boolean;
   likes: number;
   commentCount: number;
   createdAt: string;

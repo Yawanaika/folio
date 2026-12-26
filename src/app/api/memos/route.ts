@@ -1,3 +1,4 @@
+import { getRequestContentAccessContext } from "@/server/auth/content-unlock";
 import { handle } from "@/server/http/handler";
 import { buildVisitorKey } from "@/server/http/ip";
 import { getMemosService } from "@/server/modules/memos";
@@ -25,7 +26,13 @@ export async function GET(request: Request) {
       const tag = url.searchParams.get("tag")?.trim() || undefined;
       const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
       const size = Math.min(50, Math.max(1, Number(url.searchParams.get("size")) || 20));
-      const result = getMemosService().listPublic({ tag, page, size });
+      const memosService = getMemosService();
+      const raw = memosService.listPublic({ tag, page, size });
+      const accessCtx = await getRequestContentAccessContext(request);
+      const result = {
+        ...raw,
+        items: memosService.maskLockedItems(raw.items, accessCtx),
+      };
       const likedIds = getReactionsService().getMemoLikedIds(
         result.items.map((m) => m.id),
         visitorKey,

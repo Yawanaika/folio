@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { getPostsService } from "@/server/modules/posts";
+import { getSeriesService } from "@/server/modules/series";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
 import { PostEditorClient } from "../PostEditorClient";
 
@@ -26,6 +27,7 @@ export default async function EditAdminPostPage({
 
   const draft = postsService.getDraft(id);
   const categories = getTaxonomyService().listCategories();
+  const seriesList = getSeriesService().listAdmin();
 
   return (
     <PostEditorClient
@@ -34,6 +36,7 @@ export default async function EditAdminPostPage({
       initialPost={post}
       initialDraft={draft}
       categories={categories}
+      seriesList={seriesList}
     />
   );
 }

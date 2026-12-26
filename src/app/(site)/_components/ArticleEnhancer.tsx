@@ -9,8 +9,18 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { TocEntry } from "@/server/markdown";
+import type { PostHoverPreviewDto } from "@/server/modules/posts/graph";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { maturityText } from "./format";
 import { useProseBlurEnhancer } from "./ProseBlurEnhancer";
+
+const previewCache = new Map<string, PostHoverPreviewDto | null>();
+
+interface WikiPopoverState {
+  preview: PostHoverPreviewDto;
+  left: number;
+  top: number;
+}
 
 const emptySubscribe = () => () => {};
 function useIsClient(): boolean {
@@ -43,6 +53,7 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
   const [showBackTop, setShowBackTop] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
+  const [wikiPopover, setWikiPopover] = useState<WikiPopoverState | null>(null);
 
   useProseBlurEnhancer(containerId);
 
@@ -185,7 +196,7 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
   useEffect(() => {
     const articleEl = document.getElementById(containerId);
     const proseEl = articleEl?.querySelector<HTMLElement>(".prose");
-    if (!proseEl) return;
+    if (!articleEl || !proseEl) return;
 
     const cleanups: Array<() => void> = [];
 
@@ -341,6 +352,116 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
       });
     });
 
+    // 4. Tufte sidenote tap-to-toggle on narrow viewports
+    const sidenoteTriggers = proseEl.querySelectorAll<HTMLAnchorElement>(
+      "a[data-sidenote-trigger]",
+    );
+    sidenoteTriggers.forEach((trigger) => {
+      const onTriggerClick = (event: MouseEvent) => {
+        if (window.innerWidth >= 1320) return;
+        const wrap = trigger.closest<HTMLElement>(".prose-sidenote-wrap");
+        if (!wrap) return;
+        event.preventDefault();
+        wrap.classList.toggle("is-open");
+      };
+      trigger.addEventListener("click", onTriggerClick);
+      cleanups.push(() => trigger.removeEventListener("click", onTriggerClick));
+    });
+
+    // 5. Wiki-link hover preview card (delegated on article prose & backlinks)
+    let hoverTimer: number | null = null;
+    let hideTimer: number | null = null;
+    let activeSlug = "";
+    const internalLinkRegex = /^\/(?:posts|notes)\/([a-z0-9][a-z0-9-]*)$/i;
+
+    const resolveAnchorSlug = (target: EventTarget | null): {
+      anchor: HTMLAnchorElement;
+      slug: string;
+    } | null => {
+      if (!(target instanceof HTMLElement)) return null;
+      const anchor = target.closest<HTMLAnchorElement>(
+        "a[data-wiki-slug], .backlinks-list a",
+      );
+      if (!anchor) return null;
+      const attrSlug = anchor.dataset.wikiSlug?.trim().toLowerCase();
+      if (attrSlug) return { anchor, slug: attrSlug };
+      const href = anchor.getAttribute("href") ?? "";
+      const match = internalLinkRegex.exec(href);
+      return match?.[1] ? { anchor, slug: match[1].toLowerCase() } : null;
+    };
+
+    const showPopoverFor = (anchor: HTMLAnchorElement, preview: PostHoverPreviewDto) => {
+      const rect = anchor.getBoundingClientRect();
+      const cardWidth = 310;
+      const left = Math.max(
+        12,
+        Math.min(window.innerWidth - cardWidth - 12, rect.left),
+      );
+      const preferAbove = rect.bottom + 180 > window.innerHeight && rect.top > 180;
+      const top = preferAbove ? Math.max(12, rect.top - 156) : rect.bottom + 8;
+      setWikiPopover({ preview, left, top });
+    };
+
+    const onEnter = (event: Event) => {
+      const resolved = resolveAnchorSlug(event.target);
+      if (!resolved) return;
+      if (hideTimer) {
+        window.clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      if (hoverTimer) window.clearTimeout(hoverTimer);
+      const { anchor, slug } = resolved;
+      activeSlug = slug;
+      hoverTimer = window.setTimeout(() => {
+        hoverTimer = null;
+        if (previewCache.has(slug)) {
+          const cached = previewCache.get(slug);
+          if (cached && activeSlug === slug) {
+            showPopoverFor(anchor, cached);
+          }
+          return;
+        }
+        void fetch(`/api/posts/preview/${encodeURIComponent(slug)}`)
+          .then((res) => (res.ok ? (res.json() as Promise<PostHoverPreviewDto>) : null))
+          .then((data) => {
+            previewCache.set(slug, data);
+            if (data && activeSlug === slug) {
+              showPopoverFor(anchor, data);
+            }
+          })
+          .catch(() => {});
+      }, 170);
+    };
+
+    const onLeave = (event: Event) => {
+      const resolved = resolveAnchorSlug(event.target);
+      if (!resolved) return;
+      if (hoverTimer) {
+        window.clearTimeout(hoverTimer);
+        hoverTimer = null;
+      }
+      activeSlug = "";
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        hideTimer = null;
+        setWikiPopover(null);
+      }, 140);
+    };
+
+    articleEl.addEventListener("mouseover", onEnter);
+    articleEl.addEventListener("mouseout", onLeave);
+    articleEl.addEventListener("focusin", onEnter);
+    articleEl.addEventListener("focusout", onLeave);
+    cleanups.push(() => {
+      if (hoverTimer) window.clearTimeout(hoverTimer);
+      if (hideTimer) window.clearTimeout(hideTimer);
+      articleEl.removeEventListener("mouseover", onEnter);
+      articleEl.removeEventListener("mouseout", onLeave);
+      articleEl.removeEventListener("focusin", onEnter);
+      articleEl.removeEventListener("focusout", onLeave);
+      setWikiPopover(null);
+    });
+
     return () => {
       for (const fn of cleanups) {
         fn();
@@ -413,6 +534,54 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
         )
       : null;
 
+  const wikiPopoverPortal =
+    portalTarget && wikiPopover
+      ? createPortal(
+          <div
+            className="wiki-hover-card"
+            role="tooltip"
+            style={{
+              left: `${wikiPopover.left}px`,
+              top: `${wikiPopover.top}px`,
+            }}
+          >
+            <div className="wiki-hover-kicker">
+              <span>{wikiPopover.preview.kind === "note" ? "NOTE" : "ESSAY"}</span>
+              {wikiPopover.preview.maturity ? (
+                <>
+                  <span aria-hidden="true">/</span>
+                  <span className={`maturity-label maturity-${wikiPopover.preview.maturity}`}>
+                    <span className="maturity-dot" aria-hidden="true" />
+                    <span>{maturityText(wikiPopover.preview.maturity)}</span>
+                  </span>
+                </>
+              ) : null}
+              {wikiPopover.preview.categoryName ? (
+                <>
+                  <span aria-hidden="true">/</span>
+                  <span>{wikiPopover.preview.categoryName}</span>
+                </>
+              ) : null}
+            </div>
+            <div className="wiki-hover-title">{wikiPopover.preview.title}</div>
+            {wikiPopover.preview.locked ? (
+              <p className="wiki-hover-excerpt">
+                此篇内容已设置访问权限，点击进入验证后阅读。
+              </p>
+            ) : wikiPopover.preview.excerpt ? (
+              <p className="wiki-hover-excerpt">{wikiPopover.preview.excerpt}</p>
+            ) : null}
+            {!wikiPopover.preview.locked && wikiPopover.preview.wordCount > 0 ? (
+              <div className="wiki-hover-meta">
+                {wikiPopover.preview.wordCount.toLocaleString("zh-CN")} 字 · 约{" "}
+                {wikiPopover.preview.readingTime} 分钟
+              </div>
+            ) : null}
+          </div>,
+          portalTarget,
+        )
+      : null;
+
   const readingToolButtons = (
     <>
       <button
@@ -440,6 +609,7 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
     <>
       {progressPortal}
       {lightboxPortal}
+      {wikiPopoverPortal}
 
       {hasToc ? (
         <aside className="toc-aside" aria-label="文章目录与伴读工具">

@@ -6,6 +6,7 @@ import {
   getActivityHeatmapStartDate,
 } from "@/lib/activity-heatmap";
 import { isVideoMedia, stripVideoHintHash } from "@/lib/media-type";
+import { getServerContentAccessContext } from "@/server/auth/content-unlock";
 import { getAlbumsService } from "@/server/modules/albums";
 import { getGamesService } from "@/server/modules/games";
 import {
@@ -188,8 +189,11 @@ export default async function HomePage() {
     size: 5,
     includeTags: false,
   });
+  const accessCtx = await getServerContentAccessContext();
   const recentPosts = recentPostsRes.items;
-  const recentMemos = recentMemosRes.items;
+  const recentMemos = memosService
+    .maskLockedItems(recentMemosRes.items, accessCtx)
+    .filter((m) => !m.locked);
   const projectCount = getProjectsService().countPublic();
   const categories = taxonomyService
     .listCategories()

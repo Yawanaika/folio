@@ -1,7 +1,9 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { getRequestNowConfig } from "@/server/loaders";
 import { renderMarkdownCached } from "@/server/markdown";
 import { getAnimeService } from "@/server/modules/anime";
+import { getBooksService } from "@/server/modules/books";
 import {
   buildPageMetadata,
   loadSafePublicSettings,
@@ -27,6 +29,7 @@ export default async function NowPage() {
   const watchingAnime = getAnimeService().getNowWatchingSnippet({
     allowSync: true,
   });
+  const readingBooks = getBooksService().listReadingForNow(4);
   const settings = loadSafePublicSettings();
   const html = nowData.markdown.trim()
     ? await renderMarkdownCached(
@@ -119,6 +122,34 @@ export default async function NowPage() {
             </section>
           ))}
         </div>
+      ) : null}
+
+      {readingBooks.length > 0 ? (
+        <section className="now-books-section" aria-label="近期在读">
+          <div className="section-heading">
+            <span>案头在读</span>
+            <Link href="/books" className="section-more">
+              全部书单 →
+            </Link>
+          </div>
+          <div className="now-books-grid">
+            {readingBooks.map((item) => (
+              <div key={item.id} className="now-book-pill">
+                <div className="now-book-title">
+                  {item.noteHref ? (
+                    <Link href={item.noteHref}>{item.title}</Link>
+                  ) : (
+                    item.title
+                  )}
+                </div>
+                <div className="now-book-sub">
+                  {[item.author, item.progress].filter(Boolean).join(" · ") ||
+                    "正在阅读"}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       ) : null}
 
       <NowAnimeWatchingSection snippet={watchingAnime} />

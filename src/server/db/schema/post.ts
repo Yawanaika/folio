@@ -6,11 +6,13 @@ import {
   text,
 } from "drizzle-orm/sqlite-core";
 import { booleanColumn, createdAt, updatedAt } from "./columns";
+import { series } from "./series";
 import { category, tag } from "./taxonomy";
 
 export type PostKind = "post" | "note" | "page";
 export type PostMaturity = "seedling" | "budding" | "evergreen";
 export type PostStatus = "draft" | "scheduled" | "published" | "archived";
+export type ContentVisibility = "public" | "password" | "auth";
 
 export interface PostSnapshotRecord {
   kind: PostKind;
@@ -21,8 +23,12 @@ export interface PostSnapshotRecord {
   content: string;
   cover: string;
   categoryId: number | null;
+  seriesId?: number | null;
+  seriesOrder?: number;
   tags: string[];
   status: PostStatus;
+  visibility?: ContentVisibility;
+  accessHint?: string;
   isPinned: boolean;
   publishedAt: string | null;
   scheduledAt: string | null;
@@ -42,7 +48,17 @@ export const post = sqliteTable(
     categoryId: integer("category_id").references(() => category.id, {
       onDelete: "set null",
     }),
+    seriesId: integer("series_id").references(() => series.id, {
+      onDelete: "set null",
+    }),
+    seriesOrder: integer("series_order").notNull().default(0),
     status: text("status").$type<PostStatus>().notNull().default("draft"),
+    visibility: text("visibility")
+      .$type<ContentVisibility>()
+      .notNull()
+      .default("public"),
+    accessPasswordHash: text("access_password_hash").notNull().default(""),
+    accessHint: text("access_hint").notNull().default(""),
     isPinned: booleanColumn("is_pinned", false),
     views: integer("views").notNull().default(0),
     likes: integer("likes").notNull().default(0),
@@ -75,6 +91,12 @@ export const post = sqliteTable(
       t.id,
     ),
     index("idx_post_category_status").on(t.categoryId, t.status),
+    index("idx_post_series_order").on(
+      t.seriesId,
+      t.seriesOrder,
+      t.publishedAt,
+      t.id,
+    ),
     index("idx_post_status_scheduled").on(t.status, t.scheduledAt),
   ],
 );

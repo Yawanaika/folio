@@ -9823,3 +9823,968 @@ html[data-reading-focus="true"] .site-footer:hover {
     break-inside: avoid;
   }
 }
+
+
+/* ==========================================================================
+ * Digital Garden & Community Extensions (Wiki Preview, Graph, Sidenotes,
+ * Series, Content Lock, Bookshelf, Blogroll Feed, Newsletter)
+ * ========================================================================== */
+
+/* 1. Wiki-link underline cue & Hover Popover */
+.prose a.prose-wiki-link {
+  text-decoration-style: dotted;
+  text-decoration-color: var(--prose-link-underline);
+  text-underline-offset: 4px;
+}
+
+.wiki-hover-card {
+  position: fixed;
+  z-index: 95;
+  width: 310px;
+  max-width: calc(100vw - 24px);
+  padding: 14px 16px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-dropdown);
+  pointer-events: none;
+  animation: wiki-fade-in 140ms ease;
+}
+
+@keyframes wiki-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.wiki-hover-kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-code), monospace;
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
+}
+
+.wiki-hover-title {
+  font-family: var(--font-serif), serif;
+  font-size: 0.96875rem;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+
+.wiki-hover-excerpt {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.58;
+  color: var(--ink-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.wiki-hover-meta {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--rule-subtle);
+  font-family: var(--font-code), monospace;
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+/* 2. Interactive Knowledge Graph */
+.knowledge-graph-shell {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+  overflow: hidden;
+}
+
+.knowledge-graph-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule-subtle);
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.knowledge-graph-legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.kg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.kg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.knowledge-graph-stat {
+  font-family: var(--font-code), monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.knowledge-graph-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  touch-action: none;
+}
+
+.kg-edge {
+  stroke: var(--rule-strong);
+  stroke-width: 1.15;
+  transition: opacity 150ms ease;
+}
+
+.kg-edge.is-dim {
+  opacity: 0.16;
+}
+
+.kg-node {
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+
+.kg-node.is-dim {
+  opacity: 0.22;
+}
+
+.kg-node-circle {
+  stroke: var(--paper-elevated);
+  stroke-width: 1.5;
+  transition: r 140ms ease;
+}
+
+.kg-node-label {
+  font-size: 10.5px;
+  fill: var(--ink-secondary);
+  pointer-events: none;
+}
+
+.kg-node-label.is-strong {
+  font-weight: 600;
+  fill: var(--ink);
+}
+
+.knowledge-graph-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--rule-subtle);
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.local-graph-section {
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--rule);
+}
+
+.local-graph-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.local-graph-more {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.local-graph-more:hover {
+  color: var(--vermilion);
+}
+
+/* 3. Tufte-style Marginalia Sidenotes */
+.prose-sidenote-wrap {
+  position: relative;
+}
+
+.prose-sidenote {
+  display: none;
+  margin: 0.6rem 0;
+  padding: 0.65rem 0.85rem;
+  border-left: 2px solid var(--vermilion);
+  background: var(--paper-card);
+  border-radius: 0 4px 4px 0;
+  font-family: var(--font-sans), sans-serif;
+  font-size: 0.8125rem;
+  line-height: 1.62;
+  color: var(--ink-secondary);
+}
+
+.prose-sidenote-wrap.is-open > .prose-sidenote {
+  display: block;
+}
+
+.prose-sidenote-num {
+  display: inline-block;
+  margin-right: 6px;
+  font-family: var(--font-code), monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--vermilion);
+}
+
+@media (min-width: 1320px) {
+  .article-layout.no-toc .prose {
+    position: relative;
+  }
+
+  .article-layout.no-toc .prose .prose-sidenote {
+    display: block;
+    float: right;
+    clear: right;
+    width: 224px;
+    margin: 0.15rem -260px 0.9rem 0;
+    padding: 0.2rem 0 0.2rem 12px;
+    background: transparent;
+    border-left: 1px solid var(--rule-strong);
+    border-radius: 0;
+    font-size: 0.78rem;
+    line-height: 1.58;
+  }
+
+  .article-layout.no-toc .prose .prose-footnotes-fallback {
+    display: none;
+  }
+}
+
+/* 4. Curated Series Index & Collapsible Reader Card */
+.series-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 20px;
+}
+
+.series-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+  overflow: hidden;
+  transition:
+    transform 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.series-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--rule-strong);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.series-card-cover {
+  aspect-ratio: 16 / 9;
+  background: var(--paper-inset);
+  overflow: hidden;
+  border-bottom: 1px solid var(--rule-subtle);
+}
+
+.series-card-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.series-card-body {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.series-card-kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-code), monospace;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+
+.series-card-title {
+  margin: 0;
+  font-family: var(--font-serif), serif;
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--ink);
+}
+
+.series-card-desc {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+
+.series-card-more {
+  margin-top: auto;
+  padding-top: 6px;
+  font-size: 0.8125rem;
+  color: var(--vermilion);
+}
+
+.series-nav-card {
+  margin: 0 0 28px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--vermilion);
+  border-radius: 6px;
+  background: var(--paper-card);
+  padding: 12px 16px;
+}
+
+.series-nav-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.series-nav-summary::-webkit-details-marker {
+  display: none;
+}
+
+.series-nav-summary-left {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.series-nav-kicker {
+  font-family: var(--font-code), monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  color: var(--vermilion);
+}
+
+.series-nav-title {
+  font-family: var(--font-serif), serif;
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.series-nav-progress {
+  font-family: var(--font-code), monospace;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.series-nav-list {
+  margin: 12px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--rule);
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.series-nav-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 0.875rem;
+}
+
+.series-nav-item.is-current .series-nav-item-title {
+  font-weight: 600;
+  color: var(--vermilion);
+}
+
+.series-nav-num {
+  font-family: var(--font-code), monospace;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.series-nav-item-link:hover {
+  color: var(--vermilion);
+}
+
+.series-nav-pager {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule-subtle);
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+}
+
+.series-nav-pager a:hover {
+  color: var(--vermilion);
+}
+
+.entry-lock-tag {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-family: var(--font-code), monospace;
+  font-size: 0.68rem;
+  color: var(--vermilion);
+  background: var(--vermilion-soft);
+  vertical-align: middle;
+}
+
+/* 5. Content Access Lock Gate */
+.content-lock-gate {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+  margin: 24px 0;
+  padding: 26px 24px;
+  border: 1px dashed var(--rule-strong);
+  border-radius: 8px;
+  background: var(--paper-card);
+}
+
+.content-lock-gate.is-compact {
+  margin: 4px 0 8px;
+  padding: 16px;
+  gap: 12px;
+}
+
+.content-lock-seal {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--vermilion-soft);
+  color: var(--vermilion);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.content-lock-gate.is-compact .content-lock-seal {
+  width: 34px;
+  height: 34px;
+}
+
+.content-lock-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.content-lock-kicker {
+  font-family: var(--font-code), monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  color: var(--vermilion);
+  margin-bottom: 4px;
+}
+
+.content-lock-title {
+  margin: 0 0 6px;
+  font-family: var(--font-serif), serif;
+  font-size: 1.15rem;
+}
+
+.content-lock-desc {
+  margin: 0 0 10px;
+  font-size: 0.875rem;
+  color: var(--ink-secondary);
+}
+
+.content-lock-hint {
+  margin: 0 0 12px;
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.content-lock-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.content-lock-input {
+  flex: 1 1 200px;
+  max-width: 280px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 5px;
+  background: var(--paper-elevated);
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+
+.content-lock-btn {
+  height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--ink);
+  border-radius: 5px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0.84rem;
+  cursor: pointer;
+  transition: opacity 150ms ease;
+}
+
+.content-lock-btn:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.content-lock-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.content-lock-error {
+  margin: 8px 0 0;
+  font-size: 0.8125rem;
+  color: var(--vermilion);
+}
+
+/* 6. Bookshelf & Now Reading Strip */
+.books-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.books-controls .filter-tabs {
+  margin-bottom: 0;
+}
+
+.books-search-input {
+  height: 36px;
+  width: 240px;
+  max-width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 5px;
+  background: var(--paper-elevated);
+  color: var(--ink);
+  font-size: 0.84rem;
+}
+
+.books-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 20px;
+}
+
+.book-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
+.book-card.is-pinned {
+  border-top: 2px solid var(--vermilion);
+}
+
+.book-card-top {
+  display: flex;
+  gap: 14px;
+}
+
+.book-cover-box {
+  width: 72px;
+  height: 104px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  background: var(--paper-inset);
+  flex-shrink: 0;
+}
+
+.book-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.book-cover-plate {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper-card);
+}
+
+.book-cover-monogram {
+  font-family: var(--font-serif), serif;
+  font-size: 1.65rem;
+  font-weight: 700;
+  color: var(--plate-monogram);
+}
+
+.book-meta-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.book-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.book-status-badge,
+.book-cat-badge {
+  font-size: 0.7rem;
+  padding: 1px 7px;
+  border-radius: 3px;
+  background: var(--paper-inset);
+  color: var(--ink-secondary);
+}
+
+.book-status-badge.is-reading {
+  background: rgba(44, 90, 78, 0.14);
+  color: var(--evergreen);
+  font-weight: 600;
+}
+
+.book-status-badge.is-read {
+  background: var(--paper-inset);
+  color: var(--ink);
+}
+
+.book-status-badge.is-wish {
+  background: rgba(147, 98, 34, 0.14);
+  color: var(--budding);
+}
+
+.book-title {
+  margin: 2px 0 0;
+  font-family: var(--font-serif), serif;
+  font-size: 1.02rem;
+  font-weight: 600;
+  line-height: 1.38;
+}
+
+.book-title a:hover {
+  color: var(--vermilion);
+}
+
+.book-author {
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+
+.book-submeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.book-stars {
+  color: var(--vermilion);
+  letter-spacing: 0.05em;
+}
+
+.book-progress-pill {
+  font-family: var(--font-code), monospace;
+  font-size: 0.7rem;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--paper-card);
+  color: var(--ink-secondary);
+}
+
+.book-quote {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--rule-strong);
+  background: var(--paper-card);
+  font-family: var(--font-serif), serif;
+  font-size: 0.84rem;
+  line-height: 1.62;
+  color: var(--ink-secondary);
+}
+
+.book-review {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.65;
+  color: var(--ink-secondary);
+}
+
+.book-note-link-row {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule-subtle);
+}
+
+.book-note-link {
+  font-size: 0.8125rem;
+  color: var(--vermilion);
+}
+
+.now-books-section {
+  margin: 32px 0;
+}
+
+.now-books-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.now-book-pill {
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+}
+
+.now-book-title {
+  font-family: var(--font-serif), serif;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.now-book-title a:hover {
+  color: var(--vermilion);
+}
+
+.now-book-sub {
+  margin-top: 3px;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+/* 7. Friends Blogroll RSS Feed */
+.friends-feed-section {
+  margin-top: 48px;
+}
+
+.friends-feed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.friends-feed-item {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+  transition: border-color 160ms ease, transform 160ms ease;
+}
+
+.friends-feed-item:hover {
+  border-color: var(--rule-strong);
+  transform: translateY(-2px);
+}
+
+.friends-feed-link {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  height: 100%;
+}
+
+.friends-feed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.friends-feed-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.friends-feed-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.friends-feed-date {
+  font-family: var(--font-code), monospace;
+  font-size: 0.7rem;
+}
+
+.friends-feed-title {
+  font-family: var(--font-serif), serif;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.42;
+  color: var(--ink);
+}
+
+.friends-feed-summary {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.56;
+  color: var(--ink-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 8. Lightweight Newsletter Box */
+.newsletter-box {
+  margin: 28px 0;
+  padding: 20px 22px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-card);
+}
+
+.newsletter-box.is-compact {
+  margin: 24px 0 8px;
+}
+
+.newsletter-box-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-code), monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  color: var(--vermilion);
+  margin-bottom: 6px;
+}
+
+.newsletter-box-title {
+  margin: 0 0 6px;
+  font-family: var(--font-serif), serif;
+  font-size: 1.06rem;
+  font-weight: 600;
+}
+
+.newsletter-box-desc {
+  margin: 0 0 14px;
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+}
+
+.newsletter-box-desc a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.newsletter-box-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.newsletter-box-input {
+  flex: 1 1 220px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 5px;
+  background: var(--paper-elevated);
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+
+.newsletter-box-btn {
+  height: 38px;
+  padding: 0 18px;
+  border: 1px solid var(--ink);
+  border-radius: 5px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.newsletter-box-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.newsletter-box-feedback {
+  margin: 10px 0 0;
+  font-size: 0.8125rem;
+}
+
+.newsletter-box-feedback.is-ok {
+  color: var(--evergreen);
+}
+
+.newsletter-box-feedback.is-error {
+  color: var(--vermilion);
+}
+
+@media print {
+  .wiki-hover-card,
+  .local-graph-section,
+  .newsletter-box,
+  .content-lock-gate {
+    display: none !important;
+  }
+}

@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import {
+  getServerContentAccessContext,
+  hasContentAccess,
+} from "@/server/auth/content-unlock";
 import { getRequestPublicPostBySlug } from "@/server/loaders";
-import { postSlugSchema } from "@/server/modules/posts";
+import { getPostsService, postSlugSchema } from "@/server/modules/posts";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
 } from "@/server/modules/settings";
+import { ContentLockGate } from "../_components/ContentLockGate";
 import { StandalonePageView } from "../_components/StandalonePageView";
 
 export const dynamic = "force-dynamic";
@@ -32,13 +37,16 @@ export async function generateMetadata({
     });
   }
 
+  const isRestricted = page.visibility && page.visibility !== "public";
   return buildPageMetadata({
     title: page.title,
-    description:
-      page.summary || extractPlainExcerpt(page.content) || undefined,
+    description: isRestricted
+      ? "此页面已设置访问权限"
+      : page.summary || extractPlainExcerpt(page.content) || undefined,
     path: `/${encodeURIComponent(page.slug)}`,
-    image: page.cover,
+    image: isRestricted ? undefined : page.cover,
     imageAlt: page.title,
+    robots: isRestricted ? { index: false, follow: false } : undefined,
   });
 }
 
@@ -54,6 +62,32 @@ export default async function StandalonePage({
   const page = getRequestPublicPostBySlug(slug);
   if (!page || page.kind !== "page") {
     notFound();
+  }
+
+  const accessMeta = getPostsService().getAccessMetaById(page.id);
+  const accessCtx = await getServerContentAccessContext();
+  const allowed = hasContentAccess({
+    targetType: "post",
+    id: page.id,
+    visibility: accessMeta?.visibility ?? page.visibility,
+    accessPasswordHash: accessMeta?.accessPasswordHash,
+    context: accessCtx,
+  });
+
+  if (!allowed) {
+    return (
+      <section className="sheet-enter standalone-page">
+        <header className="page-head">
+          <h1 className="page-title">{page.title}</h1>
+        </header>
+        <ContentLockGate
+          targetType="post"
+          targetId={page.id}
+          visibility={accessMeta?.visibility ?? "password"}
+          hint={accessMeta?.accessHint || page.accessHint}
+        />
+      </section>
+    );
   }
 
   return <StandalonePageView page={page} />;

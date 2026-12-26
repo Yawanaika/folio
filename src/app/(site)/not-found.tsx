@@ -1,8 +1,10 @@
 import Link from "next/link";
+import { NotFoundBeacon } from "./_components/NotFoundBeacon";
 
 export default function SiteNotFound() {
   return (
     <section className="sheet-enter standalone-page">
+      <NotFoundBeacon />
       <header className="page-head">
         <div className="page-kicker" aria-hidden="true">
           <span className="page-kicker-num">404</span>

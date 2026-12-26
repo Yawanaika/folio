@@ -52,6 +52,14 @@ export interface DeviceStat {
   visitors: number;
 }
 
+export interface NotFoundStat {
+  id: number;
+  path: string;
+  hitCount: number;
+  lastReferrerHost: string;
+  lastSeenAt: string;
+}
+
 export interface SiteAnalyticsSummary {
   days: number;
   totalViews: number;
@@ -65,4 +73,5 @@ export interface SiteAnalyticsSummary {
   topPages: TopPageStat[];
   topReferrers: ReferrerStat[];
   devices: DeviceStat[];
+  topNotFound?: NotFoundStat[];
 }

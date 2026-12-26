@@ -23,12 +23,22 @@ const optionalImageUrl = z
     "头像地址必须以 / 或 http(s):// 开头",
   );
 
+const optionalHttpUrl = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine(
+    (v) => v === "" || v.startsWith("https://") || v.startsWith("http://"),
+    "RSS 地址必须以 http:// 或 https:// 开头",
+  );
+
 export const createFriendInput = z.object({
   name: z.string().trim().min(1, "站点名称不能为空").max(80),
   url: httpUrl,
   avatar: optionalImageUrl.default(""),
   description: z.string().trim().max(400).default(""),
   category: z.string().trim().min(1).max(40).default("友邻"),
+  rssUrl: optionalHttpUrl.optional(),
   sortOrder: z.coerce.number().int().min(-1000).max(10000).default(0),
   isVisible: z.boolean().default(true),
 });
@@ -40,6 +50,7 @@ export const updateFriendInput = z
     avatar: optionalImageUrl.optional(),
     description: z.string().trim().max(400).optional(),
     category: z.string().trim().min(1).max(40).optional(),
+    rssUrl: optionalHttpUrl.optional(),
     sortOrder: z.coerce.number().int().min(-1000).max(10000).optional(),
     isVisible: z.boolean().optional(),
   })
@@ -55,6 +66,9 @@ export interface FriendLinkDto {
   avatar: string;
   description: string;
   category: string;
+  rssUrl: string;
+  rssLastSyncedAt: string | null;
+  rssLastError: string;
   sortOrder: number;
   isVisible: boolean;
   lastCheckedAt: string | null;
@@ -70,4 +84,23 @@ export interface FriendHealthCheckSummary {
   healthy: number;
   unhealthy: number;
   items: FriendLinkDto[];
+}
+
+export interface FriendFeedItemDto {
+  id: number;
+  friendId: number;
+  friendName: string;
+  friendUrl: string;
+  friendAvatar: string;
+  title: string;
+  url: string;
+  summary: string;
+  publishedAt: string;
+}
+
+export interface FriendFeedSyncSummary {
+  totalFeeds: number;
+  succeeded: number;
+  failed: number;
+  itemsUpserted: number;
 }

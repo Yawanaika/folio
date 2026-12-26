@@ -18,7 +18,11 @@ export type CacheDomain =
   | "games"
   | "anime"
   | "comments"
-  | "stats";
+  | "stats"
+  | "series"
+  | "books"
+  | "redirects"
+  | "newsletter";
 
 const ALL_DOMAINS: readonly CacheDomain[] = [
   "settings",
@@ -37,6 +41,10 @@ const ALL_DOMAINS: readonly CacheDomain[] = [
   "anime",
   "comments",
   "stats",
+  "series",
+  "books",
+  "redirects",
+  "newsletter",
 ];
 
 const globalStore = globalThis as unknown as {

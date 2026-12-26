@@ -5,6 +5,7 @@ import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { TOTP_CHALLENGE_COOKIE } from "@/server/auth/constants";
 import { getAdminSession } from "@/server/auth/guard";
 import { getAuthService } from "@/server/modules/auth";
+import { getPasskeyService } from "@/server/modules/auth/passkey";
 import {
   getOAuthService,
   OAUTH_PROVIDER_LABELS,
@@ -61,6 +62,12 @@ export default async function AdminLoginPage({
 
   const brand = loadAdminBrand();
   const enabledProviders = loadEnabledOAuthProviders();
+  let hasPasskeys = false;
+  try {
+    hasPasskeys = getPasskeyService().hasAnyEnrolled();
+  } catch {
+    hasPasskeys = false;
+  }
   const brandStrokeWidth = resolveAdminBrandStrokeWidth(
     brand.signature.strokeWidth,
   );
@@ -107,6 +114,7 @@ export default async function AdminLoginPage({
         </div>
         <LoginForm
           providers={enabledProviders}
+          hasPasskeys={hasPasskeys}
           initialError={initialError}
           initialTotpChallenge={initialTotpChallenge}
         />

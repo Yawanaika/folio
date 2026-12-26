@@ -107,6 +107,7 @@ export const rateLimits = {
   ogImage: { name: "og-image", limit: 60, windowMs: 60_000 },
   bookmarkMetadata: { name: "bookmark-metadata", limit: 30, windowMs: 60_000 },
   adminTest: { name: "admin-test", limit: 15, windowMs: 60_000 },
+  adminWrite: { name: "admin-write", limit: 120, windowMs: 60_000 },
   markdownPreview: { name: "markdown-preview", limit: 60, windowMs: 60_000 },
 } as const satisfies Record<string, RateLimitRule>;
 

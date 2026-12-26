@@ -7,4 +7,5 @@ export function getPostsService() {
 }
 
 export * from "./contracts";
+export * from "./graph";
 export { createPostsService } from "./service";

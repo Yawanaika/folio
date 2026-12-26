@@ -1,3 +1,7 @@
+import {
+  getRequestContentAccessContext,
+  hasContentAccess,
+} from "@/server/auth/content-unlock";
 import { getDb } from "@/server/db/client";
 import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
@@ -14,8 +18,30 @@ export async function GET(
   return handle(
     async () => {
       const { slug } = await context.params;
-      const post = getPostsService().getPublicBySlug(slug);
+      const posts = getPostsService();
+      const post = posts.getPublicBySlug(slug);
       if (!post) throw errors.notFound("文章不存在");
+
+      const accessMeta = posts.getAccessMetaById(post.id);
+      const accessCtx = await getRequestContentAccessContext(request);
+      const allowed = hasContentAccess({
+        targetType: "post",
+        id: post.id,
+        visibility: accessMeta?.visibility ?? post.visibility,
+        accessPasswordHash: accessMeta?.accessPasswordHash,
+        context: accessCtx,
+      });
+
+      if (!allowed) {
+        return {
+          ...post,
+          summary: "",
+          content: "",
+          html: "",
+          toc: [],
+          locked: true,
+        };
+      }
 
       const linkKindMap = new Map(
         post.outboundLinks.map((item) => [item.slug, item.kind]),

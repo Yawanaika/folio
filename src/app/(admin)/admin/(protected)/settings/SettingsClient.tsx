@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { TotpStatusDto } from "@/server/modules/auth/contracts";
+import type { PasskeyDto } from "@/server/modules/auth/passkey";
 import type { R2BackupSettingsView } from "@/server/modules/backup/contracts";
 import type { BotSettingsView } from "@/server/modules/bot/contracts";
 import type { ImagebedSettingsView } from "@/server/modules/imagebed/contracts";
@@ -23,6 +24,7 @@ import { HeroSettingsCard } from "./HeroSettingsCard";
 import { ImagebedSettingsCard } from "./ImagebedSettingsCard";
 import { NavTabsSettingsCard } from "./NavTabsSettingsCard";
 import { OAuthSettingsPanel } from "./OAuthSettingsPanel";
+import { PasskeySettingsCard } from "./PasskeySettingsCard";
 import { SecurityTwoFactorCard } from "./SecurityTwoFactorCard";
 import { ShareCardSettings } from "./ShareCardSettings";
 import { SiteIdentityAndPasswordCards } from "./SiteIdentityAndPasswordCards";
@@ -32,6 +34,7 @@ interface SettingsClientProps {
   initialImagebed: ImagebedSettingsView;
   initialBot: BotSettingsView;
   initialTotp: TotpStatusDto;
+  initialPasskeys: PasskeyDto[];
   initialBackup: R2BackupSettingsView;
   initialOAuthProviders: OAuthProviderSettingsView[];
   initialAdminBindings: OAuthAdminBindingDto[];
@@ -43,6 +46,7 @@ export function SettingsClient({
   initialImagebed,
   initialBot,
   initialTotp,
+  initialPasskeys,
   initialBackup,
   initialOAuthProviders,
   initialAdminBindings,
@@ -133,6 +137,11 @@ export function SettingsClient({
         <BotSettingsCard initialBot={initialBot} onNotice={setNotice} />
 
         <SecurityTwoFactorCard initialStatus={initialTotp} onNotice={setNotice} />
+
+        <PasskeySettingsCard
+          initialItems={initialPasskeys}
+          onNotice={setNotice}
+        />
 
         <BackupAndPortabilityCard
           initialBackup={initialBackup}

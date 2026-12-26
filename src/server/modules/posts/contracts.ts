@@ -1,5 +1,10 @@
 import { z } from "zod";
-import type { PostKind, PostMaturity, PostStatus } from "@/server/db/schema";
+import type {
+  ContentVisibility,
+  PostKind,
+  PostMaturity,
+  PostStatus,
+} from "@/server/db/schema";
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -11,6 +16,7 @@ export const postStatusSchema = z.enum([
   "published",
   "archived",
 ]);
+export const contentVisibilitySchema = z.enum(["public", "password", "auth"]);
 
 export const postSlugSchema = z
   .string()
@@ -24,6 +30,10 @@ const postSummarySchema = z.string().trim().max(2000);
 const postContentSchema = z.string().max(2_000_000);
 const postCoverSchema = z.string().trim().max(2048);
 const postCategoryIdSchema = z.coerce.number().int().min(1).nullable();
+const postSeriesIdSchema = z.coerce.number().int().min(1).nullable();
+const postSeriesOrderSchema = z.coerce.number().int().min(-1000).max(10000);
+const postAccessHintSchema = z.string().trim().max(200);
+const postAccessPasswordSchema = z.string().trim().max(128);
 const postTagSlugsSchema = z
   .array(z.string().trim().min(1).max(80))
   .max(30);
@@ -58,8 +68,13 @@ export const createPostInput = z
     content: postContentSchema.default(""),
     cover: postCoverSchema.default(""),
     categoryId: postCategoryIdSchema.optional(),
+    seriesId: postSeriesIdSchema.optional(),
+    seriesOrder: postSeriesOrderSchema.optional(),
     tags: postTagSlugsSchema.default([]),
     status: postStatusSchema.default("draft"),
+    visibility: contentVisibilitySchema.optional(),
+    accessPassword: postAccessPasswordSchema.optional(),
+    accessHint: postAccessHintSchema.optional(),
     isPinned: z.boolean().default(false),
     publishedAt: isoDateNullable.optional(),
     scheduledAt: isoDateNullable.optional(),
@@ -79,8 +94,14 @@ export const updatePostInput = z
     content: postContentSchema.optional(),
     cover: postCoverSchema.optional(),
     categoryId: postCategoryIdSchema.optional(),
+    seriesId: postSeriesIdSchema.optional(),
+    seriesOrder: postSeriesOrderSchema.optional(),
     tags: postTagSlugsSchema.optional(),
     status: postStatusSchema.optional(),
+    visibility: contentVisibilitySchema.optional(),
+    accessPassword: postAccessPasswordSchema.optional(),
+    clearAccessPassword: z.boolean().optional(),
+    accessHint: postAccessHintSchema.optional(),
     isPinned: z.boolean().optional(),
     publishedAt: isoDateNullable.optional(),
     scheduledAt: isoDateNullable.optional(),
@@ -100,8 +121,12 @@ export const postSnapshotSchema = z.object({
   content: postContentSchema,
   cover: postCoverSchema,
   categoryId: postCategoryIdSchema,
+  seriesId: postSeriesIdSchema.optional(),
+  seriesOrder: postSeriesOrderSchema.optional(),
   tags: postTagSlugsSchema,
   status: postStatusSchema,
+  visibility: contentVisibilitySchema.optional(),
+  accessHint: postAccessHintSchema.optional(),
   isPinned: z.boolean(),
   publishedAt: isoDateNullable,
   scheduledAt: isoDateNullable,
@@ -116,6 +141,12 @@ export type PostSnapshot = z.infer<typeof postSnapshotSchema>;
 export interface PostCategoryRef {
   id: number;
   name: string;
+  slug: string;
+}
+
+export interface PostSeriesRef {
+  id: number;
+  title: string;
   slug: string;
 }
 
@@ -142,8 +173,13 @@ export interface PostSummaryDto {
   summary: string;
   cover: string;
   category: PostCategoryRef | null;
+  series?: PostSeriesRef | null;
+  seriesOrder?: number;
   tags: PostTagRef[];
   status: PostStatus;
+  visibility?: ContentVisibility;
+  accessHint?: string;
+  hasPassword?: boolean;
   isPinned: boolean;
   views: number;
   likes: number;

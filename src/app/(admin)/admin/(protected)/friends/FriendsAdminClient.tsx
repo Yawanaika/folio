@@ -1,10 +1,11 @@
 "use client";
 
 import { useRef, useState, type SubmitEvent } from "react";
-import { Activity, ImagePlus, Plus, Trash2 } from "lucide-react";
+import { Activity, ImagePlus, Plus, Rss, Trash2 } from "lucide-react";
 import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
 import type {
+  FriendFeedSyncSummary,
   FriendHealthCheckSummary,
   FriendLinkDto,
 } from "@/server/modules/friends/contracts";
@@ -26,11 +27,36 @@ export function FriendsAdminClient({
   const [avatar, setAvatar] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("友邻");
+  const [rssUrl, setRssUrl] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [syncingFeeds, setSyncingFeeds] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
+
+  async function onSyncFeeds() {
+    setSyncingFeeds(true);
+    setNotice(null);
+    try {
+      const summary = await adminApi.post<FriendFeedSyncSummary>(
+        "/api/admin/friends/sync-feeds",
+        {},
+      );
+      await refresh();
+      setNotice({
+        type: "ok",
+        text: `友链 RSS 同步完成：扫描 ${summary.totalFeeds} 个源，成功 ${summary.succeeded}，失败 ${summary.failed}，更新 ${summary.itemsUpserted} 篇近况。`,
+      });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "同步友链 RSS 失败"),
+      });
+    } finally {
+      setSyncingFeeds(false);
+    }
+  }
 
   async function onCheckHealth() {
     setChecking(true);
@@ -93,6 +119,7 @@ export function FriendsAdminClient({
         avatar,
         description,
         category: category.trim() || "友邻",
+        rssUrl: rssUrl.trim(),
         sortOrder: Number(sortOrder) || 0,
         isVisible: true,
       });
@@ -100,6 +127,7 @@ export function FriendsAdminClient({
       setUrl("");
       setAvatar("");
       setDescription("");
+      setRssUrl("");
       setSortOrder("0");
       await refresh();
       setNotice({ type: "ok", text: "友链已添加" });
@@ -235,6 +263,15 @@ export function FriendsAdminClient({
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
+          <div className="admin-field admin-form-span-2">
+            <label className="admin-label">RSS / Atom / JSON Feed 地址（选填，用于邻里近况朋友圈）</label>
+            <input
+              className="admin-input admin-mono"
+              placeholder="https://example.com/rss.xml"
+              value={rssUrl}
+              onChange={(e) => setRssUrl(e.target.value)}
+            />
+          </div>
           <div className="admin-form-span-2">
             <button
               type="submit"
@@ -251,15 +288,26 @@ export function FriendsAdminClient({
       <section className="admin-card">
         <h2 className="admin-card-title">
           <span>友链名录 ({items.length})</span>
-          <button
-            type="button"
-            className="admin-btn admin-btn-sm"
-            disabled={checking || items.length === 0}
-            onClick={() => void onCheckHealth()}
-          >
-            <Activity size={13} />
-            <span>{checking ? "巡检中…" : "一键健康巡检"}</span>
-          </button>
+          <div style={{ display: "inline-flex", gap: 6 }}>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              disabled={syncingFeeds || items.length === 0}
+              onClick={() => void onSyncFeeds()}
+            >
+              <Rss size={13} />
+              <span>{syncingFeeds ? "同步中…" : "同步 RSS 朋友圈"}</span>
+            </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              disabled={checking || items.length === 0}
+              onClick={() => void onCheckHealth()}
+            >
+              <Activity size={13} />
+              <span>{checking ? "巡检中…" : "一键健康巡检"}</span>
+            </button>
+          </div>
         </h2>
         {items.length === 0 ? (
           <div className="admin-empty">暂无友链。</div>

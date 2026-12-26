@@ -21,6 +21,7 @@ import {
   getDbCache,
   invalidateDbCache,
 } from "@/server/cache/runtime-cache";
+import { hashContentPasswordSync } from "@/server/auth/content-unlock";
 import type { AppDatabase } from "@/server/db/client";
 import { escapeLikePattern, isSqliteUniqueError } from "@/server/db/errors";
 import { env } from "@/server/env";
@@ -33,6 +34,7 @@ import {
   postLink,
   postRevision,
   postTag,
+  series,
   tag,
   type PostKind,
 } from "@/server/db/schema";
@@ -50,6 +52,7 @@ import {
   type PostDraftDto,
   type PostLinkRef,
   type PostRevisionDto,
+  type PostSeriesRef,
   type PostSnapshot,
   type PostSummaryDto,
   type PostTagRef,
@@ -156,7 +159,12 @@ const POST_SUMMARY_COLUMNS = {
   summary: post.summary,
   cover: post.cover,
   categoryId: post.categoryId,
+  seriesId: post.seriesId,
+  seriesOrder: post.seriesOrder,
   status: post.status,
+  visibility: post.visibility,
+  accessPasswordHash: post.accessPasswordHash,
+  accessHint: post.accessHint,
   isPinned: post.isPinned,
   views: post.views,
   likes: post.likes,
@@ -184,6 +192,13 @@ export function createPostsService(db: AppDatabase) {
           .filter((id): id is number => id !== null),
       ),
     ];
+    const seriesIds = [
+      ...new Set(
+        rows
+          .map((r) => r.seriesId)
+          .filter((id): id is number => id !== null),
+      ),
+    ];
     const postIds = rows.map((r) => r.id);
 
     const categoryMap = new Map<number, PostCategoryRef>();
@@ -194,6 +209,16 @@ export function createPostsService(db: AppDatabase) {
         .where(inArray(category.id, categoryIds))
         .all();
       for (const c of catRows) categoryMap.set(c.id, c);
+    }
+
+    const seriesMap = new Map<number, PostSeriesRef>();
+    if (seriesIds.length > 0) {
+      const seriesRows = db
+        .select({ id: series.id, title: series.title, slug: series.slug })
+        .from(series)
+        .where(inArray(series.id, seriesIds))
+        .all();
+      for (const s of seriesRows) seriesMap.set(s.id, s);
     }
 
     const tagsByPost = new Map<number, PostTagRef[]>();
@@ -225,14 +250,23 @@ export function createPostsService(db: AppDatabase) {
       maturity: row.maturity ?? null,
       title: row.title,
       slug: row.slug,
-      summary: row.summary,
+      summary:
+        options.protectBlurred && row.visibility !== "public"
+          ? ""
+          : row.summary,
       cover: row.cover ? rewriteMedia(row.cover) : "",
       category:
         row.categoryId !== null
           ? (categoryMap.get(row.categoryId) ?? null)
           : null,
+      series:
+        row.seriesId !== null ? (seriesMap.get(row.seriesId) ?? null) : null,
+      seriesOrder: row.seriesOrder,
       tags: tagsByPost.get(row.id) ?? [],
       status: row.status,
+      visibility: row.visibility,
+      accessHint: row.accessHint,
+      hasPassword: Boolean(row.accessPasswordHash),
       isPinned: row.isPinned,
       views: row.views,
       likes: row.likes,
@@ -373,8 +407,12 @@ export function createPostsService(db: AppDatabase) {
       content: row.content,
       cover: row.cover,
       categoryId: row.categoryId,
+      seriesId: row.seriesId,
+      seriesOrder: row.seriesOrder,
       tags: tagRows.map((t) => t.slug),
       status: row.status,
+      visibility: row.visibility,
+      accessHint: row.accessHint,
       isPinned: row.isPinned,
       publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
       scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
@@ -839,6 +877,7 @@ export function createPostsService(db: AppDatabase) {
             .where(
               and(
                 eq(post.status, "published"),
+                eq(post.visibility, "public"),
                 inArray(post.kind, ["post", "note"]),
               ),
             )
@@ -877,6 +916,7 @@ export function createPostsService(db: AppDatabase) {
           .where(
             and(
               eq(post.status, "published"),
+              eq(post.visibility, "public"),
               inArray(post.kind, ["post", "note"]),
             ),
           )
@@ -1028,6 +1068,24 @@ export function createPostsService(db: AppDatabase) {
             if (!cat) throw errors.validation("所选分类不存在");
           }
 
+          if (input.seriesId !== undefined && input.seriesId !== null) {
+            const ser = tx
+              .select({ id: series.id })
+              .from(series)
+              .where(eq(series.id, input.seriesId))
+              .get();
+            if (!ser) throw errors.validation("所选专栏不存在");
+          }
+
+          const visibility = input.visibility ?? "public";
+          const accessPasswordHash =
+            visibility === "password" && input.accessPassword?.trim()
+              ? hashContentPasswordSync(input.accessPassword)
+              : "";
+          if (visibility === "password" && !accessPasswordHash) {
+            throw errors.validation("暗号保护模式必须设置访问暗号");
+          }
+
           const resolvedSlug = resolveUniquePostSlug(
             tx,
             input.slug,
@@ -1047,7 +1105,12 @@ export function createPostsService(db: AppDatabase) {
               content: input.content,
               cover: input.cover,
               categoryId: input.categoryId ?? null,
+              seriesId: input.seriesId ?? null,
+              seriesOrder: input.seriesOrder ?? 0,
               status: input.status,
+              visibility,
+              accessPasswordHash,
+              accessHint: input.accessHint ?? "",
               isPinned: input.isPinned,
               wordCount: metrics.wordCount,
               readingTime: metrics.readingTime,
@@ -1102,7 +1165,7 @@ export function createPostsService(db: AppDatabase) {
           return inserted.id;
         }, { behavior: "immediate" });
 
-        invalidateDbCache(db, ["posts", "taxonomy"]);
+        invalidateDbCache(db, ["posts", "taxonomy", "series"]);
         return this.getAdminById(createdId);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
@@ -1129,6 +1192,27 @@ export function createPostsService(db: AppDatabase) {
               .where(eq(category.id, input.categoryId))
               .get();
             if (!cat) throw errors.validation("所选分类不存在");
+          }
+
+          if (input.seriesId !== undefined && input.seriesId !== null) {
+            const ser = tx
+              .select({ id: series.id })
+              .from(series)
+              .where(eq(series.id, input.seriesId))
+              .get();
+            if (!ser) throw errors.validation("所选专栏不存在");
+          }
+
+          const nextVisibility = input.visibility ?? existing.visibility;
+          let nextPasswordHash = existing.accessPasswordHash;
+          if (input.clearAccessPassword || nextVisibility !== "password") {
+            nextPasswordHash = "";
+          }
+          if (input.accessPassword && input.accessPassword.trim()) {
+            nextPasswordHash = hashContentPasswordSync(input.accessPassword);
+          }
+          if (nextVisibility === "password" && !nextPasswordHash) {
+            throw errors.validation("暗号保护模式必须设置访问暗号");
           }
 
           const nextStatus = input.status ?? existing.status;
@@ -1175,7 +1259,18 @@ export function createPostsService(db: AppDatabase) {
               ...(input.categoryId !== undefined
                 ? { categoryId: input.categoryId }
                 : {}),
+              ...(input.seriesId !== undefined
+                ? { seriesId: input.seriesId }
+                : {}),
+              ...(input.seriesOrder !== undefined
+                ? { seriesOrder: input.seriesOrder }
+                : {}),
               status: nextStatus,
+              visibility: nextVisibility,
+              accessPasswordHash: nextPasswordHash,
+              ...(input.accessHint !== undefined
+                ? { accessHint: input.accessHint }
+                : {}),
               ...(input.isPinned !== undefined
                 ? { isPinned: input.isPinned }
                 : {}),
@@ -1266,7 +1361,7 @@ export function createPostsService(db: AppDatabase) {
           }
         }, { behavior: "immediate" });
 
-        invalidateDbCache(db, ["posts", "taxonomy"]);
+        invalidateDbCache(db, ["posts", "taxonomy", "series"]);
         return this.getAdminById(id);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
@@ -1424,6 +1519,29 @@ export function createPostsService(db: AppDatabase) {
         publishedAt: snapshot.publishedAt,
         scheduledAt: snapshot.scheduledAt,
       });
+    },
+
+    getAccessMetaById(postId: number): {
+      visibility: typeof post.$inferSelect.visibility;
+      accessPasswordHash: string;
+      accessHint: string;
+    } | null {
+      return getDbCache(db).getOrCompute(
+        ["posts"],
+        `posts:access:${postId}`,
+        () => {
+          const row = db
+            .select({
+              visibility: post.visibility,
+              accessPasswordHash: post.accessPasswordHash,
+              accessHint: post.accessHint,
+            })
+            .from(post)
+            .where(eq(post.id, postId))
+            .get();
+          return row ?? null;
+        },
+      );
     },
 
     getDashboardStats() {

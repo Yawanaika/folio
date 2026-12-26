@@ -8,6 +8,7 @@ import {
   isVideoUrl,
   MEDIA_ACCEPT_ATTR,
 } from "@/lib/media-type";
+import type { ContentVisibility } from "@/server/db/schema";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import type { MemoDto, MemoListResult } from "@/server/modules/memos/contracts";
 import {
@@ -29,6 +30,9 @@ export function MemosAdminClient({
   const [imageUrlDraft, setImageUrlDraft] = useState("");
   const [isPinned, setIsPinned] = useState(false);
   const [isPublic, setIsPublic] = useState(true);
+  const [visibility, setVisibility] = useState<ContentVisibility>("public");
+  const [accessPassword, setAccessPassword] = useState("");
+  const [accessHint, setAccessHint] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
@@ -90,6 +94,9 @@ export function MemosAdminClient({
         images,
         isPinned,
         isPublic,
+        visibility,
+        ...(visibility === "password" ? { accessPassword } : {}),
+        accessHint,
       });
       setContent("");
       setTags("");
@@ -97,6 +104,9 @@ export function MemosAdminClient({
       setImages([]);
       setIsPinned(false);
       setIsPublic(true);
+      setVisibility("public");
+      setAccessPassword("");
+      setAccessHint("");
       await refresh();
       setNotice({ type: "ok", text: "碎碎念已发布" });
     } catch (err) {
@@ -199,6 +209,44 @@ export function MemosAdminClient({
               onChange={(e) => setMood(e.target.value)}
             />
           </div>
+          <div className="admin-field">
+            <label className="admin-label">访问权限</label>
+            <select
+              className="admin-select"
+              value={visibility}
+              onChange={(e) =>
+                setVisibility(e.target.value as ContentVisibility)
+              }
+            >
+              <option value="public">完全公开</option>
+              <option value="password">暗号解锁</option>
+              <option value="auth">仅登录访客可见</option>
+            </select>
+          </div>
+          {visibility === "password" ? (
+            <>
+              <div className="admin-field">
+                <label className="admin-label">访问暗号 *</label>
+                <input
+                  type="password"
+                  className="admin-input"
+                  value={accessPassword}
+                  onChange={(e) => setAccessPassword(e.target.value)}
+                  placeholder="输入启封暗号…"
+                  required
+                />
+              </div>
+              <div className="admin-field admin-form-span-2">
+                <label className="admin-label">暗号提示（选填）</label>
+                <input
+                  className="admin-input"
+                  value={accessHint}
+                  onChange={(e) => setAccessHint(e.target.value)}
+                  placeholder="给访客的提示语…"
+                />
+              </div>
+            </>
+          ) : null}
           <div className="admin-field admin-form-span-2">
             <label className="admin-label">图片 / 视频附件（最多 9 个，可选）</label>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>

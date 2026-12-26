@@ -7,6 +7,7 @@ import { isBlurredMediaUrl } from "@/lib/media-blur";
 import { isVideoUrl, stripVideoHintHash } from "@/lib/media-type";
 import type { MemoDto, MemoListResult } from "@/server/modules/memos/contracts";
 import { CommentSection } from "../_components/CommentSection";
+import { ContentLockGate } from "../_components/ContentLockGate";
 import { ProtectedImage } from "../_components/ProtectedImage";
 import { buildPagedHref, formatEditorialDateTime } from "../_components/format";
 
@@ -171,7 +172,17 @@ export function MemosTimelineClient({
                   </div>
                 </header>
 
-                <div className="memo-content">{item.content}</div>
+                {item.locked ? (
+                  <ContentLockGate
+                    targetType="memo"
+                    targetId={item.id}
+                    visibility={item.visibility ?? "password"}
+                    hint={item.accessHint}
+                    compact
+                  />
+                ) : (
+                  <div className="memo-content">{item.content}</div>
+                )}
 
                 {item.images.length > 0 ? (
                   <div

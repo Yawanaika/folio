@@ -1,5 +1,10 @@
 import "server-only";
-import { and, count, desc, eq, gte } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray } from "drizzle-orm";
+import {
+  hasContentAccess,
+  hashContentPasswordSync,
+  type ContentAccessContext,
+} from "@/server/auth/content-unlock";
 import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { comment, likeRecord, memo } from "@/server/db/schema";
@@ -42,6 +47,9 @@ export function createMemosService(db: AppDatabase) {
       mood: row.mood,
       isPinned: row.isPinned,
       isPublic: row.isPublic,
+      visibility: row.visibility,
+      accessHint: row.accessHint,
+      hasPassword: Boolean(row.accessPasswordHash),
       likes: row.likes,
       commentCount: row.commentCount,
       createdAt: row.createdAt.toISOString(),
@@ -180,6 +188,14 @@ export function createMemosService(db: AppDatabase) {
 
     create(input: CreateMemoInput): MemoDto {
       const now = new Date();
+      const visibility = input.visibility ?? "public";
+      const accessPasswordHash =
+        visibility === "password" && input.accessPassword?.trim()
+          ? hashContentPasswordSync(input.accessPassword)
+          : "";
+      if (visibility === "password" && !accessPasswordHash) {
+        throw errors.validation("暗号保护模式必须设置访问暗号");
+      }
       const normalizedTags = parseMemoTags(input.tags, input.content).join(", ");
       const created = db
         .insert(memo)
@@ -190,6 +206,9 @@ export function createMemosService(db: AppDatabase) {
           mood: input.mood,
           isPinned: input.isPinned,
           isPublic: input.isPublic,
+          visibility,
+          accessPasswordHash,
+          accessHint: input.accessHint ?? "",
           likes: 0,
           commentCount: 0,
           createdAt: now,
@@ -205,6 +224,18 @@ export function createMemosService(db: AppDatabase) {
     update(id: number, input: UpdateMemoInput): MemoDto {
       const existing = db.select().from(memo).where(eq(memo.id, id)).get();
       if (!existing) throw errors.notFound("碎碎念不存在");
+
+      const nextVisibility = input.visibility ?? existing.visibility;
+      let nextPasswordHash = existing.accessPasswordHash;
+      if (input.clearAccessPassword || nextVisibility !== "password") {
+        nextPasswordHash = "";
+      }
+      if (input.accessPassword && input.accessPassword.trim()) {
+        nextPasswordHash = hashContentPasswordSync(input.accessPassword);
+      }
+      if (nextVisibility === "password" && !nextPasswordHash) {
+        throw errors.validation("暗号保护模式必须设置访问暗号");
+      }
 
       const nextContent = input.content ?? existing.content;
       const nextTags =
@@ -232,6 +263,11 @@ export function createMemosService(db: AppDatabase) {
           ...(input.mood !== undefined ? { mood: input.mood } : {}),
           ...(input.isPinned !== undefined ? { isPinned: input.isPinned } : {}),
           ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
+          visibility: nextVisibility,
+          accessPasswordHash: nextPasswordHash,
+          ...(input.accessHint !== undefined
+            ? { accessHint: input.accessHint }
+            : {}),
           updatedAt: new Date(),
         })
         .where(eq(memo.id, id))
@@ -240,6 +276,47 @@ export function createMemosService(db: AppDatabase) {
       if (!updated) throw errors.notFound("碎碎念不存在");
       invalidateDbCache(db, ["memos"]);
       return toDto(updated);
+    },
+
+    maskLockedItems(
+      items: MemoDto[],
+      accessCtx: ContentAccessContext,
+    ): MemoDto[] {
+      const restrictedIds = items
+        .filter((item) => item.visibility && item.visibility !== "public")
+        .map((item) => item.id);
+      if (restrictedIds.length === 0) return items;
+
+      const hashRows = db
+        .select({
+          id: memo.id,
+          visibility: memo.visibility,
+          accessPasswordHash: memo.accessPasswordHash,
+        })
+        .from(memo)
+        .where(inArray(memo.id, restrictedIds))
+        .all();
+      const map = new Map(hashRows.map((r) => [r.id, r]));
+
+      return items.map((item) => {
+        const meta = map.get(item.id);
+        if (!meta || meta.visibility === "public") return item;
+        const allowed = hasContentAccess({
+          targetType: "memo",
+          id: item.id,
+          visibility: meta.visibility,
+          accessPasswordHash: meta.accessPasswordHash,
+          context: accessCtx,
+        });
+        if (allowed) return { ...item, locked: false };
+        return {
+          ...item,
+          content: "",
+          images: [],
+          tagList: [],
+          locked: true,
+        };
+      });
     },
 
     delete(id: number): void {

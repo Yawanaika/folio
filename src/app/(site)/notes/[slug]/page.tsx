@@ -1,10 +1,19 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import {
+  getServerContentAccessContext,
+  hasContentAccess,
+} from "@/server/auth/content-unlock";
 import { getPublicSiteUrl } from "@/server/env";
 import { getRequestPublicPostBySlug } from "@/server/loaders";
 import { renderMarkdownWithTocCached } from "@/server/markdown";
 import { getCommentsService } from "@/server/modules/comments";
-import { postSlugSchema } from "@/server/modules/posts";
+import {
+  getPostsService,
+  getPublicKnowledgeGraphFromDefaultDb,
+  postSlugSchema,
+} from "@/server/modules/posts";
+import { getSeriesService } from "@/server/modules/series";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
@@ -12,6 +21,7 @@ import {
   toAbsoluteSiteUrl,
 } from "@/server/modules/settings";
 import { ArticleReader } from "../../_components/ArticleReader";
+import { ContentLockGate } from "../../_components/ContentLockGate";
 import { JsonLd } from "../../_components/JsonLd";
 import { postHref } from "../../_components/format";
 
@@ -34,18 +44,22 @@ export async function generateMetadata({
     });
   }
   const settings = loadSafePublicSettings();
+  const isRestricted = note.visibility && note.visibility !== "public";
   return buildPageMetadata({
     title: note.title,
-    description: note.summary || extractPlainExcerpt(note.content),
+    description: isRestricted
+      ? "此篇笔记已设置访问权限"
+      : note.summary || extractPlainExcerpt(note.content),
     path: `/notes/${encodeURIComponent(note.slug)}`,
-    image: note.cover,
+    image: isRestricted ? undefined : note.cover,
     imageAlt: note.title,
     type: "article",
+    robots: isRestricted ? { index: false, follow: false } : undefined,
     article: {
       publishedTime: note.publishedAt ?? note.createdAt,
       modifiedTime: note.updatedAt,
       authors: settings.author ? [settings.author] : undefined,
-      tags: note.tags.map((t) => t.name),
+      tags: isRestricted ? undefined : note.tags.map((t) => t.name),
       section: note.category?.name ?? "文章",
     },
   });
@@ -65,6 +79,35 @@ export default async function NoteDetailPage({
     notFound();
   }
 
+  const accessMeta = getPostsService().getAccessMetaById(note.id);
+  const accessCtx = await getServerContentAccessContext();
+  const allowed = hasContentAccess({
+    targetType: "post",
+    id: note.id,
+    visibility: accessMeta?.visibility ?? note.visibility,
+    accessPasswordHash: accessMeta?.accessPasswordHash,
+    context: accessCtx,
+  });
+
+  if (!allowed) {
+    return (
+      <article className="sheet-enter standalone-page">
+        <header className="article-header">
+          <div className="article-kicker">
+            <span className="article-kicker-kind">NOTE</span>
+          </div>
+          <h1 className="article-title">{note.title}</h1>
+        </header>
+        <ContentLockGate
+          targetType="post"
+          targetId={note.id}
+          visibility={accessMeta?.visibility ?? "password"}
+          hint={accessMeta?.accessHint || note.accessHint}
+        />
+      </article>
+    );
+  }
+
   const linkKinds = new Map(note.outboundLinks.map((l) => [l.slug, l.kind]));
   const linkKey = note.outboundLinks.map((l) => `${l.slug}:${l.kind}`).join(",");
   const { html, toc } = await renderMarkdownWithTocCached(
@@ -73,6 +116,11 @@ export default async function NoteDetailPage({
     (targetSlug) => postHref(linkKinds.get(targetSlug) ?? "post", targetSlug),
   );
   const initialComments = getCommentsService().listPublic("post", note.id);
+  const localGraph = getPublicKnowledgeGraphFromDefaultDb(note.slug);
+  const seriesContext = getSeriesService().getPostSeriesContext(
+    note.series?.id,
+    note.id,
+  );
 
   const settings = loadSafePublicSettings();
   const siteUrl = getPublicSiteUrl();
@@ -125,6 +173,8 @@ export default async function NoteDetailPage({
         html={html}
         toc={toc}
         initialComments={initialComments}
+        localGraph={localGraph}
+        seriesContext={seriesContext}
       />
     </>
   );

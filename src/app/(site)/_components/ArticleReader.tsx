@@ -2,8 +2,12 @@ import Link from "next/link";
 import type { TocEntry } from "@/server/markdown";
 import type { CommentListResult } from "@/server/modules/comments/contracts";
 import type { PostDetailDto } from "@/server/modules/posts";
+import type { KnowledgeGraphData } from "@/server/modules/posts/graph";
+import type { PostSeriesContextDto } from "@/server/modules/series";
 import { ArticleEnhancer } from "./ArticleEnhancer";
 import { CommentSection } from "./CommentSection";
+import { KnowledgeGraph } from "./KnowledgeGraph";
+import { NewsletterSubscribeBox } from "./NewsletterSubscribeBox";
 import { PostEngagement } from "./PostEngagement";
 import { ProtectedImage } from "./ProtectedImage";
 import { formatEditorialDate, maturityText, postHref } from "./format";
@@ -13,6 +17,8 @@ interface ArticleReaderProps {
   html: string;
   toc: TocEntry[];
   initialComments?: CommentListResult;
+  localGraph?: KnowledgeGraphData;
+  seriesContext?: PostSeriesContextDto | null;
 }
 
 export function ArticleReader({
@@ -20,6 +26,8 @@ export function ArticleReader({
   html,
   toc,
   initialComments,
+  localGraph,
+  seriesContext,
 }: ArticleReaderProps) {
   const hasToc = toc.length > 0;
   const hasLinks =
@@ -86,6 +94,78 @@ export function ArticleReader({
               <span>{post.views.toLocaleString("zh-CN")} 次阅读</span>
             </div>
           </header>
+
+          {seriesContext ? (
+            <details className="series-nav-card">
+              <summary className="series-nav-summary">
+                <div className="series-nav-summary-left">
+                  <span className="series-nav-kicker">专栏连载</span>
+                  <Link
+                    href={`/series/${encodeURIComponent(seriesContext.series.slug)}`}
+                    className="series-nav-title"
+                  >
+                    《{seriesContext.series.title}》
+                  </Link>
+                </div>
+                <span className="series-nav-progress">
+                  第 {seriesContext.index + 1} / {seriesContext.total} 篇 ▾
+                </span>
+              </summary>
+              <ol className="series-nav-list">
+                {seriesContext.items.map((item, idx) => {
+                  const isCurrent = item.id === post.id;
+                  return (
+                    <li
+                      key={item.id}
+                      className={`series-nav-item${isCurrent ? " is-current" : ""}`}
+                    >
+                      <span className="series-nav-num">
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                      {isCurrent ? (
+                        <span className="series-nav-item-title">
+                          {item.title}
+                        </span>
+                      ) : (
+                        <Link
+                          href={postHref(item.kind, item.slug)}
+                          className="series-nav-item-link"
+                        >
+                          {item.title}
+                        </Link>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+              {seriesContext.prev || seriesContext.next ? (
+                <div className="series-nav-pager">
+                  {seriesContext.prev ? (
+                    <Link
+                      href={postHref(
+                        seriesContext.prev.kind,
+                        seriesContext.prev.slug,
+                      )}
+                    >
+                      ← 上一章：{seriesContext.prev.title}
+                    </Link>
+                  ) : (
+                    <span />
+                  )}
+                  {seriesContext.next ? (
+                    <Link
+                      href={postHref(
+                        seriesContext.next.kind,
+                        seriesContext.next.slug,
+                      )}
+                    >
+                      下一章：{seriesContext.next.title} →
+                    </Link>
+                  ) : null}
+                </div>
+              ) : null}
+            </details>
+          ) : null}
 
           {post.cover ? (
             <ProtectedImage
@@ -164,6 +244,18 @@ export function ArticleReader({
               </section>
             ) : null}
 
+            {localGraph && localGraph.nodes.length > 1 ? (
+              <section className="local-graph-section" aria-label="本文局部知识图谱">
+                <div className="local-graph-head">
+                  <h2 className="backlinks-title">局部知识图谱</h2>
+                  <Link href="/graph" className="local-graph-more">
+                    查看全站图谱 →
+                  </Link>
+                </div>
+                <KnowledgeGraph data={localGraph} mode="local" />
+              </section>
+            ) : null}
+
             {post.related && post.related.length > 0 ? (
               <section className="related-posts-section" aria-label="相关阅读">
                 <h2 className="backlinks-title">相关阅读</h2>
@@ -212,6 +304,8 @@ export function ArticleReader({
                 </div>
               </nav>
             ) : null}
+
+            <NewsletterSubscribeBox compact />
 
             <CommentSection
               key={post.id}

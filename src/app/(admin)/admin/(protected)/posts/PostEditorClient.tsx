@@ -34,7 +34,13 @@ import {
   isVideoMime,
   VIDEO_ACCEPT_ATTR,
 } from "@/lib/media-type";
-import type { PostKind, PostMaturity, PostStatus } from "@/server/db/schema";
+import type {
+  ContentVisibility,
+  PostKind,
+  PostMaturity,
+  PostStatus,
+} from "@/server/db/schema";
+import type { SeriesDto } from "@/server/modules/series/contracts";
 import type { MediaDto } from "@/server/modules/media";
 import type {
   PostDetailDto,
@@ -54,6 +60,7 @@ interface PostEditorClientProps {
   initialPost?: PostDetailDto;
   initialDraft?: PostDraftDto | null;
   categories: CategoryDto[];
+  seriesList?: SeriesDto[];
 }
 
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -80,6 +87,7 @@ export function PostEditorClient({
   initialPost,
   initialDraft,
   categories,
+  seriesList = [],
 }: PostEditorClientProps) {
   const router = useRouter();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -99,6 +107,20 @@ export function PostEditorClient({
   const [categoryId, setCategoryId] = useState<string>(
     initialPost?.category ? String(initialPost.category.id) : "",
   );
+  const [seriesId, setSeriesId] = useState<string>(
+    initialPost?.series ? String(initialPost.series.id) : "",
+  );
+  const [seriesOrder, setSeriesOrder] = useState<string>(
+    String(initialPost?.seriesOrder ?? 0),
+  );
+  const [visibility, setVisibility] = useState<ContentVisibility>(
+    initialPost?.visibility ?? "public",
+  );
+  const [accessPassword, setAccessPassword] = useState("");
+  const [hasExistingPassword, setHasExistingPassword] = useState(
+    Boolean(initialPost?.hasPassword),
+  );
+  const [accessHint, setAccessHint] = useState(initialPost?.accessHint ?? "");
   const [tagsText, setTagsText] = useState(
     initialPost?.tags.map((t) => t.name).join(", ") ?? "",
   );
@@ -156,14 +178,19 @@ export function PostEditorClient({
       content,
       cover,
       categoryId: categoryId ? Number(categoryId) : null,
+      seriesId: seriesId ? Number(seriesId) : null,
+      seriesOrder: Number.parseInt(seriesOrder, 10) || 0,
       tags: parsedTags(),
       status,
+      visibility,
+      accessHint,
       isPinned,
       publishedAt,
       scheduledAt:
         status === "scheduled" ? fromDatetimeLocalValue(scheduledAt) : null,
     };
   }, [
+    accessHint,
     categoryId,
     content,
     cover,
@@ -173,6 +200,9 @@ export function PostEditorClient({
     parsedTags,
     publishedAt,
     scheduledAt,
+    seriesId,
+    seriesOrder,
+    visibility,
     slug,
     status,
     summary,
@@ -287,6 +317,14 @@ export function PostEditorClient({
       setNotice({ type: "error", text: "定时发布状态请先选择发布时间" });
       return;
     }
+    if (
+      visibility === "password" &&
+      !accessPassword.trim() &&
+      !hasExistingPassword
+    ) {
+      setNotice({ type: "error", text: "暗号保护模式请填写访问暗号" });
+      return;
+    }
 
     savingRef.current = true;
     autosaveSeqRef.current++;
@@ -305,8 +343,15 @@ export function PostEditorClient({
         content,
         cover,
         categoryId: categoryId ? Number(categoryId) : null,
+        seriesId: seriesId ? Number(seriesId) : null,
+        seriesOrder: Number.parseInt(seriesOrder, 10) || 0,
         tags: parsedTags(),
         status,
+        visibility,
+        ...(visibility === "password" && accessPassword.trim()
+          ? { accessPassword: accessPassword.trim() }
+          : {}),
+        accessHint: accessHint.trim(),
         isPinned,
         scheduledAt:
           status === "scheduled" ? fromDatetimeLocalValue(scheduledAt) : null,
@@ -325,11 +370,26 @@ export function PostEditorClient({
           payload,
         );
         setPublishedAt(updated.publishedAt);
+        setHasExistingPassword(Boolean(updated.hasPassword));
+        setAccessPassword("");
         lastCleanSnapshotRef.current = JSON.stringify({
-          ...payload,
-          title: payload.title || "Untitled",
-          slug: payload.slug || "untitled",
+          kind: updated.kind,
+          maturity: updated.maturity,
+          title: updated.title.trim() || "Untitled",
+          slug: updated.slug.trim() || "untitled",
+          summary: updated.summary,
+          content: updated.content,
+          cover: updated.cover,
+          categoryId: updated.category ? updated.category.id : null,
+          seriesId: updated.series ? updated.series.id : null,
+          seriesOrder: updated.seriesOrder ?? 0,
+          tags: updated.tags.map((t) => t.name),
+          status: updated.status,
+          visibility: updated.visibility ?? "public",
+          accessHint: updated.accessHint ?? "",
+          isPinned: updated.isPinned,
           publishedAt: updated.publishedAt,
+          scheduledAt: updated.scheduledAt,
         });
         setPendingDraft(null);
         setDraftState("");
@@ -346,9 +406,12 @@ export function PostEditorClient({
       setSaving(false);
     }
   }, [
+    accessHint,
+    accessPassword,
     categoryId,
     content,
     cover,
+    hasExistingPassword,
     initialPost,
     isPinned,
     kind,
@@ -357,10 +420,13 @@ export function PostEditorClient({
     parsedTags,
     router,
     scheduledAt,
+    seriesId,
+    seriesOrder,
     slug,
     status,
     summary,
     title,
+    visibility,
   ]);
 
   const handleSaveRef = useRef(handleSave);
@@ -646,12 +712,19 @@ export function PostEditorClient({
         maturity={maturity}
         status={status}
         categoryId={categoryId}
+        seriesId={seriesId}
+        seriesOrder={seriesOrder}
+        visibility={visibility}
+        accessPassword={accessPassword}
+        accessHint={accessHint}
+        hasExistingPassword={hasExistingPassword}
         tagsText={tagsText}
         cover={cover}
         summary={summary}
         scheduledAt={scheduledAt}
         isPinned={isPinned}
         categories={categories}
+        seriesList={seriesList}
         uploading={uploading}
         onTitleChange={(next) => {
           setTitle(next);
@@ -667,6 +740,11 @@ export function PostEditorClient({
         onMaturityChange={setMaturity}
         onStatusChange={setStatus}
         onCategoryIdChange={setCategoryId}
+        onSeriesIdChange={setSeriesId}
+        onSeriesOrderChange={setSeriesOrder}
+        onVisibilityChange={setVisibility}
+        onAccessPasswordChange={setAccessPassword}
+        onAccessHintChange={setAccessHint}
         onTagsTextChange={setTagsText}
         onCoverChange={setCover}
         onSummaryChange={setSummary}

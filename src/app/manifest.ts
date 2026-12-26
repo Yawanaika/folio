@@ -18,6 +18,15 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#faf8f5",
     theme_color: "#1f1d1a",
     lang: settings.language || "zh-CN",
+    share_target: {
+      action: "/admin/capture",
+      method: "GET",
+      params: {
+        title: "title",
+        text: "text",
+        url: "url",
+      },
+    },
     ...(settings.favicon
       ? {
           icons: [

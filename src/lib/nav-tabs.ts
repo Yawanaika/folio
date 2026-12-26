@@ -24,6 +24,7 @@ export const PRIMARY_NAV_HREFS = new Set([
 
 export const COLLECTION_NAV_HREFS = new Set([
   "/bookmarks",
+  "/books",
   "/photos",
   "/music",
   "/games",

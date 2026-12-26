@@ -9,6 +9,7 @@ import type { AppDatabase } from "@/server/db/client";
 import {
   likeRecord,
   memo,
+  notFoundLog,
   post,
   postView,
   siteMetric,
@@ -648,6 +649,21 @@ export function createReactionsService(db: AppDatabase) {
         visitors: r.visitors,
       }));
 
+      const notFoundRows = db
+        .select()
+        .from(notFoundLog)
+        .orderBy(desc(notFoundLog.hitCount), desc(notFoundLog.lastSeenAt))
+        .limit(20)
+        .all();
+
+      const topNotFound = notFoundRows.map((r) => ({
+        id: r.id,
+        path: r.path,
+        hitCount: r.hitCount,
+        lastReferrerHost: r.lastReferrerHost,
+        lastSeenAt: r.lastSeenAt.toISOString(),
+      }));
+
       return {
         days,
         ...headline,
@@ -658,6 +674,7 @@ export function createReactionsService(db: AppDatabase) {
         topPages,
         topReferrers,
         devices,
+        topNotFound,
       };
     },
   };

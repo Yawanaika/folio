@@ -282,6 +282,7 @@ export const DEFAULT_NAV_TABS: NavTabItem[] = [
   { id: "memos", label: "动态", href: "/memos", icon: "none", enabled: true, group: "primary" },
   { id: "projects", label: "项目", href: "/projects", icon: "none", enabled: true, group: "primary" },
   { id: "bookmarks", label: "书签", href: "/bookmarks", icon: "none", enabled: true, group: "collection" },
+  { id: "books", label: "书单", href: "/books", icon: "none", enabled: true, group: "collection" },
   { id: "photos", label: "照片墙", href: "/photos", icon: "none", enabled: true, group: "collection" },
   { id: "music", label: "音乐", href: "/music", icon: "none", enabled: true, group: "collection" },
   { id: "games", label: "游戏", href: "/games", icon: "none", enabled: true, group: "collection" },
@@ -302,6 +303,7 @@ export const PRIMARY_NAV_HREFS = new Set([
 
 export const COLLECTION_NAV_HREFS = new Set([
   "/bookmarks",
+  "/books",
   "/photos",
   "/music",
   "/games",
@@ -359,6 +361,22 @@ const PREVIOUS_WITH_GAMES_NAV_SNAPSHOT: ReadonlyArray<NavTabItem> = [
   { id: "search", label: "搜索", href: "/search", icon: "none", enabled: true, group: "primary" },
 ];
 
+const PREVIOUS_WITH_ANIME_NAV_SNAPSHOT: ReadonlyArray<NavTabItem> = [
+  { id: "posts", label: "文章", href: "/posts", icon: "none", enabled: true, group: "primary" },
+  { id: "memos", label: "动态", href: "/memos", icon: "none", enabled: true, group: "primary" },
+  { id: "projects", label: "项目", href: "/projects", icon: "none", enabled: true, group: "primary" },
+  { id: "bookmarks", label: "书签", href: "/bookmarks", icon: "none", enabled: true, group: "collection" },
+  { id: "photos", label: "照片墙", href: "/photos", icon: "none", enabled: true, group: "collection" },
+  { id: "music", label: "音乐", href: "/music", icon: "none", enabled: true, group: "collection" },
+  { id: "games", label: "游戏", href: "/games", icon: "none", enabled: true, group: "collection" },
+  { id: "anime", label: "番剧", href: "/anime", icon: "none", enabled: true, group: "collection" },
+  { id: "now", label: "此刻", href: "/now", icon: "none", enabled: true, group: "primary" },
+  { id: "guestbook", label: "留言板", href: "/guestbook", icon: "none", enabled: true, group: "footer" },
+  { id: "friends", label: "友链", href: "/friends", icon: "none", enabled: true, group: "footer" },
+  { id: "about", label: "关于", href: "/about", icon: "none", enabled: true, group: "footer" },
+  { id: "search", label: "搜索", href: "/search", icon: "none", enabled: true, group: "primary" },
+];
+
 export function resolveNavTabGroup(
   tab: Pick<NavTabItem, "href" | "group">,
 ): NavTabGroup {
@@ -376,8 +394,9 @@ export function isLegacyDefaultNavTabs(raw: unknown): boolean {
   if (!Array.isArray(raw)) {
     return false;
   }
-  if (raw.length === LEGACY_DEFAULT_NAV_SNAPSHOT.length) {
-    return raw.every((entry, idx) => {
+  if (
+    raw.length === LEGACY_DEFAULT_NAV_SNAPSHOT.length &&
+    raw.every((entry, idx) => {
       if (!entry || typeof entry !== "object") return false;
       const obj = entry as Record<string, unknown>;
       if ("group" in obj && obj.group !== undefined) return false;
@@ -389,7 +408,9 @@ export function isLegacyDefaultNavTabs(raw: unknown): boolean {
         (obj.icon === undefined || obj.icon === expected.icon) &&
         (obj.enabled === undefined || obj.enabled === expected.enabled)
       );
-    });
+    })
+  ) {
+    return true;
   }
   const matchSnapshot = (snapshot: ReadonlyArray<NavTabItem>) =>
     raw.length === snapshot.length &&
@@ -408,7 +429,8 @@ export function isLegacyDefaultNavTabs(raw: unknown): boolean {
     });
 
   return matchSnapshot(PREVIOUS_DEFAULT_NAV_SNAPSHOT) ||
-      matchSnapshot(PREVIOUS_WITH_GAMES_NAV_SNAPSHOT);
+      matchSnapshot(PREVIOUS_WITH_GAMES_NAV_SNAPSHOT) ||
+      matchSnapshot(PREVIOUS_WITH_ANIME_NAV_SNAPSHOT);
 }
 
 export type SiteHeaderNavItem =
