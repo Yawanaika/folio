@@ -19,6 +19,7 @@
     "db:restore": "tsx scripts/db-restore.ts",
     "db:restore:r2": "tsx scripts/db-restore-r2.ts",
     "db:reconcile": "tsx scripts/db-reconcile.ts",
+    "friends:sync-feeds": "tsx scripts/sync-friend-feeds.ts",
     "db:seed-demo": "tsx --conditions=react-server scripts/seed-demo.ts"
   },
   "engines": {

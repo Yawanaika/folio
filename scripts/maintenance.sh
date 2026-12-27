@@ -48,4 +48,10 @@ DATABASE_PATH="$DATABASE_PATH" BACKUP_DIR="$BACKUP_DIR" pnpm db:backup "${BACKUP
 echo "[folio-maintenance] reconciling counters and FTS5 index..."
 DATABASE_PATH="$DATABASE_PATH" pnpm db:reconcile
 
+if [[ "${SKIP_FRIEND_FEED_SYNC:-0}" != "1" && "${SITE_READ_ONLY:-0}" != "1" ]]; then
+  echo "[folio-maintenance] syncing friend blogroll RSS feeds..."
+  DATABASE_PATH="$DATABASE_PATH" pnpm friends:sync-feeds \
+    || echo "[folio-maintenance] warning: friend feed sync encountered an error (non-fatal)." >&2
+fi
+
 echo "[folio-maintenance] completed successfully."

@@ -8,7 +8,11 @@ import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { friendFeedItem, friendLink } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
-import { isPublicIp } from "@/server/modules/imagebed/client";
+import { isPublicIp } from "@/server/storage/public-ip";
+import {
+  fetchSafeFeedBody,
+  parseFriendFeed,
+} from "@/server/storage/friend-feed";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import type {
@@ -19,137 +23,8 @@ import type {
   FriendLinkDto,
   UpdateFriendInput,
 } from "./contracts";
-import { parseFriendFeed } from "./feed-parser";
 
 const CHECK_TIMEOUT_MS = 8_000;
-const FEED_MAX_BYTES = 512 * 1024;
-
-function fetchPinnedText(
-  parsed: URL,
-  pinned: { address: string; family: 4 | 6 },
-): Promise<{ status: number; body: string }> {
-  const isHttps = parsed.protocol === "https:";
-  const requester = isHttps ? httpsRequest : httpRequest;
-  const host = parsed.hostname.replace(/^\[|\]$/g, "");
-
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const done = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      fn();
-    };
-
-    const req = requester(
-      {
-        protocol: parsed.protocol,
-        hostname: pinned.address,
-        family: pinned.family,
-        port: parsed.port || undefined,
-        method: "GET",
-        path: `${parsed.pathname}${parsed.search}` || "/",
-        ...(isHttps && !isIP(host) ? { servername: host } : {}),
-        headers: {
-          Host: parsed.host,
-          "user-agent": "Folio-Blogroll/1.0",
-          accept:
-            "application/rss+xml, application/atom+xml, application/feed+json, application/xml, text/xml;q=0.9, */*;q=0.5",
-        },
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        const chunks: Buffer[] = [];
-        let bytes = 0;
-        res.on("data", (chunk: Buffer) => {
-          bytes += chunk.length;
-          if (bytes <= FEED_MAX_BYTES) {
-            chunks.push(chunk);
-          } else {
-            res.destroy();
-          }
-        });
-        res.on("end", () => {
-          done(() =>
-            resolve({ status, body: Buffer.concat(chunks).toString("utf8") }),
-          );
-        });
-        res.on("error", (err) => done(() => reject(err)));
-      },
-    );
-
-    const timer = setTimeout(() => {
-      req.destroy(new Error("拉取 RSS 超时"));
-    }, CHECK_TIMEOUT_MS);
-
-    req.on("error", (err) => done(() => reject(err)));
-    req.end();
-  });
-}
-
-async function fetchSafeFeedBody(
-  rawUrl: string,
-  fetcher: typeof fetch = fetch,
-): Promise<{ ok: boolean; body: string; error: string }> {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return { ok: false, body: "", error: "RSS 地址无效" };
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { ok: false, body: "", error: "不支持的协议" };
-  }
-  const host = parsed.hostname.replace(/^\[|\]$/g, "");
-  let pinned: { address: string; family: 4 | 6 };
-  if (isIP(host)) {
-    if (!isPublicIp(host)) {
-      return { ok: false, body: "", error: "禁止拉取内网地址" };
-    }
-    pinned = { address: host, family: isIP(host) as 4 | 6 };
-  } else {
-    try {
-      const resolved = await lookup(host, { all: true, order: "verbatim" });
-      if (
-        resolved.length === 0 ||
-        resolved.some((addr) => !isPublicIp(addr.address))
-      ) {
-        return { ok: false, body: "", error: "域名解析到非公网地址" };
-      }
-      const first = resolved[0]!;
-      pinned = { address: first.address, family: first.family as 4 | 6 };
-    } catch {
-      return { ok: false, body: "", error: "DNS 解析失败" };
-    }
-  }
-
-  try {
-    if (fetcher === fetch) {
-      const res = await fetchPinnedText(parsed, pinned);
-      if (res.status < 200 || res.status >= 300) {
-        return { ok: false, body: "", error: `HTTP ${res.status}` };
-      }
-      return { ok: true, body: res.body, error: "" };
-    }
-    const res = await fetcher(parsed.toString(), {
-      method: "GET",
-      redirect: "error",
-      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
-      return { ok: false, body: "", error: `HTTP ${res.status}` };
-    }
-    const text = (await res.text()).slice(0, FEED_MAX_BYTES);
-    return { ok: true, body: text, error: "" };
-  } catch (err) {
-    return {
-      ok: false,
-      body: "",
-      error: err instanceof Error ? err.message.slice(0, 120) : "拉取失败",
-    };
-  }
-}
 
 function sendPinnedProbe(
   parsed: URL,
