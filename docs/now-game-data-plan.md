@@ -2,7 +2,7 @@
 
 > **目标**：在 `/now` 页面新增游戏动态/档案展示区，覆盖 **Warframe（星际战甲）**、**FGO（Fate/Grand Order）**、**碧蓝航线（Azur Lane）** 三款游戏。所有外部数据源请求均在 **Folio 服务端**完成，并配合本地 SQLite 持久化缓存 + 内存 TTL，**绝不向前端暴露任何上游接口地址、凭证、账号内部 ID 或直连请求**。
 >
-> **状态**：待确认方案（本文档重点调研三款游戏真实可用的数据接口边界，确认展示内容与数据来源后再开发）。
+> **状态**：已实施归档（对应 `/now` 与 `/games` 聚合模块 `src/server/modules/now/`、`src/server/modules/games/`；现行架构见 [`docs/architecture.md`](./architecture.md)）。
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **目标**：将 Folio 现有的单源 GitHub 评论登录升级为**统一多源第三方身份认证体系**，同时支持 **Google、X（Twitter）、Telegram、LINUX DO、GitHub** 五种登录方式；兼容**游客登录**与**管理员登录**；采集昵称、头像、邮箱、平台唯一 ID 与个人主页链接；并在评论/留言区提供一键打开访客 X / Telegram / LINUX DO / GitHub 个人主页的能力。
 >
-> **状态**：待确认方案（本文档为架构与接口设计，确认后再执行迁移与开发）。
+> **状态**：已实施归档（对应迁移 `0008` 与模块 `src/server/modules/oauth/`，并已扩展支持 Steam；现行架构见 [`docs/architecture.md`](./architecture.md)）。
 
 ---
 

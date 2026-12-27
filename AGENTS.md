@@ -34,7 +34,7 @@ pnpm build       # 生产构建（CI 也会跑）
 
 四条必须全绿才算完成。测试环境变量已由 `vitest.config.mts` 注入（`AUTH_SECRET` / `VISITOR_SALT` / `NODE_ENV=test`），`server-only` 由 `tests/server-only-stub.ts` 替身。
 
-新增领域逻辑时，先跑 `ls src/server/modules` 看有没有可复用的模块（当前共 22 个领域模块），别新开一套。
+新增领域逻辑时，先跑 `ls src/server/modules` 看有没有可复用的模块（当前共 28 个领域模块），别新开一套。
 
 ## 2. 分层与目录
 
@@ -43,7 +43,10 @@ src/app/(site)     公开前台，Server Components 直接调用领域服务（�
 src/app/(admin)    管理后台，独立 layout 与 admin.css；交互组件用 "use client"
 src/app/api        写操作与公开 REST，全部经 handle() 包装
 src/app/m          同域媒体代理路由（/m/[...path]，含模糊保护与 CSP 沙箱）
-src/server/**      仅服务端，每个文件首行 import "server-only"
+src/app/go         短链跳转兜底路由（正常由 src/proxy.ts O(1) 缓存拦截重定向）
+src/proxy.ts       Next.js 16 Node.js Proxy，拦截 301/302 重定向与 /go/* 短链
+src/server/**      仅服务端，应用模块首行 import "server-only"（storage 中供 CLI 复用的纯工具除外）
+src/server/cache   进程级 DbRuntimeCache（基于 PRAGMA data_version 自动感知跨进程写入）
 src/server/modules 领域模块：contracts.ts + service.ts + index.ts (+ service.test.ts)
 src/lib            前后端共享的纯工具 / DTO（不得依赖 server-only，尽量避免引入 Zod）
 src/components     跨端纯展示组件（SVG 图标、签名引擎）
@@ -56,13 +59,13 @@ src/components     跨端纯展示组件（SVG 图标、签名引擎）
 
 ## 3. 数据库铁律
 
-- **已应用的迁移文件不可修改**：`runMigrations` 会校验 `__migrations.sha256`，改一个字节就整体中止。要改结构就新增 `src/server/db/migrations/0013_xxx.sql`（当前已至 `0012`，编号递增、文件名描述性）。
+- **已应用的迁移文件不可修改**：`runMigrations` 会校验 `__migrations.sha256`，改一个字节就整体中止。要改结构就新增 `src/server/db/migrations/0016_xxx.sql`（当前已至 `0015`，编号递增、文件名描述性）。
 - 命名：**表名/列名 `snake_case`，TS 属性与 API JSON `camelCase`**。
 - 类型：时间戳一律 `INTEGER` UTC epoch 毫秒；布尔一律 `INTEGER` 0/1；JSON 存 `text` 并过 Zod 解析。
-- 改 schema 时三件套同步：`src/server/db/schema/*.ts` → 新迁移 SQL → 需要时补 `pnpm db:reconcile` 的对账逻辑（冗余计数、FTS5 索引、`post_link` 重建）。
+- 改 schema 时三件套同步：`src/server/db/schema/*.ts` → 新迁移 SQL → 需要时补 `pnpm db:reconcile` 的对账/清理逻辑（冗余计数、FTS5 索引、`post_link` 重建、`not_found_log` / 过期未确认订阅 / 友链聚合裁剪）。
 - `post_search` 与 `bookmark_search` 是 FTS5 外部内容表（`tokenize='trigram'`），由触发器（带 `AFTER UPDATE OF ... WHEN ...` 避免写放大）同步；不要手写 insert 进它。
 - 多步写事务统一使用 `db.transaction(..., { behavior: "immediate" })`，避免 WAL 模式下读升级写触发 `SQLITE_BUSY_SNAPSHOT`。
-- **严禁 `cp` 正在使用的 `.db`**（会丢 WAL）。备份只用 `pnpm db:backup`，恢复用 `pnpm db:restore`（默认强制校验 `.sha256`）。
+- **严禁 `cp` 正在使用的 `.db`**（会丢 WAL）。备份只用 `pnpm db:backup`（或 `pnpm db:backup:r2` 异地加密热备），恢复用 `pnpm db:restore` / `pnpm db:restore:r2`（默认强制校验 `.sha256`）。
 
 ## 4. HTTP 与安全约定
 
@@ -83,15 +86,17 @@ export async function POST(request: Request) {
 }
 ```
 
-- 后台鉴权分两级：常规管理接口用 `await requireAdmin()`（允许 Cookie 会话或 Bot Bearer Token）；高敏安全/配置接口（改密、系统设置、OAuth/Bot/图床配置与连通性测试、审计日志、网易云 Cookie 等）必须用 `await requireAdminSession()`（仅 Cookie 会话，拒绝 Bot Token）。
-- 管理员会话 JWT 携带 `ver`（对应 `user.token_version`），修改密码或登出时会递增吊销旧会话。
+- 后台鉴权分两级：常规管理接口用 `await requireAdmin()`（允许 Cookie 会话或 Bot Bearer Token）；高敏安全/配置接口（改密、TOTP 2FA、Passkey 注册/管理、系统设置、OAuth/Bot/图床/邮件通道/R2 备份配置与测试、邮件群发、导入导出、审计日志、网易云 Cookie 等）必须用 `await requireAdminSession()`（仅 Cookie 会话，拒绝 Bot Token）。
+- 管理员会话 JWT 携带 `ver`（对应 `user.token_version`），修改密码或登出时会递增吊销旧会话；密码登录与第三方管理员登录均强制接入 TOTP 两步验证与失败锁定校验，另支持 WebAuthn Passkey 无密码登录。
+- 暗号锁内容（`visibility = 'password'`）的访问授权存于 `HttpOnly` 签名 Cookie（`folio_unlock`）；所有公开出口（RSS `/rss.xml`、JSON Feed `/feed.json`、Sitemap、搜索、知识图谱、动态标签统计与原始 Markdown 接口）均必须过滤或脱敏，严禁明文泄露。
 - 错误统一抛 `errors.xxx()`（`badRequest / unauthorized / forbidden / notFound / conflict / payloadTooLarge / validation / rateLimited / internal / upstream / readOnly`），不要手搓 `Response.json({error})`；`handle()` 自动映射 `SQLITE_BUSY*` / `SQLITE_LOCKED*` 为 `503`。
 - 客户端 IP 仅按 `TRUSTED_PROXY_HEADER`（默认 `x-real-ip`，Cloudflare 代理/Tunnel 设为 `cf-connecting-ip`）提取，禁止在业务层直接信任任意 `X-Forwarded-For` / `CF-Connecting-IP`。
 - `site_setting` 中 `private.*` 键仅限服务端内部读写，严禁暴露给通用 `settings` 列表/批量更新接口。
 - 审计日志由 `runWithAuditContext` / `handle()` 自动落库，写操作不要自己插 `audit_log`。
 - 图床 Token 只能在服务端解密使用；浏览器永远拿不到明文，上传一律走 `POST /api/admin/media/upload`（图片 `sharp` 限制像素上限，视频限 50MB）。
 - 公开侧输出的站内媒体 URL 需经 `createSiteMediaRewriter()`（原始 Markdown 接口另过 `redactBlurredUrlsInText()`），避免模糊保护资源的原图直链泄露。
-- 新的出站请求（第三方 API）要复用 `src/server/http` 的超时、大小上限、禁重定向 / SSRF 校验思路，不要裸 `fetch` 无超时。
+- 新的出站请求（第三方 API、友链 RSS 抓取、原生 SMTP 发信）要复用 `src/server/storage/public-ip.ts` / `src/server/http` 的超时、大小上限、禁重定向与 DNS Pinning SSRF 校验，不要裸 `fetch` 无超时。
+- 发信通道支持零依赖原生 SMTP（STARTTLS / SSL）与 Resend / Webhook 降级，用于评论回复通知与 Newsletter 双重确认/文章推送。
 
 ## 5. 前端约定
 
@@ -107,7 +112,7 @@ export async function POST(request: Request) {
 
 - Service / 路由的测试文件与被测文件同目录：`src/server/modules/xxx/service.test.ts` 或 `route.test.ts`；Vitest include 覆盖 `src/**`、`tests/**`、`scripts/**`。
 - 优先用 `:memory:` + `runMigrations` 建库，跑真 SQL 而不是 mock Drizzle。
-- 改动 HTTP 包装、迁移器、鉴权、OAuth、搜索、媒体代理/模糊保护或图床时，必须补/改对应测试。
+- 改动 HTTP 包装、迁移器、鉴权/2FA/Passkey、OAuth、暗号锁/RSS/Sitemap、搜索、媒体代理/模糊保护、发信通道、图床或运维脚本时，必须补/改对应测试。
 
 ## 7. 提交、CI 与部署
 
@@ -119,7 +124,7 @@ export async function POST(request: Request) {
 ## 8. 已知坑
 
 - `next build` 会无持久化卷执行：DB 客户端必须保持 `getDb()` 的延迟初始化，不要在模块顶层 `openDatabase()`；`src/app/robots.ts` 须保持 `export const dynamic = "force-dynamic"`，避免构建期把 `SITE_URL` 固化为 `localhost`。
-- 迁移目录是运行时路径：Dockerfile 专门 `COPY src/server/db` 与 `scripts`，新增运行时依赖这些目录的文件要确认镜像里有。
+- 迁移目录与运维依赖是运行时路径：Dockerfile 专门 `COPY src/server/db`、`src/server/storage`、`src/server/auth/password.ts` 与 `scripts`；新增供容器内 CLI 脚本（如 `maintenance.sh`、`friends:sync-feeds`）复用的纯工具应放在 `src/server/storage/`（不引入 `server-only` 与 `@/` 别名），并确认镜像里有。
 - 运维脚本不加载 `.env.local`；非默认库路径必须显式 `DATABASE_PATH=...`。
 - 前台详情页 SSR **不**自增阅读量（会被 prefetch 刷），计数由客户端延迟打点；别在 Server Component 里加写入。
 - 不要在 `package.json` 添加 `packageManager` 字段，避免离线/沙箱环境中 Corepack 触发外网拉取导致构建失败。

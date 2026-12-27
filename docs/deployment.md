@@ -151,19 +151,22 @@ FOLIO_IMAGE=ghcr.io/yawanaika/folio:sha-1a2b3c4
 | `/data/folio.db` | `data/folio.db` | SQLite 主库（WAL 模式） |
 | `/backups` | `backups/` | WAL 安全在线热备与 SHA-256 元数据 |
 
-### 在线热备与对账（推荐每日定时）
+### 在线热备、对账与友链聚合同步（推荐每日定时）
 
-严禁在运行中直接 `cp` 拷贝 WAL 模式下的 `folio.db`。使用内置运维脚本（调用 `better-sqlite3` `.backup()` 在线热备 + 完整性校验 + 滚动保留 + 计数/FTS5 对账）：
+严禁在运行中直接 `cp` 拷贝 WAL 模式下的 `folio.db`。使用内置运维脚本（调用 `better-sqlite3` `.backup()` 在线热备 + 完整性校验 + 滚动保留 + 计数/FTS5/过期数据清理对账 + 友链 RSS 聚合同步）：
 
 ```bash
 cd ~/services/folio
 docker compose exec -T folio ./scripts/maintenance.sh
 ```
 
-可加入宿主机 `crontab -e`（每天凌晨 03:30 执行）：
+> 如需在每日维护中跳过友链抓取，可设置 `SKIP_FRIEND_FEED_SYNC=1`；若希望更高频更新友链动态，也可单独挂一条定时任务执行 `pnpm friends:sync-feeds`（带 DNS Pinning SSRF 防护，只读模式下自动跳过，传 `--strict` 时有单条失败即返回非零退出码）。
+
+可加入宿主机 `crontab -e`（每天凌晨 03:30 执行全量维护，可选每 6 小时增量同步友链 RSS）：
 
 ```cron
 30 3 * * * cd /home/ubuntu/services/folio && docker compose exec -T folio ./scripts/maintenance.sh >> /home/ubuntu/services/folio/maintenance.log 2>&1
+15 */6 * * * cd /home/ubuntu/services/folio && docker compose exec -T folio pnpm friends:sync-feeds >> /home/ubuntu/services/folio/friends-sync.log 2>&1
 ```
 
 ### Cloudflare R2 异地加密热备与失败告警

@@ -1,6 +1,6 @@
 # Folio × doro-bot × folio-status 联动设计与接口规范
 
-> **状态**：方案已确认（采用**路径 A** 独立探活域名、`BOT_DISPLAY_URL` 留空仅显示纯文本 `Telegram Bot`），进入三端代码实施阶段
+> **状态**：已实施归档（`folio` 侧对应模块 `src/server/modules/bot/` 与 `/api/admin/bot/*`；现行架构见 [`docs/architecture.md`](./architecture.md)）。
 > **涉及仓库**：
 > - `folio`（Next.js 16 + SQLite + CloudFlare-ImgBed）
 > - `doro-bot`（Python 3.13 + `python-telegram-bot`）

@@ -1,6 +1,6 @@
 # Folio
 
-极简、快速的个人站点与数字花园：博客长文、演化笔记、碎碎念动态、书签导航、项目展示、照片墙、书房音乐、动漫与游戏档案、Now 近况、评论留言与友链，全部跑在一个 Node 进程里。
+极简、快速的个人站点与数字花园：博客长文、演化笔记、专栏与知识图谱、边注排版、书单书架、碎碎念动态、暗号锁、书签导航、项目展示、照片墙、书房音乐、动漫与游戏档案、Now 近况、评论留言、友链聚合与邮件订阅，全部跑在一个 Node 进程里。
 
 采用 **全栈 TypeScript + Next.js App Router 单进程单体 + SQLite 3 (WAL / FTS5) + 自建 CloudFlare-ImgBed 图床**。
 前台是「杂志排版 / 纸感书房」视觉，管理后台是独立的「纸质编辑台」设计系统，两套样式（`site.css` / `admin.css`）完全隔离。
@@ -11,35 +11,40 @@
 
 **内容与写作**
 
-- **博客 + 数字花园**：统一管理长文（`post`）、演化笔记（`note`，萌芽 / 成长 / 常青三态）与独立页（`page`），原生支持 `[[slug]]` 双向链接与反向链接（Backlinks）。
-- **完整写作台**：服务端 `unified + rehype-sanitize` 安全渲染、中文友好锚点 TOC、自动暂存草稿、版本历史回滚（保留最近 30 版）、定时发布、图片/视频粘贴拖拽直传图床、实时预览。
+- **博客 + 数字花园**：统一管理长文（`post`）、演化笔记（`note`，萌芽 / 成长 / 常青三态）与独立页（`page`）；支持 `[[slug]]` 双向链接、悬浮预览卡片、反向链接（Backlinks）与交互式知识图谱（`/graph`）。
+- **专栏与 Tufte 边注**：支持长文/笔记归档为连载专栏（`/series`、`/series/[slug]`，含上下章导览）；GFM 脚注自动渲染为可清洗 XSS 的 Tufte 边注。
+- **暗号锁（访问控制）**：长文、笔记、独立页与碎碎念均支持 `password` 暗号保护（`scrypt` 校验 + `HttpOnly` 签名 Cookie 解锁），RSS / JSON Feed / Sitemap / 搜索与公开标签均自动隔离防泄密。
+- **完整写作台与导入导出**：服务端 `unified + rehype-sanitize` 安全渲染、中文友好锚点 TOC、自动暂存草稿、版本历史回滚（保留最近 30 版）、定时发布、图片/视频粘贴拖拽直传图床、实时预览、快捷收集（`/admin/capture`）以及 Markdown / 书签批量导入导出。
 - **中文友好全文搜索**：SQLite FTS5 `trigram` 外部内容索引（文章与书签）+ `bm25()` 排序 + 安全 `<mark>` 高亮摘录，短词或多词自动降级安全 `LIKE`。
 
 **站点模块**
 
-- **碎碎念动态**：`/memos` 短想法流，支持图文附件、内联 `#标签` 筛选、置顶与点赞。
-- **书签收藏**：`/bookmarks` 网址收藏夹，后台支持自动抓取元数据与图标、分类筛选与全文检索。
+- **碎碎念动态**：`/memos` 短想法流，支持图文附件、内联 `#标签` 筛选、置顶、点赞与暗号锁。
+- **书单书架**：`/books` 阅读记录与书评书摘（在读 / 已读 / 想读状态、评分、进度、关联站内读书笔记）。
+- **书签收藏**：`/bookmarks` 网址收藏夹，后台支持自动抓取元数据与图标、分类筛选、全文检索与导入导出。
 - **项目展示**：`/projects` 作品集，支持封面、技术栈、仓库/演示地址、精选置顶、显隐与排序。
 - **照片墙与媒体保护**：`/photos` 按相册组织照片，记录相机、位置与拍摄时间；全站媒体支持 `/m/*` 同域代理、图床存量同步与模糊保护（Blurred Media，点击交互解锁原图且防原图直链泄露）。
 - **书房音乐**：`/music` 背景唱片机，后台可解析网易云歌单（`@meting/core` + TTL 缓存 + 备用 API），也可手工录入曲目；播放器跨页面持续播放。
 - **动漫藏馆 / 游戏档案 / Now**：`/anime`（支持 Bangumi 同步与番剧/剧场版/漫画等多媒体类型）、`/games`（Steam 游戏库与游玩统计）、`/now`（当下近况页）。
-- **友链与外链**：`/friends` 友链页；导航栏可配置「外链」分组下拉，外链支持图标、分组与排序。
+- **友链与友链聚合**：`/friends` 展示友链与友链 RSS/Atom/JSON Feed 聚合时间轴（SSRF 防护 + 后台一键同步 + CLI 定时同步）；导航栏可配置「外链」分组下拉。
+- **邮件订阅与零依赖 SMTP**：支持双重确认（Double Opt-in）邮件订阅、一键退订与后台文章推送；发信通道内置零依赖原生 SMTP（STARTTLS / SSL）与 Resend，支持后台测试发信。
+- **短链重定向与 404 统计**：Next.js 16 `proxy.ts` 内存 O(1) 缓存拦截全站 301/302 重定向与 `/go/*` 短链跳转，并自动记录 404 死链日志辅助配置跳转。
 - **首页个人名片**：全屏 Hero + 动态艺术签名（SVG 引擎驱动，后台可调配色/笔触），社交入口支持二维码，滚动后收起为导航栏签名。
 - **动态导航与主题**：导航标签（图标、路径、显隐）全部后台可配；暗色 / 亮色主题按 `localStorage` + `prefers-color-scheme` 初始化，无闪烁。
 
 **互动与统计**
 
-- **评论与多源登录**：文章 / 笔记 / 动态 / 照片评论与 `/guestbook` 留言板，支持匿名评论与统一 OAuth 第三方登录（GitHub / Google / X / Telegram / LINUX DO / Steam，兼容访客登录与管理员显式绑定登录），可选 Telegram Bot 评论通知联动。
-- **阅读与访客统计**：阅读量按「文章 + 访客 + 日」去重，点赞防刷；全站浏览量在 `site_visit` 去重累计，后台提供 `/admin/analytics` 数据概览。
+- **评论闭环与多源登录**：文章 / 笔记 / 动态 / 照片评论与 `/guestbook` 留言板，支持匿名评论、评论回复邮件通知（含退订）与统一 OAuth 第三方登录（GitHub / Google / X / Telegram / LINUX DO / Steam，兼容访客登录与管理员显式绑定登录），可选 Telegram Bot 评论通知联动。
+- **阅读与访客统计**：阅读量按「文章 + 访客 + 日」去重，点赞防刷；全站浏览量在 `site_visit` 去重累计，后台 `/admin/analytics` 提供活跃热力图、来源分析、404 死链与短链命中统计。
 - 访客标识为 `HMAC-SHA256(VISITOR_SALT, ip + UA + acceptLanguage)`，库中不落明文 IP。
 
 **安全与运维**
 
-- **单进程零外部依赖**：公开前台、管理后台、REST API、RSS 与 Sitemap 共用一个 Node 进程，单文件 SQLite（WAL）持久化，支持 `SIGTERM` / `SIGINT` 优雅落盘关闭。
+- **单进程零外部依赖**：公开前台、管理后台、REST API、RSS（`/rss.xml`）、JSON Feed（`/feed.json`）、动态 OG 图（`/api/og`）与 Sitemap 共用一个 Node 进程，单文件 SQLite（WAL）持久化，基于 `PRAGMA data_version` 自动失效运行时缓存，支持 `SIGTERM` / `SIGINT` 优雅落盘关闭。
 - **统一 API 包装**：`handle()` 统一 `x-request-id`、结构化日志、Zod `422`、`AppError`、`SQLITE_BUSY* → 503`、`429 + Retry-After`，并基于 `AsyncLocalStorage` 自动写审计日志。
-- **分层鉴权与写保护**：管理员会话 JWT 绑定 `token_version`（改密/登出服务端即时吊销）；高敏配置接口强制 Cookie 会话（隔离 Bot Token）；内置同源校验、`TRUSTED_PROXY_HEADER` 防代理 IP 伪造、滑动窗口限流与 `SITE_READ_ONLY=1` 一键只读维护。
+- **多层鉴权与写保护**：管理员会话 JWT 绑定 `token_version`（改密/登出即时吊销）；支持 **TOTP 两步验证（2FA）**（密码与第三方管理员登录均强制接入）+ 恢复码 + 登录失败锁定 + **WebAuthn Passkey** 无密码登录；高敏配置接口强制 Cookie 会话（隔离 Bot Token）；内置同源校验、`TRUSTED_PROXY_HEADER` 防伪造、滑动窗口限流与 `SITE_READ_ONLY=1` 一键只读维护。
 - **自建图床与同域代理**：服务端代理上传，`sharp` 魔数校验（禁 SVG、限制像素防炸弹）与 EXIF 剥离，支持 ≤50MB 视频；API Token 用 AES-256-GCM 加密存库，DNS Pinning 防 SSRF；`/m/*` 代理附带 `CSP: default-src 'none'; sandbox` 防同源 XSS。
-- **数据库运维**：迁移带 SHA-256 防篡改校验；`db.backup()` 在线热备、强制校验哈希与外键完整性后原子恢复、冗余计数与 FTS5 索引对账。
+- **数据库运维与异地热备**：迁移带 SHA-256 防篡改校验；`db.backup()` 在线热备 + **Cloudflare R2 异地加密热备（Gzip + AES-256-GCM）** + 失败告警；强制校验哈希与外键完整性后原子恢复；`db:reconcile` 覆盖计数、FTS5、双链与过期数据清理。
 
 ## 技术栈
 
@@ -90,26 +95,29 @@ pnpm dev
 | 路径 | 说明 |
 | :--- | :--- |
 | `/` | 首页：全屏个人名片 Hero + 最新内容 |
-| `/posts`、`/posts/[slug]` | 长文列表与详情（TOC、反向链接、阅读量、点赞、评论） |
+| `/posts`、`/posts/[slug]` | 长文列表与详情（TOC、Tufte 边注、反向链接、暗号锁、阅读量、点赞、评论） |
 | `/notes`、`/notes/[slug]` | 数字花园笔记列表与详情 |
-| `/memos` | 碎碎念动态流（图文、标签筛选、点赞、评论） |
+| `/series`、`/series/[slug]` | 连载专栏与章节列表 |
+| `/graph` | 双向链接知识图谱 |
+| `/books` | 书单书架与读书笔记 |
+| `/memos` | 碎碎念动态流（图文、标签筛选、暗号锁、点赞、评论） |
 | `/bookmarks` | 书签收藏与检索 |
 | `/projects` | 项目展示 |
 | `/photos` | 照片墙（相册、模糊保护、评论） |
 | `/music` | 书房音乐（歌单 + 跨页播放器） |
 | `/anime`、`/games`、`/now` | 动漫藏馆、游戏档案与 Now 近况 |
 | `/guestbook` | 访客留言板 |
-| `/friends` | 友链 |
+| `/friends` | 友链与友链 RSS 聚合动态 |
 | `/archive` | 时间归档 |
 | `/tags/[slug]`、`/categories/[slug]` | 标签 / 分类聚合 |
 | `/search` | 全文搜索 |
 | `/about`、`/[slug]` | 关于页与自定义独立页（由 `kind='page'` 驱动） |
 
-另有 `/m/[...path]`（同域媒体代理）、`/rss.xml`、`/sitemap.xml`、`/robots.txt` 与 `/api/health`。
+另有 `/m/[...path]`（同域媒体代理）、`/go/[...slug]`（短链跳转）、`/rss.xml`（支持 `?kind=post|note|memo`）、`/feed.json`（JSON Feed 1.1）、`/api/og`（动态 OG 图）、`/sitemap.xml`、`/robots.txt` 与 `/api/health`。
 
 ### 管理后台（`src/app/(admin)/admin`）
 
-`/admin/login`、`/admin`（仪表盘）、`/admin/analytics`（访问统计）、`/admin/posts`（内容管理 + 编辑器）、`/admin/memos`（动态）、`/admin/comments`（评论审核）、`/admin/taxonomy`（分类与标签）、`/admin/bookmarks`（书签）、`/admin/projects`、`/admin/albums`、`/admin/music`、`/admin/anime`（动漫）、`/admin/games`（游戏）、`/admin/now`（近况）、`/admin/friends`、`/admin/links`（外链）、`/admin/media`（媒体库与图床同步）、`/admin/settings`（站点 / 导航 / Hero 签名 / 图床 / 第三方登录 / Bot）、`/admin/audit`（审计日志）。
+`/admin/login`、`/admin`（仪表盘）、`/admin/analytics`（访问统计、热力图与 404 日志）、`/admin/posts`（内容管理 + 编辑器 + 导入导出）、`/admin/series`（专栏）、`/admin/books`（书单）、`/admin/capture`（快捷收集）、`/admin/memos`（动态）、`/admin/comments`（评论审核）、`/admin/newsletter`（邮件订阅与群发）、`/admin/taxonomy`（分类与标签）、`/admin/bookmarks`（书签）、`/admin/projects`、`/admin/albums`、`/admin/music`、`/admin/anime`（动漫）、`/admin/games`（游戏）、`/admin/now`（近况）、`/admin/friends`（友链与聚合同步）、`/admin/links`（外链）、`/admin/redirects`（短链与 301/302 重定向）、`/admin/media`（媒体库与图床同步）、`/admin/settings`（站点 / 导航 / Hero 签名 / 2FA 与 Passkey / 图床 / 邮件发信通道 / R2 异地备份 / 第三方登录 / Bot）、`/admin/audit`（审计日志）。
 
 ## 常用脚本
 
@@ -125,8 +133,11 @@ pnpm dev
 | `pnpm db:seed-admin` | 初始化 / 重置管理员账号 |
 | `pnpm db:seed-demo` | 写入示范文章、花园笔记、独立页与示例项目 |
 | `pnpm db:backup --prune` | WAL 在线热备 + 完整性校验 + 滚动保留 |
+| `pnpm db:backup:r2` | WAL 在线热备 + Gzip/可选 AES-256-GCM 加密上传 Cloudflare R2 + 远程保留清理 |
 | `pnpm db:restore <file>` | 校验 SHA-256 与外键完整性后安全恢复（先停服；旧备份无校验文件需加 `--allow-unverified`） |
-| `pnpm db:reconcile` | 对账修复分类/标签/相册/访客计数、重建 `post_link` 与 FTS5 索引 |
+| `pnpm db:restore:r2 --list \| --latest` | 列出或拉取解密/校验 R2 异地备份到本地 |
+| `pnpm db:reconcile` | 对账修复分类/标签/相册/访客计数、重建 `post_link` 与 FTS5 索引，并清理过期 404/未确认订阅/陈旧友链聚合 |
+| `pnpm friends:sync-feeds` | 抓取同步全部可见友链的 RSS / Atom / JSON Feed（支持 `--strict`；已接入 `maintenance.sh`） |
 | `tsx scripts/db-rewrite-media-urls.ts` | 一次性将库内历史图床直链改写为 `/m/*` 同域代理路径（支持 `--dry-run`） |
 
 ## 环境变量
@@ -187,14 +198,16 @@ folio/
 │   │   ├── (admin)/admin/     # 管理后台（独立 layout + admin.css）
 │   │   ├── api/               # Route Handlers（统一 handle() 包装）
 │   │   ├── m/[...path]/       # 同域媒体代理与模糊保护路由
-│   │   ├── rss.xml/、sitemap.ts、robots.ts
+│   │   ├── go/[...slug]/      # 短链兜底路由（配合 src/proxy.ts O(1) 重定向）
+│   │   ├── rss.xml/、feed.json/、sitemap.ts、robots.ts
 │   │   └── layout.tsx         # 根布局：站点元信息 + 主题初始化
+│   ├── proxy.ts               # Next.js 16 Node.js Proxy（短链与 301/302 重定向）
 │   ├── components/            # 跨端纯展示组件（签名 SVG、图标等）
 │   ├── lib/                   # 前后端共享工具与 DTO
-│   └── server/                # 仅服务端（每个文件首行 import "server-only"）
-│       ├── db/                # 连接、Drizzle schema、不可变迁移（0000–0012）
-│       ├── auth/、http/、markdown/、storage/
-│       └── modules/           # 22 个领域模块：contracts + service + index(+ test)
+│   └── server/                # 仅服务端（模块与基础层）
+│       ├── db/                # 连接、Drizzle schema、不可变迁移（0000–0015）
+│       ├── auth/、cache/、http/、markdown/、storage/
+│       └── modules/           # 28 个领域模块：contracts + service + index(+ test)
 ├── scripts/                   # CLI 运维脚本（tsx）
 ├── deploy/auto-update.sh
 ├── docs/                      # architecture.md / deployment.md

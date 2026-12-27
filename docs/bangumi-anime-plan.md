@@ -2,7 +2,7 @@
 
 > **目标**：在 Folio「藏馆」下新增 `/anime`（番剧/动漫）展示页与 `/admin/anime` 管理后台，后端直连 Bangumi API v0 同步个人动画收藏并落库到独立 SQLite 表，同时自动把「在看」的前几部联动展示到 `/now` 页面。
 >
-> **状态**：已确认并进入实现。
+> **状态**：已实施归档（对应迁移 `0009`–`0010` 与模块 `src/server/modules/anime/`；现行架构见 [`docs/architecture.md`](./architecture.md)）。
 
 ---
 
