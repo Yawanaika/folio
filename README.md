@@ -55,9 +55,10 @@
 | 数据 | `better-sqlite3` + Drizzle ORM 0.45 + `drizzle-kit`，SQLite WAL + FTS5 |
 | 校验 | Zod 4（API 入参、环境变量、站点设置、快照、图床配置） |
 | Markdown | `unified` + `remark-gfm` + `rehype-sanitize` + `rehype-highlight` |
-| 安全 | `jose`（HS256 JWT）+ `node:crypto`（scrypt 密码、AES-256-GCM 密钥加密） |
+| 安全 | `jose`（HS256 JWT）+ `node:crypto`（scrypt、AES-256-GCM、TOTP 2FA、WebAuthn Passkey 验签） |
+| 发信 / 备份 | 零依赖原生 SMTP（`node:net`/`node:tls` STARTTLS/SSL）+ Resend；Cloudflare R2 S3v4 加密热备 |
 | 图片 | `sharp`（魔数校验、宽高读取、EXIF 剥离） |
-| 测试 | Vitest 5（`:memory:` 真实迁移 + Service 集成测试） |
+| 测试 | Vitest 5（`:memory:` 真实迁移 + Service / Route / 运维脚本集成测试） |
 | 部署 | Docker 多架构镜像（amd64/arm64）→ GHCR → Compose + Caddy |
 
 ## 快速开始（本地开发）
@@ -84,9 +85,9 @@ pnpm dev
 - 前台书房：`http://localhost:3000`
 - 管理后台：`http://localhost:3000/admin`（登录后在「站点与图床」页面配置 CloudFlare-ImgBed 地址与 Token 并测试连接）
 - 健康探针：`http://localhost:3000/api/health`
-- RSS / Sitemap：`/rss.xml`、`/sitemap.xml`
+- 订阅与索引：`/rss.xml`（支持 `?kind=post|note|memo`）、`/feed.json`、`/sitemap.xml`
 
-> 运维脚本（`scripts/db-*.ts`）默认不加载 `.env.local`；使用非默认数据库路径时请显式传 `DATABASE_PATH`。
+> 运维脚本（`scripts/*.ts`）默认不加载 `.env.local`；使用非默认数据库路径时请显式传 `DATABASE_PATH`。
 
 ## 站点结构
 
@@ -146,15 +147,18 @@ pnpm dev
 
 | 变量 | 说明 |
 | :--- | :--- |
-| `AUTH_SECRET` | **必填**，≥32 字符。会话 JWT 签名 + 图床/OAuth/Bot 密钥加密主密钥 |
+| `AUTH_SECRET` | **必填**，≥32 字符。会话 JWT 签名 + 图床/OAuth/Bot/邮件通道/R2 密钥加密主密钥 |
 | `DATABASE_PATH` | SQLite 文件路径，默认 `./data/folio.db` |
-| `FRONTEND_ORIGIN` | 同源校验基准，如 `https://blog.example.com` |
-| `SITE_URL` | 对外公开地址（RSS / Sitemap / Robots / Canonical），缺省回退 `FRONTEND_ORIGIN` |
+| `FRONTEND_ORIGIN` | 同源校验与 WebAuthn Origin 基准，如 `https://blog.example.com` |
+| `SITE_URL` | 对外公开地址（RSS / JSON Feed / Sitemap / Robots / Canonical），缺省回退 `FRONTEND_ORIGIN` |
 | `TRUSTED_PROXY_HEADER` | 受信任的反代 IP 头：`x-real-ip`（默认）\| `cf-connecting-ip`（Cloudflare 代理/Tunnel）\| `x-forwarded-for` \| `none` |
 | `VISITOR_SALT` | 访客去重盐，缺省由 `AUTH_SECRET` 派生 |
-| `SITE_READ_ONLY` | `1` = 拒绝所有写操作（维护 / 恢复窗口） |
+| `SITE_READ_ONLY` | `1` = 只读维护模式（拦截所有写操作，保留登录浏览与短链重定向） |
 | `IMAGEBED_*` | 图床与同域代理（`IMAGEBED_PUBLIC_BASE_URL`）默认配置；也可在后台配置并加密存库 |
 | `BOT_*` | 可选 Telegram Bot 联动配置（`BOT_API_TOKEN` / `BOT_WEBHOOK_URL` / `BOT_WEBHOOK_SECRET`） |
+| `R2_*` | 可选 Cloudflare R2 异地加密热备（`R2_BUCKET` / `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_ENCRYPT_KEY` 等）；也可后台加密配置 |
+| `TELEGRAM_ALERT_*` / `ALERT_WEBHOOK_*` | 可选维护任务失败或自动更新回滚告警通道 |
+| `SKIP_FRIEND_FEED_SYNC` | `1` = `scripts/maintenance.sh` 每日维护时跳过友链 RSS 同步 |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 仅 `db:seed-admin` 使用的一次性初始化参数 |
 
 Docker 部署额外使用 `FOLIO_IMAGE`、`FOLIO_BIND_PORT`、`FOLIO_DATA_DIR`、`FOLIO_BACKUP_DIR`、`SITE_DOMAIN`。

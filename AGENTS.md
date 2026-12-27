@@ -86,9 +86,11 @@ export async function POST(request: Request) {
 }
 ```
 
-- 后台鉴权分两级：常规管理接口用 `await requireAdmin()`（允许 Cookie 会话或 Bot Bearer Token）；高敏安全/配置接口（改密、TOTP 2FA、Passkey 注册/管理、系统设置、OAuth/Bot/图床/邮件通道/R2 备份配置与测试、邮件群发、导入导出、审计日志、网易云 Cookie 等）必须用 `await requireAdminSession()`（仅 Cookie 会话，拒绝 Bot Token）。
-- 管理员会话 JWT 携带 `ver`（对应 `user.token_version`），修改密码或登出时会递增吊销旧会话；密码登录与第三方管理员登录均强制接入 TOTP 两步验证与失败锁定校验，另支持 WebAuthn Passkey 无密码登录。
-- 暗号锁内容（`visibility = 'password'`）的访问授权存于 `HttpOnly` 签名 Cookie（`folio_unlock`）；所有公开出口（RSS `/rss.xml`、JSON Feed `/feed.json`、Sitemap、搜索、知识图谱、动态标签统计与原始 Markdown 接口）均必须过滤或脱敏，严禁明文泄露。
+- 后台鉴权分两级：常规管理接口用 `await requireAdmin()`（允许 Cookie 会话或 Bot Bearer Token）；高敏安全/配置与批量数据接口（改密、TOTP 2FA、Passkey 注册/管理、系统设置、OAuth/Bot/图床/邮件通道/R2 备份配置与测试、Newsletter 订阅者列表与邮件群发、文章/书签导入导出、审计日志、网易云 Cookie 等）必须用 `await requireAdminSession()`（仅 Cookie 会话，拒绝 Bot Token）。
+- 管理员会话 JWT 携带 `ver`（对应 `user.token_version`），修改密码或登出时会递增吊销旧会话；密码登录与第三方管理员登录均强制接入 TOTP 两步验证与失败锁定校验，另支持 WebAuthn Passkey 无密码登录。WebAuthn 的 `allowedOrigins` 与 `rpId` 必须经 `collectAllowedOrigins(request)`（`src/server/http/origin.ts`）从服务端可信配置与请求 `host` 派生，严禁直接信任未校验的 `Origin` 请求头。
+- 只读维护模式（`SITE_READ_ONLY=1`）：写接口须经 `assertWritable()` 拦截；公开 GET 写入口（评论退订、Newsletter 确认/退订）须拦截只读模式返回 `503`、接入限流并设置 `Cache-Control: no-store`；管理员登录（密码/Passkey）、登出与重定向 `recordHit()` 须跳过数据库写入以保证只读窗口下后台可访问、短链可正常跳转。
+- 暗号锁内容（`visibility = 'password'`）的访问授权存于 `HttpOnly` 签名 Cookie（`folio_unlock`）；所有公开出口（RSS `/rss.xml` 含 `?kind=memo`、JSON Feed `/feed.json`、Sitemap、搜索、知识图谱、公开动态标签统计与原始 Markdown 接口）均必须过滤或脱敏，严禁明文泄露。
+- URL 与重定向校验：重定向目标与外链字段须拒绝 `//`、`/\`（反斜杠开放重定向）、控制字符 `[\r\n\0]` 及非 `http(s)://` 协议；外部探测与导出类管理接口（如 ISBN 查询、友链测活、数据导出）统一接入 `rateLimits.adminTest` 限流。
 - 错误统一抛 `errors.xxx()`（`badRequest / unauthorized / forbidden / notFound / conflict / payloadTooLarge / validation / rateLimited / internal / upstream / readOnly`），不要手搓 `Response.json({error})`；`handle()` 自动映射 `SQLITE_BUSY*` / `SQLITE_LOCKED*` 为 `503`。
 - 客户端 IP 仅按 `TRUSTED_PROXY_HEADER`（默认 `x-real-ip`，Cloudflare 代理/Tunnel 设为 `cf-connecting-ip`）提取，禁止在业务层直接信任任意 `X-Forwarded-For` / `CF-Connecting-IP`。
 - `site_setting` 中 `private.*` 键仅限服务端内部读写，严禁暴露给通用 `settings` 列表/批量更新接口。
@@ -112,7 +114,7 @@ export async function POST(request: Request) {
 
 - Service / 路由的测试文件与被测文件同目录：`src/server/modules/xxx/service.test.ts` 或 `route.test.ts`；Vitest include 覆盖 `src/**`、`tests/**`、`scripts/**`。
 - 优先用 `:memory:` + `runMigrations` 建库，跑真 SQL 而不是 mock Drizzle。
-- 改动 HTTP 包装、迁移器、鉴权/2FA/Passkey、OAuth、暗号锁/RSS/Sitemap、搜索、媒体代理/模糊保护、发信通道、图床或运维脚本时，必须补/改对应测试。
+- 改动 HTTP 包装、迁移器、鉴权/2FA/Passkey、OAuth、只读模式、重定向校验、暗号锁/RSS/Sitemap、搜索、媒体代理/模糊保护、发信通道、图床或运维脚本时，必须补/改对应测试。
 
 ## 7. 提交、CI 与部署
 
