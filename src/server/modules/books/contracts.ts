@@ -3,18 +3,25 @@ import { BOOK_STATUSES, type BookStatusKey } from "@/lib/books-meta";
 
 export const bookStatusSchema = z.enum(BOOK_STATUSES);
 
+function isSafeOptionalUrl(value: string): boolean {
+  if (value === "") return true;
+  if (/[\r\n\0]/.test(value)) return false;
+  if (value.startsWith("/")) {
+    return !value.startsWith("//") && !value.startsWith("/\\");
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 const optionalUrlSchema = z
   .string()
   .trim()
   .max(2048)
-  .refine(
-    (v) =>
-      v === "" ||
-      v.startsWith("/") ||
-      v.startsWith("https://") ||
-      v.startsWith("http://"),
-    "地址必须以 / 或 http(s):// 开头",
-  );
+  .refine(isSafeOptionalUrl, "地址必须为合法的站内路径或 http(s):// 地址");
 
 export const createBookInput = z.object({
   title: z.string().trim().min(1, "书名不能为空").max(160),

@@ -3,6 +3,7 @@ import { getDbCache } from "@/server/cache/runtime-cache";
 import { getDb } from "@/server/db/client";
 import { getPublicSiteUrl } from "@/server/env";
 import { getPostsService } from "@/server/modules/posts";
+import { getSeriesService } from "@/server/modules/series";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +14,9 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${siteUrl}/`, changeFrequency: "daily", priority: 1 },
     { url: `${siteUrl}/posts`, changeFrequency: "daily", priority: 0.9 },
     { url: `${siteUrl}/notes`, changeFrequency: "daily", priority: 0.85 },
+    { url: `${siteUrl}/series`, changeFrequency: "weekly", priority: 0.75 },
+    { url: `${siteUrl}/books`, changeFrequency: "weekly", priority: 0.7 },
+    { url: `${siteUrl}/graph`, changeFrequency: "weekly", priority: 0.65 },
     { url: `${siteUrl}/projects`, changeFrequency: "weekly", priority: 0.7 },
     { url: `${siteUrl}/memos`, changeFrequency: "daily", priority: 0.8 },
     { url: `${siteUrl}/bookmarks`, changeFrequency: "weekly", priority: 0.7 },
@@ -31,7 +35,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     const postsService = getPostsService();
     postsService.publishDueScheduledPosts();
     return getDbCache(getDb()).getOrCompute(
-      ["posts", "taxonomy"],
+      ["posts", "taxonomy", "series"],
       `sitemap:${siteUrl}`,
       () => {
         const posts = postsService.listAllPublishedForSitemap();
@@ -42,6 +46,15 @@ export default function sitemap(): MetadataRoute.Sitemap {
           priority: item.kind === "post" ? 0.8 : 0.7,
         }));
 
+        const seriesEntries: MetadataRoute.Sitemap = getSeriesService()
+          .listPublic()
+          .map((item) => ({
+            url: `${siteUrl}/series/${encodeURIComponent(item.slug)}`,
+            lastModified: new Date(item.updatedAt),
+            changeFrequency: "weekly",
+            priority: 0.7,
+          }));
+
         const reservedSlugs = new Set([
           "about",
           "admin",
@@ -49,9 +62,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
           "api",
           "archive",
           "bookmarks",
+          "books",
           "categories",
           "friends",
           "games",
+          "go",
+          "graph",
           "guestbook",
           "m",
           "memos",
@@ -62,6 +78,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
           "posts",
           "projects",
           "search",
+          "series",
           "tags",
         ]);
         const standalonePages = postsService.listPublishedPages(100);
@@ -95,6 +112,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
         return [
           ...baseEntries,
           ...pageEntries,
+          ...seriesEntries,
           ...postEntries,
           ...categoryEntries,
           ...tagEntries,

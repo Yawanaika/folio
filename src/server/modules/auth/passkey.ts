@@ -6,6 +6,7 @@ import { getDb, type AppDatabase } from "@/server/db/client";
 import { user, webauthnCredential } from "@/server/db/schema";
 import { env, getAuthSecret, getPublicSiteUrl } from "@/server/env";
 import { errors } from "@/server/http/errors";
+import { collectAllowedOrigins } from "@/server/http/origin";
 import { signAdminToken } from "@/server/auth/session";
 import {
   parseAndVerifyRegistration,
@@ -115,29 +116,41 @@ export function resolveWebAuthnRpAndOrigins(request: Request): {
   rpId: string;
   allowedOrigins: Set<string>;
 } {
-  const allowedOrigins = new Set<string>();
-  const candidates = [
-    request.headers.get("origin"),
-    env.FRONTEND_ORIGIN,
-    getPublicSiteUrl(),
-    request.url,
-  ];
+  // Build allowed origins strictly from trusted server config and request host —
+  // never blindly trust an unvalidated client Origin header.
+  const allowedOrigins = collectAllowedOrigins(request);
+  try {
+    const publicOrigin = new URL(getPublicSiteUrl()).origin;
+    allowedOrigins.add(publicOrigin);
+  } catch {
+    // ignore invalid public site URL
+  }
+  try {
+    const reqUrl = new URL(request.url);
+    if (reqUrl.protocol === "http:" || reqUrl.protocol === "https:") {
+      allowedOrigins.add(reqUrl.origin);
+    }
+  } catch {
+    // ignore invalid request URL
+  }
+
   let rpId = "localhost";
-  for (const raw of candidates) {
-    if (!raw) continue;
+  for (const origin of allowedOrigins) {
     try {
-      const u = new URL(raw);
-      if (u.protocol === "http:" || u.protocol === "https:") {
-        allowedOrigins.add(u.origin);
-        if (rpId === "localhost" && u.hostname) {
-          rpId = u.hostname;
-        }
+      const host = new URL(origin).hostname;
+      if (host && host !== "localhost" && host !== "127.0.0.1") {
+        rpId = host;
+        break;
+      }
+      if (host && rpId === "localhost") {
+        rpId = host;
       }
     } catch {
-      // ignore invalid origin
+      // ignore
     }
   }
-  const reqOrigin = request.headers.get("origin");
+
+  const reqOrigin = request.headers.get("origin")?.trim();
   if (reqOrigin) {
     try {
       const u = new URL(reqOrigin);
@@ -145,7 +158,7 @@ export function resolveWebAuthnRpAndOrigins(request: Request): {
         rpId = u.hostname;
       }
     } catch {
-      // ignore
+      // ignore invalid origin header
     }
   }
   return { rpId, allowedOrigins };
@@ -419,20 +432,22 @@ export function createPasskeyService(db: AppDatabase) {
         throw errors.unauthorized("Passkey 签名验证失败");
       }
 
-      const nowDate = new Date();
-      db.transaction(
-        (tx) => {
-          tx.update(webauthnCredential)
-            .set({ counter: verified.nextCounter, lastUsedAt: nowDate })
-            .where(eq(webauthnCredential.id, cred.id))
-            .run();
-          tx.update(user)
-            .set({ failedLoginCount: 0, lockedUntil: null, updatedAt: nowDate })
-            .where(eq(user.id, owner.id))
-            .run();
-        },
-        { behavior: "immediate" },
-      );
+      if (!env.SITE_READ_ONLY) {
+        const nowDate = new Date();
+        db.transaction(
+          (tx) => {
+            tx.update(webauthnCredential)
+              .set({ counter: verified.nextCounter, lastUsedAt: nowDate })
+              .where(eq(webauthnCredential.id, cred.id))
+              .run();
+            tx.update(user)
+              .set({ failedLoginCount: 0, lockedUntil: null, updatedAt: nowDate })
+              .where(eq(user.id, owner.id))
+              .run();
+          },
+          { behavior: "immediate" },
+        );
+      }
 
       const token = await signAdminToken({
         userId: owner.id,

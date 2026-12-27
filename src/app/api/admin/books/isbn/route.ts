@@ -17,7 +17,7 @@ export async function POST(request: Request) {
     async () => {
       assertSameOrigin(request);
       await requireAdmin();
-      enforceRateLimit(request, rateLimits.adminWrite);
+      enforceRateLimit(request, rateLimits.adminTest);
       const { isbn } = await parseJsonBody(request, isbnBody, 4 * 1024);
       return getBooksService().lookupIsbn(isbn);
     },

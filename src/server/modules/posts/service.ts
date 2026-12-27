@@ -941,7 +941,13 @@ export function createPostsService(db: AppDatabase) {
           const rows = db
             .select(POST_SUMMARY_COLUMNS)
             .from(post)
-            .where(and(eq(post.status, "published"), eq(post.kind, "page")))
+            .where(
+              and(
+                eq(post.status, "published"),
+                eq(post.visibility, "public"),
+                eq(post.kind, "page"),
+              ),
+            )
             .orderBy(desc(post.updatedAt), desc(post.id))
             .limit(limit)
             .all();

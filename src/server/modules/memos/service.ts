@@ -62,7 +62,7 @@ export function createMemosService(db: AppDatabase) {
       const rows = db
         .select({ tags: memo.tags, content: memo.content })
         .from(memo)
-        .where(eq(memo.isPublic, true))
+        .where(and(eq(memo.isPublic, true), eq(memo.visibility, "public")))
         .all();
       const counts = new Map<string, number>();
       for (const row of rows) {
@@ -131,7 +131,9 @@ export function createMemosService(db: AppDatabase) {
             const matchedRows = db
               .select()
               .from(memo)
-              .where(eq(memo.isPublic, true))
+              .where(
+                and(eq(memo.isPublic, true), eq(memo.visibility, "public")),
+              )
               .orderBy(desc(memo.isPinned), desc(memo.createdAt))
               .all()
               .filter((row) =>
@@ -177,6 +179,25 @@ export function createMemosService(db: AppDatabase) {
             totalPages: Math.max(1, Math.ceil(total / size)),
             tags,
           };
+        },
+      );
+    },
+
+    listPublicForFeeds(limit = 50): MemoDto[] {
+      const safeLimit = Math.min(100, Math.max(1, limit));
+      return getDbCache(db).getOrCompute(
+        ["memos", "media"],
+        `memos:feeds:${safeLimit}`,
+        () => {
+          const rw = createSiteMediaRewriter(db).rewrite;
+          return db
+            .select()
+            .from(memo)
+            .where(and(eq(memo.isPublic, true), eq(memo.visibility, "public")))
+            .orderBy(desc(memo.createdAt), desc(memo.id))
+            .limit(safeLimit)
+            .all()
+            .map((row) => toDto(row, rw));
         },
       );
     },

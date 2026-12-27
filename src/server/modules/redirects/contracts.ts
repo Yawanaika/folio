@@ -24,26 +24,37 @@ const sourcePathSchema = z
   .transform(normalizeRedirectSourcePath)
   .refine((v) => v.startsWith("/") && v.length > 1, "源路径不能为根路径 /")
   .refine(
-    (v) => !v.includes("?") && !v.includes("#") && !/\s/.test(v),
-    "源路径不能包含空格、查询参数或锚点",
+    (v) =>
+      !v.includes("?") &&
+      !v.includes("#") &&
+      !v.includes("\\") &&
+      !/[\s\r\n\0]/.test(v),
+    "源路径不能包含空格、反斜杠、控制字符、查询参数或锚点",
   )
   .refine(
     (v) => !RESERVED_SOURCE_PREFIXES.some((prefix) => v === prefix || v.startsWith(`${prefix}/`) || (prefix.endsWith("/") && v.startsWith(prefix))),
     "不可覆盖系统保留路径（/admin、/api、/_next、/m）",
   );
 
+function isSafeRedirectTarget(value: string): boolean {
+  if (/[\r\n\0]/.test(value)) return false;
+  if (value.startsWith("/")) {
+    return !value.startsWith("//") && !value.startsWith("/\\");
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 const targetUrlSchema = z
   .string()
   .trim()
   .min(1, "目标地址不能为空")
   .max(2048, "目标地址过长")
-  .refine(
-    (v) =>
-      (v.startsWith("/") && !v.startsWith("//")) ||
-      v.startsWith("https://") ||
-      v.startsWith("http://"),
-    "目标地址必须以 / 或 http(s):// 开头",
-  );
+  .refine(isSafeRedirectTarget, "目标地址必须为合法的站内路径或 http(s):// 地址");
 
 export const createRedirectInput = z
   .object({

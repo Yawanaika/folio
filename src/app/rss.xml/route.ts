@@ -66,11 +66,7 @@ export async function GET(request: Request) {
       let itemsXml = "";
 
       if (kindFilter === "memo") {
-        const memos = getMemosService().listPublic({
-          page: 1,
-          size: 50,
-          includeTags: false,
-        }).items;
+        const memos = getMemosService().listPublicForFeeds(50);
         itemsXml = (
           await Promise.all(
             memos.map(async (memo) => {

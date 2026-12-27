@@ -1,9 +1,17 @@
 import { NextResponse } from "next/server";
+import { env } from "@/server/env";
+import { AppError } from "@/server/http/errors";
+import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
 import { getNewsletterService } from "@/server/modules/newsletter";
 
 export const dynamic = "force-dynamic";
 
-function renderStatusHtml(title: string, message: string): NextResponse {
+function renderStatusHtml(
+  title: string,
+  message: string,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): NextResponse {
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${title}</title></head>
@@ -16,19 +24,56 @@ function renderStatusHtml(title: string, message: string): NextResponse {
 </body>
 </html>`;
   return new NextResponse(html, {
-    status: 200,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...extraHeaders,
+    },
   });
 }
 
 export async function GET(request: Request) {
+  try {
+    enforceRateLimit(request, rateLimits.comment);
+  } catch (err) {
+    const retryAfterMs =
+      err instanceof AppError &&
+      err.details &&
+      typeof err.details === "object" &&
+      "retryAfterMs" in err.details &&
+      typeof (err.details as { retryAfterMs?: unknown }).retryAfterMs ===
+        "number"
+        ? (err.details as { retryAfterMs: number }).retryAfterMs
+        : undefined;
+    const retryAfter =
+      retryAfterMs !== undefined
+        ? { "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))) }
+        : undefined;
+    return renderStatusHtml(
+      "请求过于频繁",
+      "操作过于频繁，请稍后再试。",
+      429,
+      retryAfter,
+    );
+  }
+
+  if (env.SITE_READ_ONLY) {
+    return renderStatusHtml(
+      "站点维护中",
+      "站点当前处于只读维护模式，请稍后重试退订操作。",
+      503,
+    );
+  }
+
   const token = new URL(request.url).searchParams.get("token") ?? "";
   const result = getNewsletterService().unsubscribe(token);
   if (!result.ok) {
-    return renderStatusHtml("退订链接无效", "未找到对应的订阅记录。");
+    return renderStatusHtml("退订链接无效", "未找到对应的订阅记录。", 400);
   }
   return renderStatusHtml(
     "已成功退订",
     "你已退订本站的新文章邮件推送，之后不会再收到群发邮件。",
+    200,
   );
 }

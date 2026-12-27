@@ -1,7 +1,7 @@
 import { env } from "@/server/env";
 import { errors } from "./errors";
 
-function collectAllowedOrigins(request: Request): Set<string> {
+export function collectAllowedOrigins(request: Request): Set<string> {
   const allowed = new Set<string>([new URL(env.FRONTEND_ORIGIN).origin]);
   if (env.SITE_URL) {
     allowed.add(new URL(env.SITE_URL).origin);
