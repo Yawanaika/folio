@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PenLine, Settings } from "lucide-react";
 import { formatDateTime } from "@/lib/admin-api";
 import { getAuditService } from "@/server/modules/audit";
+import { getSystemHealthOverview } from "@/server/modules/backup";
 import { getCommentsService } from "@/server/modules/comments";
 import { getImagebedService } from "@/server/modules/imagebed";
 import { getMediaService } from "@/server/modules/media";
@@ -9,6 +10,7 @@ import { getMemosService } from "@/server/modules/memos";
 import { getDigitalGardenHealth, getPostsService } from "@/server/modules/posts";
 import { getReactionsService } from "@/server/modules/reactions";
 import { POST_KIND_LABELS, POST_STATUS_META } from "../_lib/constants";
+import { SystemHealthPanel } from "./_components/SystemHealthPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +25,7 @@ export default function AdminDashboardPage() {
   const imagebed = getImagebedService().getSettings();
   const recentAudits = getAuditService().list({ page: 1, size: 8 });
   const gardenHealth = getDigitalGardenHealth();
+  const systemHealth = getSystemHealthOverview();
 
   return (
     <div>
@@ -298,6 +301,9 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       </section>
+
+      {/* System Health, Online Reconcile & Readable Archive Export */}
+      <SystemHealthPanel initialHealth={systemHealth} />
     </div>
   );
 }

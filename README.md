@@ -11,23 +11,23 @@
 
 **内容与写作**
 
-- **博客 + 数字花园**：统一管理长文（`post`）、演化笔记（`note`，萌芽 / 成长 / 常青三态）与独立页（`page`）；支持 `[[slug]]` 双向链接、悬浮预览卡片、反向链接（Backlinks）与交互式知识图谱（`/graph`）。
-- **专栏与 Tufte 边注**：支持长文/笔记归档为连载专栏（`/series`、`/series/[slug]`，含上下章导览）；GFM 脚注自动渲染为可清洗 XSS 的 Tufte 边注。
-- **暗号锁（访问控制）**：长文、笔记、独立页与碎碎念均支持 `password` 暗号保护（`scrypt` 校验 + `HttpOnly` 签名 Cookie 解锁），RSS / JSON Feed / Sitemap / 搜索与公开标签均自动隔离防泄密。
-- **完整写作台与导入导出**：服务端 `unified + rehype-sanitize` 安全渲染、中文友好锚点 TOC、自动暂存草稿、版本历史回滚（保留最近 30 版）、定时发布、图片/视频粘贴拖拽直传图床、实时预览、快捷收集（`/admin/capture`）以及 Markdown / 书签批量导入导出。
-- **中文友好全文搜索**：SQLite FTS5 `trigram` 外部内容索引（文章与书签）+ `bm25()` 排序 + 安全 `<mark>` 高亮摘录，短词或多词自动降级安全 `LIKE`。
+- **博客 + 数字花园**：统一管理长文（`post`）、演化笔记（`note`，萌芽 / 成长 / 常青三态）与独立页（`page`）；支持 `[[slug]]` 双向链接（编辑器实时补全）、悬浮预览卡片、反向链接（Backlinks）、数字花园健康体检（悬空死链 / 孤儿笔记 / 长期萌芽）与交互式知识图谱（`/graph`）。
+- **专栏、公式与图表**：支持长文/笔记归档为连载专栏（`/series`、`/series/[slug]`，后台拖拽/按钮章节排序）；GFM 脚注自动渲染为 Tufte 边注；内置真 LaTeX→MathML 数学公式编译器与零依赖服务端 Mermaid SVG 渲染；提供 `/llms.txt` 与纯 Markdown 端点（`/api/posts/[slug]?format=md`）。
+- **暗号锁（访问控制）**：长文、笔记、独立页、碎碎念与相册（`/photos/[slug]`）均支持 `password` 暗号保护（`scrypt` 校验 + `HttpOnly` 签名 Cookie 解锁），RSS / JSON Feed / Sitemap / 搜索、评论与公开标签均自动隔离防泄密。
+- **完整写作台与导入导出**：服务端 `unified + rehype-sanitize` 安全渲染、中文友好锚点 TOC、自动暂存草稿、版本历史可视化行级 Diff 与回滚、发布态改 slug 自动创建 301 重定向、定时发布、Callout/边注/表格快捷插入、全局媒体选择器与图片/视频直传、实时预览、快捷收集（`/admin/capture`）以及 Markdown / 书签 / 全站脱敏归档导入导出。
+- **阅读器体验与全文搜索**：文章阅读器支持字号与衬线/无衬线偏好、长文阅读进度记忆与续读提示、Canvas 金句分享卡片（PNG）；SQLite FTS5 `trigram` 检索覆盖文章、笔记、书签、书单与专栏。
 
 **站点模块**
 
-- **碎碎念动态**：`/memos` 短想法流，支持图文附件、内联 `#标签` 筛选、置顶、点赞与暗号锁。
-- **书单书架**：`/books` 阅读记录与书评书摘（在读 / 已读 / 想读状态、评分、进度、关联站内读书笔记）。
-- **书签收藏**：`/bookmarks` 网址收藏夹，后台支持自动抓取元数据与图标、分类筛选、全文检索与导入导出。
+- **碎碎念动态**：`/memos` 与 `/memos/[id]` 永久链接短想法流，支持 Markdown 渲染、图文附件、内联 `#标签` 筛选、置顶、点赞与暗号锁。
+- **书单书架**：`/books` 阅读记录与书评书摘（在读 / 已读 / 想读状态、评分、进度、关联站内读书笔记并在书评页反向展示对应书籍卡片）。
+- **书签收藏**：`/bookmarks` 网址收藏夹，后台支持自动抓取元数据与图标、分类筛选、批量操作、外链死链巡检、全文检索与导入导出。
 - **项目展示**：`/projects` 作品集，支持封面、技术栈、仓库/演示地址、精选置顶、显隐与排序。
-- **照片墙与媒体保护**：`/photos` 按相册组织照片，记录相机、位置与拍摄时间；全站媒体支持 `/m/*` 同域代理、图床存量同步与模糊保护（Blurred Media，点击交互解锁原图且防原图直链泄露）。
+- **照片墙与媒体保护**：`/photos` 与 `/photos/[slug]` 相册独立页，上传时自动提取隐私安全 EXIF（相机/镜头/焦距/光圈/快门/ISO，不落 GPS）并支持可选 WebP/AVIF 转码；全站媒体支持 `/m/*` 同域代理、图床存量同步、引用反查与模糊保护。
 - **书房音乐**：`/music` 背景唱片机，后台可解析网易云歌单（`@meting/core` + TTL 缓存 + 备用 API），也可手工录入曲目；播放器跨页面持续播放。
-- **动漫藏馆 / 游戏档案 / Now**：`/anime`（支持 Bangumi 同步与番剧/剧场版/漫画等多媒体类型）、`/games`（Steam 游戏库与游玩统计）、`/now`（当下近况页）。
-- **友链与友链聚合**：`/friends` 展示友链与友链 RSS/Atom/JSON Feed 聚合时间轴（SSRF 防护 + 后台一键同步 + CLI 定时同步）；导航栏可配置「外链」分组下拉。
-- **邮件订阅与零依赖 SMTP**：支持双重确认（Double Opt-in）邮件订阅、一键退订与后台文章推送；发信通道内置零依赖原生 SMTP（STARTTLS / SSL）与 Resend，支持后台测试发信。
+- **动漫藏馆 / 游戏档案 / Now**：`/anime`（支持 Bangumi 同步与番剧/剧场版/漫画等多媒体类型）、`/games`（Steam 游戏库与游玩统计）、`/now`（当下近况页，联动近期在看番剧与近期在玩游戏）。
+- **友链、自助申请与 OPML**：`/friends` 展示友链、自助申请入口（Turnstile / 蜜罐防刷 + 后台审核队列）、友链 RSS/Atom/JSON Feed 聚合时间轴与 `/friends/opml` 导出导入；导航栏可配置「外链」分组下拉。
+- **Newsletter 期刊工具与零依赖 SMTP**：支持双重确认（Double Opt-in）邮件订阅、一键退订、后台单篇推送 / 自定义期刊 / 月报一键生成 / HTML 预览 / 测试发信与防公式注入 CSV 导出；发信通道内置零依赖原生 SMTP（STARTTLS / SSL）与 Resend。
 - **短链重定向与 404 统计**：Next.js 16 `proxy.ts` 内存 O(1) 缓存拦截全站 301/302 重定向与 `/go/*` 短链跳转，并自动记录 404 死链日志辅助配置跳转。
 - **首页个人名片**：全屏 Hero + 动态艺术签名（SVG 引擎驱动，后台可调配色/笔触），社交入口支持二维码，滚动后收起为导航栏签名。
 - **动态导航与主题**：导航标签（图标、路径、显隐）全部后台可配；暗色 / 亮色主题按 `localStorage` + `prefers-color-scheme` 初始化，无闪烁。
@@ -101,10 +101,10 @@ pnpm dev
 | `/series`、`/series/[slug]` | 连载专栏与章节列表 |
 | `/graph` | 双向链接知识图谱 |
 | `/books` | 书单书架与读书笔记 |
-| `/memos` | 碎碎念动态流（图文、标签筛选、暗号锁、点赞、评论） |
+| `/memos`、`/memos/[id]` | 碎碎念动态流与单条永久链接（Markdown、图文、标签筛选、暗号锁、点赞、评论） |
 | `/bookmarks` | 书签收藏与检索 |
 | `/projects` | 项目展示 |
-| `/photos` | 照片墙（相册、模糊保护、评论） |
+| `/photos`、`/photos/[slug]` | 照片墙与相册独立页（EXIF、模糊保护、暗号锁、评论） |
 | `/music` | 书房音乐（歌单 + 跨页播放器） |
 | `/anime`、`/games`、`/now` | 动漫藏馆、游戏档案与 Now 近况 |
 | `/guestbook` | 访客留言板 |
@@ -114,11 +114,11 @@ pnpm dev
 | `/search` | 全文搜索 |
 | `/about`、`/[slug]` | 关于页与自定义独立页（由 `kind='page'` 驱动） |
 
-另有 `/m/[...path]`（同域媒体代理）、`/go/[...slug]`（短链跳转）、`/rss.xml`（支持 `?kind=post|note|memo`）、`/feed.json`（JSON Feed 1.1）、`/api/og`（动态 OG 图）、`/sitemap.xml`、`/robots.txt` 与 `/api/health`。
+另有 `/m/[...path]`（同域媒体代理）、`/go/[...slug]`（短链跳转）、`/rss.xml`（支持 `?kind=post|note|memo&tag=&category=&series=`）、`/feed.json`（JSON Feed 1.1，筛选参数与 RSS 对齐）、`/llms.txt`（AI 友好站点索引）、`/friends/opml`（友链 OPML 导出）、`/api/og`（动态 OG 图）、`/sitemap.xml`、`/robots.txt` 与 `/api/health`。
 
 ### 管理后台（`src/app/(admin)/admin`）
 
-`/admin/login`、`/admin`（仪表盘）、`/admin/analytics`（访问统计、热力图与 404 日志）、`/admin/posts`（内容管理 + 编辑器 + 导入导出）、`/admin/series`（专栏）、`/admin/books`（书单）、`/admin/capture`（快捷收集）、`/admin/memos`（动态）、`/admin/comments`（评论审核）、`/admin/newsletter`（邮件订阅与群发）、`/admin/taxonomy`（分类与标签）、`/admin/bookmarks`（书签）、`/admin/projects`、`/admin/albums`、`/admin/music`、`/admin/anime`（动漫）、`/admin/games`（游戏）、`/admin/now`（近况）、`/admin/friends`（友链与聚合同步）、`/admin/links`（外链）、`/admin/redirects`（短链与 301/302 重定向）、`/admin/media`（媒体库与图床同步）、`/admin/settings`（站点 / 导航 / Hero 签名 / 2FA 与 Passkey / 图床 / 邮件发信通道 / R2 异地备份 / 第三方登录 / Bot）、`/admin/audit`（审计日志）。
+支持全局 `Cmd/Ctrl + K` 命令面板、文章/书签批量操作与仪表盘系统健康运维（SQLite/WAL 状态、一键在线对账、脱敏全站 JSON/Markdown 归档导出）：`/admin/login`、`/admin`（仪表盘）、`/admin/analytics`（访问统计、热力图与 404 日志）、`/admin/posts`（内容管理 + 编辑器 + 导入导出）、`/admin/series`（专栏与章节排序）、`/admin/books`（书单）、`/admin/capture`（快捷收集）、`/admin/memos`（动态）、`/admin/comments`（评论审核）、`/admin/newsletter`（邮件订阅与期刊群发）、`/admin/taxonomy`（分类与标签）、`/admin/bookmarks`（书签与外链死链巡检）、`/admin/projects`、`/admin/albums`、`/admin/music`、`/admin/anime`（动漫）、`/admin/games`（游戏）、`/admin/now`（近况）、`/admin/friends`（友链审核、OPML 与聚合同步）、`/admin/links`（外链）、`/admin/redirects`（短链与 301/302 重定向）、`/admin/media`（媒体库、图床同步与引用反查）、`/admin/settings`（站点 / 导航 / Hero 签名 / 2FA 与 Passkey / 图床与转码 / 邮件发信通道 / R2 异地备份 / 第三方登录 / Bot）、`/admin/audit`（审计日志）。
 
 ## 常用脚本
 
@@ -138,6 +138,7 @@ pnpm dev
 | `pnpm db:restore <file>` | 校验 SHA-256 与外键完整性后安全恢复（先停服；旧备份无校验文件需加 `--allow-unverified`） |
 | `pnpm db:restore:r2 --list \| --latest` | 列出或拉取解密/校验 R2 异地备份到本地 |
 | `pnpm db:reconcile` | 对账修复分类/标签/相册/访客计数、重建 `post_link` 与 FTS5 索引，并清理过期 404/未确认订阅/陈旧友链聚合 |
+| `pnpm links:check` | 扫描文章、笔记与书签中的外部链接并报告异常/死链（SSRF 防护，支持 `--scope=all\|posts\|bookmarks`） |
 | `pnpm friends:sync-feeds` | 抓取同步全部可见友链的 RSS / Atom / JSON Feed（支持 `--strict`；已接入 `maintenance.sh`） |
 | `tsx scripts/db-rewrite-media-urls.ts` | 一次性将库内历史图床直链改写为 `/m/*` 同域代理路径（支持 `--dry-run`） |
 
@@ -209,7 +210,7 @@ folio/
 │   ├── components/            # 跨端纯展示组件（签名 SVG、图标等）
 │   ├── lib/                   # 前后端共享工具与 DTO
 │   └── server/                # 仅服务端（模块与基础层）
-│       ├── db/                # 连接、Drizzle schema、不可变迁移（0000–0015）
+│       ├── db/                # 连接、Drizzle schema、不可变迁移（0000–0016）
 │       ├── auth/、cache/、http/、markdown/、storage/
 │       └── modules/           # 28 个领域模块：contracts + service + index(+ test)
 ├── scripts/                   # CLI 运维脚本（tsx）

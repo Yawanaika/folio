@@ -11,13 +11,13 @@
 | 决策项 | 现行方案 | 说明 |
 | :--- | :--- | :--- |
 | **全栈框架** | **Next.js 16 (App Router) + React 19 单进程单体** | 单一 Node.js 进程承载公开前台、管理后台、REST API、`/m/*` 媒体代理、`/go/*` 短链、RSS/JSON Feed/OG 图/Sitemap |
-| **数据与搜索** | **SQLite 3（WAL）+ `better-sqlite3` + Drizzle ORM** | 无外部 DB 进程；16 份不可变 SQL 迁移（`0000`–`0015`）带 SHA-256 防篡改校验；FTS5 `trigram` 外部内容索引（`post_search` / `bookmark_search`） |
+| **数据与搜索** | **SQLite 3（WAL）+ `better-sqlite3` + Drizzle ORM** | 无外部 DB 进程；17 份不可变 SQL 迁移（`0000`–`0016`）带 SHA-256 防篡改校验；FTS5 `trigram` 外部内容索引（`post_search` / `bookmark_search`，联动书单与专栏检索） |
 | **运行时缓存** | **进程级 `DbRuntimeCache`（`PRAGMA data_version` 驱动）** | 按领域分片缓存读结果，外部 CLI 脚本写入 SQLite 后自动通过 `data_version` 感知并失效缓存 |
 | **短链与重定向** | **Next.js 16 `src/proxy.ts` + `/go/[...slug]`** | Node.js Proxy 内存 O(1) 缓存拦截 301/302 重定向与 `/go/*` 短链，自动统计命中并记录 404 死链日志 |
-| **认证与权限** | **分级管理员鉴权 + 多源 OAuth + 暗号锁** | 管理员支持密码 + **TOTP 2FA**（恢复码/锁定）+ **WebAuthn Passkey** + 第三方管理员绑定；高敏接口强制 Cookie 会话隔离 Bot Token；访客评论支持 GitHub/Google/X/Telegram/LINUX DO/Steam；内容支持 `visibility='password'` 暗号锁 |
-| **媒体与图床** | **自建 CloudFlare-ImgBed + `/m/*` 同域代理 + 模糊保护** | 服务端代理上传（`sharp` 魔数/像素上限/EXIF 剥离，视频 ≤50MB）、AES-256-GCM 加密 Token、DNS Pinning SSRF 防护、`/m/*` 沙箱 CSP 与模糊图防原图直链泄露 |
-| **发信与通知** | **零依赖原生 SMTP + Resend / Telegram Bot** | 原生 `node:net`/`node:tls` SMTP（STARTTLS/SSL）与 Resend 通道，支撑评论回复通知（可退订）与 Newsletter 双重确认/群发 |
-| **备份与运维** | **WAL 在线热备 + Cloudflare R2 异地加密热备** | `better-sqlite3` `.backup()` 在线热备 + SHA-256 校验 + R2 Gzip/AES-256-GCM 异地归档 + `db:reconcile` 对账清理 + `friends:sync-feeds` 定时同步 |
+| **认证与权限** | **分级管理员鉴权 + 多源 OAuth + 暗号锁** | 管理员支持密码 + **TOTP 2FA**（恢复码/锁定）+ **WebAuthn Passkey** + 第三方管理员绑定；高敏接口强制 Cookie 会话隔离 Bot Token；访客评论支持 GitHub/Google/X/Telegram/LINUX DO/Steam；文章/笔记/动态/相册均支持 `visibility='password'` 暗号锁 |
+| **媒体与图床** | **自建 CloudFlare-ImgBed + `/m/*` 同域代理 + 模糊保护** | 服务端代理上传（`sharp` 魔数/像素上限/隐私安全 EXIF 提取与剥离/可选 WebP·AVIF 转码，视频 ≤50MB）、AES-256-GCM 加密 Token、DNS Pinning SSRF 防护、`/m/*` 沙箱 CSP 与模糊图防原图直链泄露 |
+| **发信与通知** | **零依赖原生 SMTP + Resend / Telegram Bot** | 原生 `node:net`/`node:tls` SMTP（STARTTLS/SSL）与 Resend 通道，支撑评论回复通知（可退订）、友链自助申请通知与 Newsletter 期刊/月报群发 |
+| **备份与运维** | **WAL 在线热备 + R2 异地热备 + 后台健康运维** | `better-sqlite3` `.backup()` 在线热备 + SHA-256 校验 + R2 异地加密归档 + 后台系统健康面板、在线对账、脱敏全站 JSON/Markdown 归档导出与 SSRF 安全外链死链巡检 |
 
 ---
 
@@ -34,15 +34,15 @@ flowchart TB
         Site["app/(site)/*<br/>公开前台 (Server Components)"]
         Admin["app/(admin)/admin/*<br/>管理后台 (Cookie / 2FA / Passkey)"]
         MediaRoute["app/m/[...path]<br/>同域媒体代理 + 模糊保护 + CSP 沙箱"]
-        Feeds["app/rss.xml, feed.json, sitemap.ts, robots.ts, api/og"]
+        Feeds["app/rss.xml, feed.json, llms.txt, friends/opml, sitemap.ts, robots.ts, api/og"]
         API["app/api/*<br/>Route Handlers (handle() 统一包装)"]
 
         subgraph Infra ["src/server/ 基础设施"]
             HTTP["http/: errors / origin / rate-limit / write-guard / audit"]
             Auth["auth/: JWT(ver) / scrypt / TOTP / WebAuthn / OAuth / content-unlock"]
             Cache["cache/: DbRuntimeCache (PRAGMA data_version)"]
-            MD["markdown/: unified + sanitize + TOC + Tufte 边注 + 双链"]
-            Storage["storage/: image / r2-client / alert / public-ip / friend-feed"]
+            MD["markdown/: unified + sanitize + TOC + Tufte 边注 + 真 MathML + Mermaid SVG + 双链"]
+            Storage["storage/: image / exif / link-probe / reconcile-core / r2-client / alert / public-ip / friend-feed"]
         end
 
         Modules["src/server/modules/* (28 个领域模块)"]
@@ -87,18 +87,18 @@ folio/
 │   │   ├── api/                   # 公开与后台 REST Route Handlers
 │   │   ├── m/[...path]/           # 同域媒体代理与模糊保护
 │   │   ├── go/[...slug]/          # 短链兜底路由
-│   │   └── rss.xml/、feed.json/、sitemap.ts、robots.ts、manifest.ts
+│   │   └── rss.xml/、feed.json/、llms.txt/、friends/opml/、sitemap.ts、robots.ts、manifest.ts
 │   ├── components/                # 跨端纯展示组件（艺术签名 SVG 引擎、图标等）
-│   ├── lib/                       # 前后端共享纯工具（导航分组、模糊图辅助、热力图、后台 API 客户端等）
+│   ├── lib/                       # 前后端共享纯工具（导航分组、模糊图辅助、热力图、行级 Diff、后台 API 客户端等）
 │   └── server/
-│       ├── db/                    # 连接(open.ts)、延迟单例(client.ts)、不可变迁移(0000–0015)、schema/
+│       ├── db/                    # 连接(open.ts)、延迟单例(client.ts)、不可变迁移(0000–0016)、schema/
 │       ├── auth/                  # JWT 会话、scrypt、TOTP 2FA、WebAuthn 校验、暗号锁 Cookie、Bot Token
 │       ├── cache/                 # DbRuntimeCache（分域失效 + data_version 跨进程感知）
 │       ├── http/                  # handle()、errors、origin、ip、rate-limit、write-guard、audit ALS
-│       ├── markdown/              # unified + remark-gfm + rehype-sanitize + TOC + Tufte 边注 + 双链解析
-│       ├── storage/               # sharp 校验、R2 异地备份客户端、告警、public-ip SSRF、friend-feed 同步
+│       ├── markdown/              # unified + remark-gfm + rehype-sanitize + MathML + Mermaid SVG + TOC + Tufte 边注 + 双链
+│       ├── storage/               # sharp 转码校验、隐私 EXIF 提取、外链探活、在线对账核心、R2 备份、告警、public-ip SSRF、friend-feed
 │       └── modules/               # 28 个领域模块（见下表）
-├── scripts/                       # CLI 运维脚本（migrate / seed / backup / restore / reconcile / sync-friend-feeds / maintenance.sh）
+├── scripts/                       # CLI 运维脚本（migrate / seed / backup / restore / reconcile / links:check / sync-friend-feeds / maintenance.sh）
 ├── deploy/                        # 宿主机自动更新脚本（auto-update.sh）
 └── docs/                          # 现行文档与历史已归档方案
 ```
@@ -113,7 +113,7 @@ folio/
 
 ---
 
-## 4. SQLite 数据库架构（`0000`–`0015`）
+## 4. SQLite 数据库架构（`0000`–`0016`）
 
 ### 4.1 连接策略与事务约定
 

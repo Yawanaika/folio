@@ -2913,3 +2913,72 @@ a.admin-media-ref-pill:hover {
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
 }
+
+/* System Health & Ops Panel */
+.admin-ops-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-ops-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-ops-anomalies {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  list-style: none;
+  border: 1px solid var(--vermilion);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.admin-ops-anomalies li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vermilion);
+}
+
+.admin-ops-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.admin-ops-kv {
+  margin: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.admin-ops-kv > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.admin-ops-kv dt {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.admin-ops-kv dd {
+  margin: 0;
+  text-align: right;
+  word-break: break-word;
+}
