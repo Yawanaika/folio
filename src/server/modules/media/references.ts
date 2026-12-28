@@ -20,27 +20,12 @@ import {
   user,
 } from "@/server/db/schema";
 
-export type MediaReferenceSource =
-  | "post"
-  | "draft"
-  | "series"
-  | "book"
-  | "memo"
-  | "album"
-  | "photo"
-  | "project"
-  | "friend"
-  | "anime"
-  | "bookmark"
-  | "music"
-  | "user"
-  | "setting";
+import type {
+  MediaReferenceDto,
+  MediaReferenceSource,
+} from "./contracts";
 
-export interface MediaReferenceDto {
-  source: MediaReferenceSource;
-  id: string | number;
-  label: string;
-}
+export type { MediaReferenceDto, MediaReferenceSource };
 
 interface ScannedCorpusEntry {
   source: MediaReferenceSource;

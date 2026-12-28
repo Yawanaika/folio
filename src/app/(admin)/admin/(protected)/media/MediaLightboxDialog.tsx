@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import {
   Check,
@@ -9,13 +10,47 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Link2,
   RotateCcw,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { formatBytes, formatDateTime } from "@/lib/admin-api";
-import type { MediaDto } from "@/server/modules/media";
+import { adminApi, formatBytes, formatDateTime } from "@/lib/admin-api";
+import type { MediaDto, MediaReferenceDto } from "@/server/modules/media/contracts";
+
+function getReferenceHref(ref: MediaReferenceDto): string | null {
+  switch (ref.source) {
+    case "post":
+    case "draft":
+      return `/admin/posts/${ref.id}`;
+    case "album":
+      return `/admin/albums/${ref.id}`;
+    case "photo":
+      return "/admin/albums";
+    case "memo":
+      return "/admin/memos";
+    case "book":
+      return "/admin/books";
+    case "series":
+      return "/admin/series";
+    case "project":
+      return "/admin/projects";
+    case "friend":
+      return "/admin/friends";
+    case "anime":
+      return "/admin/anime";
+    case "bookmark":
+      return "/admin/bookmarks";
+    case "music":
+      return "/admin/music";
+    case "setting":
+    case "user":
+      return "/admin/settings";
+    default:
+      return null;
+  }
+}
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
@@ -93,6 +128,50 @@ function MediaLightboxContent({
     loadFailed: false,
   }));
   const [draggingItemId, setDraggingItemId] = useState<number | null>(null);
+  const [refsState, setRefsState] = useState<{
+    itemId: number;
+    loading: boolean;
+    error: boolean;
+    items: MediaReferenceDto[];
+  }>({
+    itemId: item.id,
+    loading: true,
+    error: false,
+    items: [],
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    void adminApi
+      .get<{ id: number; count: number; references: MediaReferenceDto[] }>(
+        `/api/admin/media/${item.id}/references`,
+      )
+      .then((res) => {
+        if (cancelled) return;
+        setRefsState({
+          itemId: item.id,
+          loading: false,
+          error: false,
+          items: res.references ?? [],
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setRefsState({
+          itemId: item.id,
+          loading: false,
+          error: true,
+          items: [],
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [item.id]);
+
+  const refsLoading = refsState.itemId !== item.id || refsState.loading;
+  const refsError = refsState.itemId === item.id && refsState.error;
+  const references = refsState.itemId === item.id ? refsState.items : [];
 
   const isSameItem = viewState.itemId === item.id;
   const zoom = isSameItem ? viewState.zoom : 1;
@@ -461,6 +540,42 @@ function MediaLightboxContent({
             ? "拖拽平移 · 点击还原 · 滚轮缩放"
             : "点击放大 · 滚轮缩放 · ← / → 切换 · Esc 关闭"}
         </div>
+      </div>
+
+      <div className="admin-media-lightbox-refs">
+        <span className="admin-media-lightbox-refs-label">
+          <Link2 size={12} />
+          <span>站内引用</span>
+        </span>
+        {refsLoading ? (
+          <span className="admin-help">正在扫描引用关系…</span>
+        ) : refsError ? (
+          <span className="admin-help">引用信息加载失败</span>
+        ) : references.length === 0 ? (
+          <span className="admin-help">未发现站内引用（可作为孤立资源清理）</span>
+        ) : (
+          <div className="admin-media-lightbox-refs-list">
+            {references.map((ref, refIdx) => {
+              const href = getReferenceHref(ref);
+              return href ? (
+                <Link
+                  key={`${ref.source}-${ref.id}-${refIdx}`}
+                  href={href}
+                  className="admin-media-ref-pill"
+                >
+                  {ref.label}
+                </Link>
+              ) : (
+                <span
+                  key={`${ref.source}-${ref.id}-${refIdx}`}
+                  className="admin-media-ref-pill"
+                >
+                  {ref.label}
+                </span>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <footer className="admin-media-lightbox-foot">

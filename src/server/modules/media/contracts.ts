@@ -74,3 +74,25 @@ export interface MediaBatchResult {
   skipped: number;
   remoteDeleted: number;
 }
+
+export type MediaReferenceSource =
+  | "post"
+  | "draft"
+  | "series"
+  | "book"
+  | "memo"
+  | "album"
+  | "photo"
+  | "project"
+  | "friend"
+  | "anime"
+  | "bookmark"
+  | "music"
+  | "user"
+  | "setting";
+
+export interface MediaReferenceDto {
+  source: MediaReferenceSource;
+  id: string | number;
+  label: string;
+}

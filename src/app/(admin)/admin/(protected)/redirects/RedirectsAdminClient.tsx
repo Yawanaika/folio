@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type SubmitEvent } from "react";
-import { Copy, Plus, Trash2 } from "lucide-react";
+import { Check, Copy, Pencil, Plus, Trash2, X } from "lucide-react";
 import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import type { RedirectRuleDto } from "@/server/modules/redirects/contracts";
@@ -24,6 +24,43 @@ export function RedirectsAdminClient({
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
+
+  // Inline edit state (preserves hitCount & lastHitAt)
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editSource, setEditSource] = useState("");
+  const [editTarget, setEditTarget] = useState("");
+  const [editStatus, setEditStatus] = useState<"301" | "302">("301");
+  const [editNote, setEditNote] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+
+  function startEdit(item: RedirectRuleDto) {
+    setEditingId(item.id);
+    setEditSource(item.sourcePath);
+    setEditTarget(item.targetUrl);
+    setEditStatus(String(item.statusCode) as "301" | "302");
+    setEditNote(item.note);
+  }
+
+  async function onSaveEdit(id: number) {
+    if (editSaving) return;
+    setEditSaving(true);
+    setNotice(null);
+    try {
+      await adminApi.patch(`/api/admin/redirects/${id}`, {
+        sourcePath: editSource.trim(),
+        targetUrl: editTarget.trim(),
+        statusCode: Number(editStatus),
+        note: editNote.trim(),
+      });
+      setEditingId(null);
+      await reload();
+      setNotice({ type: "ok", text: "规则已更新（保留原有命中统计）" });
+    } catch (err) {
+      setNotice({ type: "error", text: getApiErrorMessage(err, "更新规则失败") });
+    } finally {
+      setEditSaving(false);
+    }
+  }
 
   async function reload() {
     const res = await adminApi.get<{ items: RedirectRuleDto[] }>(
@@ -165,70 +202,135 @@ export function RedirectsAdminClient({
                   <th style={{ textAlign: "right" }}>操作</th>
                 </tr>
               </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr key={item.id}>
-                    <td className="admin-mono" style={{ fontSize: 12 }}>
-                      {item.sourcePath}
-                      {item.note ? (
-                        <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                          {item.note}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td
-                      className="admin-mono"
-                      style={{ fontSize: 12, maxWidth: 280, wordBreak: "break-all" }}
-                    >
-                      {item.targetUrl}
-                    </td>
-                    <td className="admin-mono">{item.statusCode}</td>
-                    <td className="admin-num" style={{ textAlign: "right" }}>
-                      {item.hitCount}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className={`admin-badge${item.isEnabled ? " admin-badge-ok" : ""}`}
-                        style={{ cursor: "pointer", border: 0 }}
-                        onClick={() => void onToggle(item)}
-                      >
-                        {item.isEnabled ? "启用中" : "已停用"}
-                      </button>
-                    </td>
-                    <td className="admin-num">
-                      {item.lastHitAt ? formatDateTime(item.lastHitAt) : "—"}
-                    </td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                      <div style={{ display: "inline-flex", gap: 6 }}>
-                        <button
-                          type="button"
-                          className="admin-btn admin-btn-sm"
-                          title="复制完整短链"
-                          aria-label={`复制短链 ${item.sourcePath}`}
-                          onClick={() => {
-                            const full = `${window.location.origin}${item.sourcePath}`;
-                            void copyTextToClipboard(full).then(() =>
-                              setNotice({ type: "ok", text: `已复制 ${full}` }),
-                            );
-                          }}
+                <tbody>
+                  {items.map((item) =>
+                    editingId === item.id ? (
+                      <tr key={item.id}>
+                        <td colSpan={7}>
+                          <div className="admin-inline-edit-grid">
+                            <input
+                              className="admin-input admin-mono"
+                              placeholder="/go/xxx"
+                              value={editSource}
+                              onChange={(e) => setEditSource(e.target.value)}
+                            />
+                            <input
+                              className="admin-input admin-mono"
+                              placeholder="https://... 或 /path"
+                              value={editTarget}
+                              onChange={(e) => setEditTarget(e.target.value)}
+                            />
+                            <select
+                              className="admin-select"
+                              value={editStatus}
+                              onChange={(e) =>
+                                setEditStatus(e.target.value as "301" | "302")
+                              }
+                            >
+                              <option value="301">301 永久</option>
+                              <option value="302">302 临时</option>
+                            </select>
+                            <input
+                              className="admin-input"
+                              placeholder="备注（可选）"
+                              value={editNote}
+                              onChange={(e) => setEditNote(e.target.value)}
+                            />
+                          </div>
+                          <div style={{ display: "flex", gap: 6, marginTop: 8, justifyContent: "flex-end" }}>
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-sm"
+                              onClick={() => setEditingId(null)}
+                            >
+                              <X size={12} />
+                              <span>取消</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-sm admin-btn-primary"
+                              disabled={editSaving}
+                              onClick={() => void onSaveEdit(item.id)}
+                            >
+                              <Check size={12} />
+                              <span>{editSaving ? "保存中…" : "保存"}</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr key={item.id}>
+                        <td className="admin-mono" style={{ fontSize: 12 }}>
+                          {item.sourcePath}
+                          {item.note ? (
+                            <div style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                              {item.note}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td
+                          className="admin-mono"
+                          style={{ fontSize: 12, maxWidth: 280, wordBreak: "break-all" }}
                         >
-                          <Copy size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          className="admin-btn admin-btn-sm admin-btn-danger"
-                          aria-label={`删除重定向 ${item.sourcePath}`}
-                          title="删除重定向"
-                          onClick={() => void onDelete(item)}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
+                          {item.targetUrl}
+                        </td>
+                        <td className="admin-mono">{item.statusCode}</td>
+                        <td className="admin-num" style={{ textAlign: "right" }}>
+                          {item.hitCount}
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={`admin-badge${item.isEnabled ? " admin-badge-ok" : ""}`}
+                            style={{ cursor: "pointer", border: 0 }}
+                            onClick={() => void onToggle(item)}
+                          >
+                            {item.isEnabled ? "启用中" : "已停用"}
+                          </button>
+                        </td>
+                        <td className="admin-num">
+                          {item.lastHitAt ? formatDateTime(item.lastHitAt) : "—"}
+                        </td>
+                        <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                          <div style={{ display: "inline-flex", gap: 6 }}>
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-sm"
+                              title="编辑规则"
+                              aria-label={`编辑重定向 ${item.sourcePath}`}
+                              onClick={() => startEdit(item)}
+                            >
+                              <Pencil size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-sm"
+                              title="复制完整短链"
+                              aria-label={`复制短链 ${item.sourcePath}`}
+                              onClick={() => {
+                                const full = `${window.location.origin}${item.sourcePath}`;
+                                void copyTextToClipboard(full).then(() =>
+                                  setNotice({ type: "ok", text: `已复制 ${full}` }),
+                                );
+                              }}
+                            >
+                              <Copy size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-sm admin-btn-danger"
+                              aria-label={`删除重定向 ${item.sourcePath}`}
+                              title="删除重定向"
+                              onClick={() => void onDelete(item)}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ),
+                  )}
+                </tbody>
             </table>
           </div>
         )}

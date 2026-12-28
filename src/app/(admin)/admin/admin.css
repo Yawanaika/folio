@@ -2297,3 +2297,124 @@ a.admin-btn-primary:hover:not(:disabled) {
     background-position: -200% 0;
   }
 }
+
+/* Native <dialog> Admin Modal */
+.admin-modal-dialog {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  padding: 0;
+  margin: auto;
+  width: min(560px, 94vw);
+  max-height: 90dvh;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+  overscroll-behavior: contain;
+}
+
+.admin-modal-dialog-lg {
+  width: min(740px, 94vw);
+}
+
+.admin-modal-dialog-xl {
+  width: min(940px, 96vw);
+}
+
+.admin-modal-dialog::backdrop {
+  background: rgba(18, 17, 15, 0.54);
+  backdrop-filter: blur(2px);
+}
+
+.admin-modal-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: 90dvh;
+}
+
+.admin-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.admin-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.admin-modal-body {
+  padding: 18px 20px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Media Lightbox Reference Strip */
+.admin-media-lightbox-refs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-muted);
+  flex-shrink: 0;
+}
+
+.admin-media-lightbox-refs-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.admin-media-lightbox-refs-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-media-ref-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a.admin-media-ref-pill:hover {
+  border-color: var(--vermilion);
+  color: var(--vermilion);
+}
+
+/* Table inline edit grid & pagination */
+.admin-inline-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.admin-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+}

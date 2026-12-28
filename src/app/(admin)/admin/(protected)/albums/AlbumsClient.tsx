@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, type SubmitEvent } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import {
   adminApi,
   formatDateTime,
@@ -14,6 +14,7 @@ import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
+import { AdminModalDialog } from "../../_components/AdminModalDialog";
 
 export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
   const [albums, setAlbums] = useState<AlbumDto[]>(initialAlbums);
@@ -24,6 +25,53 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
   const [isPublic, setIsPublic] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
+
+  // Edit album modal state
+  const [editing, setEditing] = useState<AlbumDto | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editSlug, setEditSlug] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editCover, setEditCover] = useState("");
+  const [editSortOrder, setEditSortOrder] = useState("0");
+  const [editIsPublic, setEditIsPublic] = useState(true);
+  const [editBusy, setEditBusy] = useState(false);
+
+  function openEdit(item: AlbumDto) {
+    setEditing(item);
+    setEditTitle(item.title);
+    setEditSlug(item.slug);
+    setEditDescription(item.description);
+    setEditCover(item.cover);
+    setEditSortOrder(String(item.sortOrder));
+    setEditIsPublic(item.isPublic);
+  }
+
+  async function onSaveEdit(e: SubmitEvent) {
+    e.preventDefault();
+    if (!editing || editBusy) return;
+    setEditBusy(true);
+    setNotice(null);
+    try {
+      await adminApi.patch(`/api/admin/albums/${editing.id}`, {
+        title: editTitle,
+        slug: editSlug,
+        description: editDescription,
+        cover: editCover,
+        sortOrder: Number(editSortOrder) || 0,
+        isPublic: editIsPublic,
+      });
+      setEditing(null);
+      await refresh();
+      setNotice({ type: "ok", text: "相册信息已更新" });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "更新相册失败"),
+      });
+    } finally {
+      setEditBusy(false);
+    }
+  }
 
   async function refresh() {
     const res = await adminApi.get<{ items: AlbumDto[] }>("/api/admin/albums");
@@ -248,6 +296,15 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
                         </Link>
                         <button
                           type="button"
+                          className="admin-btn admin-btn-sm"
+                          aria-label={`编辑相册 ${alb.title}`}
+                          title="编辑相册"
+                          onClick={() => openEdit(alb)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
                           className="admin-btn admin-btn-sm admin-btn-danger"
                           aria-label={`删除相册 ${alb.title}`}
                           title="删除相册"
@@ -264,6 +321,89 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
           </div>
         )}
       </section>
+
+      <AdminModalDialog
+        open={editing !== null}
+        title="编辑相册信息"
+        subtitle={editing ? `相册 #${editing.id}` : undefined}
+        onClose={() => setEditing(null)}
+      >
+        <form onSubmit={onSaveEdit} className="admin-form-grid-2">
+          <div className="admin-field">
+            <label className="admin-label">相册名称</label>
+            <input
+              className="admin-input"
+              required
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+            />
+          </div>
+          <div className="admin-field">
+            <label className="admin-label">Slug</label>
+            <input
+              className="admin-input admin-mono"
+              required
+              value={editSlug}
+              onChange={(e) => setEditSlug(e.target.value)}
+            />
+          </div>
+          <div className="admin-field admin-form-span-2">
+            <label className="admin-label">简介</label>
+            <input
+              className="admin-input"
+              value={editDescription}
+              onChange={(e) => setEditDescription(e.target.value)}
+            />
+          </div>
+          <div className="admin-field">
+            <label className="admin-label">封面地址（可选）</label>
+            <input
+              className="admin-input admin-mono"
+              placeholder="/m/... 或 https://..."
+              value={editCover}
+              onChange={(e) => setEditCover(e.target.value)}
+            />
+          </div>
+          <div className="admin-field">
+            <label className="admin-label">排序值</label>
+            <input
+              type="number"
+              className="admin-input admin-mono"
+              value={editSortOrder}
+              onChange={(e) => setEditSortOrder(e.target.value)}
+            />
+          </div>
+          <div
+            className="admin-form-span-2"
+            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}
+          >
+            <label className="admin-checkbox">
+              <input
+                type="checkbox"
+                checked={editIsPublic}
+                onChange={(e) => setEditIsPublic(e.target.checked)}
+              />
+              <span>公开展示在前台照片墙</span>
+            </label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                className="admin-btn"
+                onClick={() => setEditing(null)}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="admin-btn admin-btn-primary"
+                disabled={editBusy}
+              >
+                {editBusy ? "保存中…" : "保存修改"}
+              </button>
+            </div>
+          </div>
+        </form>
+      </AdminModalDialog>
     </div>
   );
 }
