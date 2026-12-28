@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   useEffect,
   useRef,
@@ -8,6 +9,7 @@ import {
   type SubmitEvent,
 } from "react";
 import {
+  Activity,
   ImagePlus,
   Pencil,
   Plus,
@@ -17,12 +19,15 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
+import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
 import type {
+  BatchBookmarksInput,
+  BatchBookmarksResult,
   BookmarkDto,
   BookmarkMetadataDto,
 } from "@/server/modules/bookmarks/contracts";
+import type { DeadLinkReportDto } from "@/server/modules/bookmarks/dead-links";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import {
   AdminNoticeBanner,
@@ -124,6 +129,88 @@ export function BookmarksAdminClient({
   const [uploading, setUploading] = useState(false);
   const [fetchingMeta, setFetchingMeta] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
+
+  // Batch selection & dead-link scan state
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [batchCategory, setBatchCategory] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [scanningLinks, setScanningLinks] = useState(false);
+  const [deadReport, setDeadReport] = useState<DeadLinkReportDto | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void adminApi
+      .get<{ report: DeadLinkReportDto | null }>("/api/admin/links/check")
+      .then((res) => {
+        if (!cancelled && res.report) setDeadReport(res.report);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function runBookmarkBatch(
+    action: BatchBookmarksInput["action"],
+    extra: Partial<Pick<BatchBookmarksInput, "category">> = {},
+  ) {
+    const ids = [...selectedIds];
+    if (ids.length === 0 || batchBusy) return;
+    if (
+      action === "delete" &&
+      !window.confirm(`确认删除选中的 ${ids.length} 条书签？`)
+    ) {
+      return;
+    }
+    setBatchBusy(true);
+    setNotice(null);
+    try {
+      const res = await adminApi.post<BatchBookmarksResult>(
+        "/api/admin/bookmarks/batch",
+        { ids, action, ...extra },
+      );
+      setSelectedIds(new Set());
+      const next = await adminApi.get<{ items: BookmarkDto[] }>(
+        "/api/admin/bookmarks",
+      );
+      setItems(next.items);
+      setNotice({
+        type: "ok",
+        text: `书签批量操作完成，共处理 ${res.affected} 条`,
+      });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "批量操作失败"),
+      });
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function runDeadLinkCheck() {
+    if (scanningLinks) return;
+    setScanningLinks(true);
+    setNotice(null);
+    try {
+      const res = await adminApi.post<{ report: DeadLinkReportDto }>(
+        "/api/admin/links/check",
+        { scope: "all", maxUrls: 150 },
+      );
+      setDeadReport(res.report);
+      setNotice({
+        type: res.report.brokenCount > 0 ? "error" : "ok",
+        text: `死链巡检完成：共检测 ${res.report.totalScanned} 条外链，正常 ${res.report.okCount} 条，异常 ${res.report.brokenCount} 条。`,
+      });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "死链巡检失败"),
+      });
+    } finally {
+      setScanningLinks(false);
+    }
+  }
 
   function updateTitle(next: string, fromAuto = false) {
     titleRef.current = next;
@@ -652,7 +739,133 @@ export function BookmarksAdminClient({
       </section>
 
       <section className="admin-card">
-        <h2 className="admin-card-title">书签列表 ({items.length})</h2>
+        <h2 className="admin-card-title">
+          <span>书签列表 ({items.length})</span>
+          <button
+            type="button"
+            className="admin-btn admin-btn-sm"
+            disabled={scanningLinks}
+            onClick={() => void runDeadLinkCheck()}
+          >
+            <Activity size={13} />
+            <span>{scanningLinks ? "巡检中…" : "全站书签与正文外链死链巡检"}</span>
+          </button>
+        </h2>
+
+        {deadReport ? (
+          <div
+            className="admin-garden-box"
+            style={{ marginBottom: 16 }}
+          >
+            <div className="admin-garden-box-head">
+              <strong>
+                最近外链死链巡检（{formatDateTime(deadReport.checkedAt)}）
+              </strong>
+              <span
+                className={
+                  deadReport.brokenCount > 0
+                    ? "admin-badge admin-badge-warn"
+                    : "admin-badge admin-badge-ok"
+                }
+              >
+                扫描 {deadReport.totalScanned} · 正常 {deadReport.okCount} · 异常{" "}
+                {deadReport.brokenCount}
+              </span>
+            </div>
+            {deadReport.broken.length === 0 ? (
+              <p className="admin-help">所有已检测书签与文章外链均正常可达。</p>
+            ) : (
+              <ul className="admin-garden-list">
+                {deadReport.broken.slice(0, 15).map((entry) => (
+                  <li key={entry.url} className="admin-garden-item">
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        className="admin-mono"
+                        style={{ fontSize: 12, wordBreak: "break-all" }}
+                      >
+                        {entry.url}
+                      </div>
+                      <div className="admin-help">
+                        {entry.error || `HTTP ${entry.statusCode}`} · 来源：
+                        {entry.sources.map((src, sIdx) => (
+                          <span key={`${src.type}-${src.id}`}>
+                            {sIdx > 0 ? "、" : ""}
+                            {src.type === "post" ? (
+                              <Link href={`/admin/posts/${src.id}`}>
+                                {src.label}
+                              </Link>
+                            ) : (
+                              src.label
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+
+        {selectedIds.size > 0 ? (
+          <div className="admin-batch-bar">
+            <span className="admin-help">
+              已选 <strong>{selectedIds.size}</strong> 条
+            </span>
+            <input
+              className="admin-input"
+              style={{ width: 130, height: 30, fontSize: 12 }}
+              placeholder="新分类名…"
+              value={batchCategory}
+              onChange={(e) => setBatchCategory(e.target.value)}
+            />
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              disabled={batchBusy || !batchCategory.trim()}
+              onClick={() =>
+                void runBookmarkBatch("setCategory", {
+                  category: batchCategory.trim(),
+                })
+              }
+            >
+              批量改分类
+            </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              disabled={batchBusy}
+              onClick={() => void runBookmarkBatch("show")}
+            >
+              批量公开
+            </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              disabled={batchBusy}
+              onClick={() => void runBookmarkBatch("hide")}
+            >
+              批量隐藏
+            </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm admin-btn-danger"
+              disabled={batchBusy}
+              onClick={() => void runBookmarkBatch("delete")}
+            >
+              批量删除
+            </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm admin-btn-ghost"
+              onClick={() => setSelectedIds(new Set())}
+            >
+              取消
+            </button>
+          </div>
+        ) : null}
+
         {items.length === 0 ? (
           <div className="admin-empty">暂无书签。</div>
         ) : (
@@ -660,6 +873,23 @@ export function BookmarksAdminClient({
             <table className="admin-table">
               <thead>
                 <tr>
+                  <th style={{ width: 32 }}>
+                    <input
+                      type="checkbox"
+                      checked={
+                        items.length > 0 &&
+                        items.every((i) => selectedIds.has(i.id))
+                      }
+                      onChange={() => {
+                        if (items.every((i) => selectedIds.has(i.id))) {
+                          setSelectedIds(new Set());
+                        } else {
+                          setSelectedIds(new Set(items.map((i) => i.id)));
+                        }
+                      }}
+                      aria-label="全选书签"
+                    />
+                  </th>
                   <th>标题 / 网址</th>
                   <th>分类</th>
                   <th>精选</th>
@@ -671,6 +901,21 @@ export function BookmarksAdminClient({
               <tbody>
                 {items.map((item) => (
                   <tr key={item.id}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(item.id)}
+                        onChange={() =>
+                          setSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(item.id)) next.delete(item.id);
+                            else next.add(item.id);
+                            return next;
+                          })
+                        }
+                        aria-label={`选择书签 ${item.title}`}
+                      />
+                    </td>
                     <td>
                       <div
                         style={{

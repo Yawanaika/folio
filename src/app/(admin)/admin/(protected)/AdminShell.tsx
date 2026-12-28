@@ -29,6 +29,7 @@ import {
   Music,
   PenLine,
   ScrollText,
+  Search,
   Settings,
   Sparkles,
   Sun,
@@ -39,6 +40,10 @@ import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { adminApi } from "@/lib/admin-api";
 import type { HeroSignatureConfig } from "@/server/modules/settings/contracts";
 import { resolveAdminBrandStrokeWidth } from "../_lib/constants";
+import {
+  AdminCommandPalette,
+  type AdminCommandPage,
+} from "../_components/AdminCommandPalette";
 
 interface AdminShellProps {
   user: {
@@ -107,8 +112,29 @@ export function AdminShell({
   const navRef = useRef<HTMLElement | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const brandStrokeWidth = resolveAdminBrandStrokeWidth(signature.strokeWidth);
+
+  const flatPages: AdminCommandPage[] = NAV_GROUPS.flatMap((group) =>
+    group.items.map((item) => ({
+      href: item.href,
+      label: item.label,
+      group: group.label,
+    })),
+  );
+
+  // Global Cmd/Ctrl + K command palette shortcut
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     const syncTheme = () => {
@@ -227,6 +253,20 @@ export function AdminShell({
             <span>新建内容</span>
           </Link>
 
+          <button
+            type="button"
+            className="admin-btn admin-cmdk-trigger"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setCmdOpen(true);
+            }}
+            title="打开全局命令面板 (⌘K / Ctrl+K)"
+          >
+            <Search size={14} />
+            <span>快速跳转…</span>
+            <kbd className="admin-cmdk-kbd">⌘K</kbd>
+          </button>
+
           <nav ref={navRef} className="admin-nav" aria-label="后台导航">
             {NAV_GROUPS.map((group) => (
               <div key={group.label} className="admin-nav-group">
@@ -286,6 +326,13 @@ export function AdminShell({
       </aside>
 
       <main className="admin-main">{children}</main>
+
+      <AdminCommandPalette
+        open={cmdOpen}
+        pages={flatPages}
+        onClose={() => setCmdOpen(false)}
+        onToggleTheme={toggleTheme}
+      />
     </div>
   );
 }

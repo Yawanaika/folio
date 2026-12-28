@@ -45,8 +45,11 @@ import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url"
 import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import { computeTextMetrics, extractInternalLinks } from "@/server/markdown";
 import {
+  batchPostsInput,
   postSnapshotSchema,
   type AdminPostListQuery,
+  type BatchPostsInput,
+  type BatchPostsResult,
   type CreatePostInput,
   type PaginatedPostsDto,
   type PostCategoryRef,
@@ -1566,6 +1569,116 @@ export function createPostsService(db: AppDatabase) {
       );
       invalidateDbCache(db, ["posts", "taxonomy", "comments"]);
       return result;
+    },
+
+    batchUpdate(rawInput: BatchPostsInput): BatchPostsResult {
+      const input = batchPostsInput.parse(rawInput);
+      const uniqueIds = [...new Set(input.ids)];
+      const now = new Date();
+
+      const affected = db.transaction(
+        (tx) => {
+          const targets = tx
+            .select()
+            .from(post)
+            .where(inArray(post.id, uniqueIds))
+            .all();
+          if (targets.length === 0) return 0;
+
+          if (input.action === "setCategory" && input.categoryId != null) {
+            const cat = tx
+              .select({ id: category.id })
+              .from(category)
+              .where(eq(category.id, input.categoryId))
+              .get();
+            if (!cat) throw errors.validation("所选分类不存在");
+          }
+
+          if (input.action === "setSeries" && input.seriesId != null) {
+            const ser = tx
+              .select({ id: series.id })
+              .from(series)
+              .where(eq(series.id, input.seriesId))
+              .get();
+            if (!ser) throw errors.validation("所选专栏不存在");
+          }
+
+          const targetIds = targets.map((t) => t.id);
+          const touchedCategoryIds = new Set<number | null>(
+            targets.map((t) => t.categoryId),
+          );
+          const touchedTagIds = tx
+            .select({ tagId: postTag.tagId })
+            .from(postTag)
+            .where(inArray(postTag.postId, targetIds))
+            .all()
+            .map((r) => r.tagId);
+
+          if (input.action === "delete") {
+            tx.delete(post).where(inArray(post.id, targetIds)).run();
+            tx.delete(comment)
+              .where(
+                and(
+                  eq(comment.targetType, "post"),
+                  inArray(comment.targetId, targetIds),
+                ),
+              )
+              .run();
+            tx.delete(likeRecord)
+              .where(
+                and(
+                  eq(likeRecord.targetType, "post"),
+                  inArray(likeRecord.targetId, targetIds),
+                ),
+              )
+              .run();
+          } else if (input.action === "publish") {
+            for (const row of targets) {
+              tx.update(post)
+                .set({
+                  status: "published",
+                  publishedAt: row.publishedAt ?? now,
+                  scheduledAt: null,
+                  updatedAt: now,
+                })
+                .where(eq(post.id, row.id))
+                .run();
+            }
+          } else if (input.action === "draft" || input.action === "archive") {
+            const nextStatus =
+              input.action === "archive" ? "archived" : "draft";
+            tx.update(post)
+              .set({
+                status: nextStatus,
+                scheduledAt: null,
+                updatedAt: now,
+              })
+              .where(inArray(post.id, targetIds))
+              .run();
+          } else if (input.action === "setCategory") {
+            const nextCatId = input.categoryId ?? null;
+            touchedCategoryIds.add(nextCatId);
+            tx.update(post)
+              .set({ categoryId: nextCatId, updatedAt: now })
+              .where(inArray(post.id, targetIds))
+              .run();
+          } else if (input.action === "setSeries") {
+            const nextSeriesId = input.seriesId ?? null;
+            tx.update(post)
+              .set({ seriesId: nextSeriesId, updatedAt: now })
+              .where(inArray(post.id, targetIds))
+              .run();
+          }
+
+          recalculateCategoryCounts(tx, touchedCategoryIds);
+          recalculateTagCounts(tx, touchedTagIds);
+          return targets.length;
+        },
+        { behavior: "immediate" },
+      );
+
+      invalidateDbCache(db, ["posts", "taxonomy", "series", "comments"]);
+      return { action: input.action, affected };
     },
 
     getDraft(postId: number): PostDraftDto | null {

@@ -7,6 +7,7 @@ export function getBookmarksService() {
 }
 
 export * from "./contracts";
+export * from "./dead-links";
 export {
   decodeHtmlBuffer,
   decodeHtmlEntities,

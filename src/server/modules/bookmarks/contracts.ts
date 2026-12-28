@@ -70,8 +70,30 @@ export const updateBookmarkInput = z
     message: "至少提供一个修改字段",
   });
 
+export const batchBookmarksInput = z.object({
+  ids: z
+    .array(z.coerce.number().int().positive())
+    .min(1, "请至少选择一条书签")
+    .max(200, "单次批量操作最多支持 200 条"),
+  action: z.enum([
+    "setCategory",
+    "show",
+    "hide",
+    "feature",
+    "unfeature",
+    "delete",
+  ]),
+  category: z.string().trim().min(1).max(40).optional(),
+});
+
 export type CreateBookmarkInput = z.infer<typeof createBookmarkInput>;
 export type UpdateBookmarkInput = z.infer<typeof updateBookmarkInput>;
+export type BatchBookmarksInput = z.infer<typeof batchBookmarksInput>;
+
+export interface BatchBookmarksResult {
+  action: BatchBookmarksInput["action"];
+  affected: number;
+}
 
 export interface BookmarkDto {
   id: number;

@@ -132,11 +132,34 @@ export const postSnapshotSchema = z.object({
   scheduledAt: isoDateNullable,
 });
 
+export const batchPostsInput = z.object({
+  ids: z
+    .array(z.coerce.number().int().positive())
+    .min(1, "请至少选择一篇文章")
+    .max(200, "单次批量操作最多支持 200 篇"),
+  action: z.enum([
+    "publish",
+    "draft",
+    "archive",
+    "setCategory",
+    "setSeries",
+    "delete",
+  ]),
+  categoryId: postCategoryIdSchema.optional(),
+  seriesId: postSeriesIdSchema.optional(),
+});
+
 export type PublicPostListQuery = z.infer<typeof publicPostListQuery>;
 export type AdminPostListQuery = z.infer<typeof adminPostListQuery>;
 export type CreatePostInput = z.infer<typeof createPostInput>;
 export type UpdatePostInput = z.infer<typeof updatePostInput>;
+export type BatchPostsInput = z.infer<typeof batchPostsInput>;
 export type PostSnapshot = z.infer<typeof postSnapshotSchema>;
+
+export interface BatchPostsResult {
+  action: BatchPostsInput["action"];
+  affected: number;
+}
 
 export interface PostCategoryRef {
   id: number;

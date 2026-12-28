@@ -1,16 +1,19 @@
 import "server-only";
-import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { bookmark } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import { createSiteMediaRewriter } from "@/server/modules/media/blur";
-import type {
-  BookmarkCategorySummary,
-  BookmarkDto,
-  CreateBookmarkInput,
-  UpdateBookmarkInput,
+import {
+  batchBookmarksInput,
+  type BatchBookmarksInput,
+  type BatchBookmarksResult,
+  type BookmarkCategorySummary,
+  type BookmarkDto,
+  type CreateBookmarkInput,
+  type UpdateBookmarkInput,
 } from "./contracts";
 import { fallbackTitleFromUrl } from "./metadata";
 
@@ -204,6 +207,51 @@ export function createBookmarksService(db: AppDatabase) {
       const res = db.delete(bookmark).where(eq(bookmark.id, id)).run();
       if (res.changes === 0) throw errors.notFound("书签不存在");
       invalidateDbCache(db, ["bookmarks"]);
+    },
+
+    batchUpdate(rawInput: BatchBookmarksInput): BatchBookmarksResult {
+      const input = batchBookmarksInput.parse(rawInput);
+      const uniqueIds = [...new Set(input.ids)];
+      const now = new Date();
+      if (input.action === "setCategory" && !input.category?.trim()) {
+        throw errors.validation("请填写目标分类名称");
+      }
+
+      const affected = db.transaction(
+        (tx) => {
+          const existing = tx
+            .select({ id: bookmark.id })
+            .from(bookmark)
+            .where(inArray(bookmark.id, uniqueIds))
+            .all();
+          if (existing.length === 0) return 0;
+          const ids = existing.map((r) => r.id);
+
+          if (input.action === "delete") {
+            tx.delete(bookmark).where(inArray(bookmark.id, ids)).run();
+          } else if (input.action === "setCategory") {
+            tx.update(bookmark)
+              .set({ category: input.category!.trim(), updatedAt: now })
+              .where(inArray(bookmark.id, ids))
+              .run();
+          } else if (input.action === "show" || input.action === "hide") {
+            tx.update(bookmark)
+              .set({ isVisible: input.action === "show", updatedAt: now })
+              .where(inArray(bookmark.id, ids))
+              .run();
+          } else if (input.action === "feature" || input.action === "unfeature") {
+            tx.update(bookmark)
+              .set({ isFeatured: input.action === "feature", updatedAt: now })
+              .where(inArray(bookmark.id, ids))
+              .run();
+          }
+          return ids.length;
+        },
+        { behavior: "immediate" },
+      );
+
+      invalidateDbCache(db, ["bookmarks"]);
+      return { action: input.action, affected };
     },
   };
 }
