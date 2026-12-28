@@ -7,7 +7,7 @@ import type { ContentVisibility } from "@/server/db/schema";
 import { useVisitorAuth } from "./VisitorAuthContext";
 
 interface ContentLockGateProps {
-  targetType: "post" | "memo";
+  targetType: "post" | "memo" | "album";
   targetId: number;
   visibility: ContentVisibility;
   title?: string;
@@ -85,9 +85,13 @@ export function ContentLockGate({
           <h2 className="content-lock-title">{title}</h2>
         ) : null}
         <p className="content-lock-desc">
-          {visibility === "auth"
-            ? "此篇内容仅对已登录访客开放阅读。"
-            : "此篇内容已加封暗号，输入正确暗号即可启封阅读。"}
+          {targetType === "album"
+            ? visibility === "auth"
+              ? "此本影集仅对已登录访客开放浏览。"
+              : "此本私密影集已加封暗号，输入正确暗号即可启封浏览。"
+            : visibility === "auth"
+              ? "此篇内容仅对已登录访客开放阅读。"
+              : "此篇内容已加封暗号，输入正确暗号即可启封阅读。"}
         </p>
         {hint ? (
           <p className="content-lock-hint">提示：{hint}</p>

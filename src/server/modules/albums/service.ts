@@ -1,5 +1,10 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import {
+  hasContentAccess,
+  hashContentPasswordSync,
+  type ContentAccessContext,
+} from "@/server/auth/content-unlock";
 import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { isSqliteUniqueError } from "@/server/db/errors";
@@ -30,6 +35,9 @@ export function createAlbumsService(db: AppDatabase) {
       photoCount: row.photoCount,
       sortOrder: row.sortOrder,
       isPublic: row.isPublic,
+      visibility: row.visibility,
+      accessHint: row.accessHint,
+      hasPassword: Boolean(row.accessPasswordHash),
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -79,8 +87,8 @@ export function createAlbumsService(db: AppDatabase) {
   }
 
   return {
-    listPublicAlbums(): AlbumDto[] {
-      return getDbCache(db).getOrCompute(
+    listPublicAlbums(accessCtx?: ContentAccessContext): AlbumDto[] {
+      const base = getDbCache(db).getOrCompute(
         ["albums", "media"],
         "albums:public",
         () => {
@@ -91,9 +99,86 @@ export function createAlbumsService(db: AppDatabase) {
             .where(eq(album.isPublic, true))
             .orderBy(asc(album.sortOrder), desc(album.createdAt))
             .all()
-            .map((row) => toAlbumDto(row, rw));
+            .map((row) => ({
+              dto: toAlbumDto(row, rw),
+              accessPasswordHash: row.accessPasswordHash,
+            }));
         },
       );
+
+      return base.map(({ dto, accessPasswordHash }) => {
+        const vis = dto.visibility ?? "public";
+        if (vis === "public") return { ...dto, locked: false };
+        const allowed = accessCtx
+          ? hasContentAccess({
+              targetType: "album",
+              id: dto.id,
+              visibility: vis,
+              accessPasswordHash,
+              context: accessCtx,
+            })
+          : false;
+        if (allowed) return { ...dto, locked: false };
+        return {
+          ...dto,
+          description: "",
+          cover: "",
+          locked: true,
+        };
+      });
+    },
+
+    getPublicAlbumBySlug(
+      slug: string,
+      accessCtx?: ContentAccessContext,
+    ): { album: AlbumDto; photos: PhotoDto[]; locked: boolean } | null {
+      const clean = slug.trim().toLowerCase();
+      if (!clean) return null;
+      const found = db
+        .select()
+        .from(album)
+        .where(and(eq(album.slug, clean), eq(album.isPublic, true)))
+        .get();
+      if (!found) return null;
+
+      const rw = createSiteMediaRewriter(db).rewrite;
+      const dto = toAlbumDto(found, rw);
+      const vis = found.visibility ?? "public";
+      const allowed =
+        vis === "public" ||
+        (accessCtx
+          ? hasContentAccess({
+              targetType: "album",
+              id: found.id,
+              visibility: vis,
+              accessPasswordHash: found.accessPasswordHash,
+              context: accessCtx,
+            })
+          : false);
+
+      if (!allowed) {
+        return {
+          album: { ...dto, description: "", cover: "", locked: true },
+          photos: [],
+          locked: true,
+        };
+      }
+
+      const photos = db
+        .select()
+        .from(photo)
+        .where(eq(photo.albumId, found.id))
+        .orderBy(asc(photo.sortOrder), desc(photo.createdAt), desc(photo.id))
+        .all()
+        .map((p) =>
+          toPhotoDto(p, { title: found.title, slug: found.slug }, rw, true),
+        );
+
+      return {
+        album: { ...dto, locked: false },
+        photos,
+        locked: false,
+      };
     },
 
     listPublicPhotos(albumSlug?: string, limit?: number): PhotoDto[] {
@@ -104,7 +189,10 @@ export function createAlbumsService(db: AppDatabase) {
       const cacheKey = `albums:publicPhotos:${albumSlug ?? ""}:${normalizedLimit ?? "all"}`;
 
       return getDbCache(db).getOrCompute(["albums", "media"], cacheKey, () => {
-        const conditions = [eq(album.isPublic, true)];
+        const conditions = [
+          eq(album.isPublic, true),
+          eq(album.visibility, "public"),
+        ];
         if (albumSlug) {
           conditions.push(eq(album.slug, albumSlug));
         }
@@ -160,6 +248,14 @@ export function createAlbumsService(db: AppDatabase) {
 
     createAlbum(input: CreateAlbumInput): AlbumDto {
       const now = new Date();
+      const visibility = input.visibility ?? "public";
+      const accessPasswordHash =
+        visibility === "password" && input.accessPassword?.trim()
+          ? hashContentPasswordSync(input.accessPassword)
+          : "";
+      if (visibility === "password" && !accessPasswordHash) {
+        throw errors.validation("暗号保护相册必须设置访问暗号");
+      }
       let created: typeof album.$inferSelect | undefined;
       try {
         created = db
@@ -171,6 +267,9 @@ export function createAlbumsService(db: AppDatabase) {
             cover: input.cover,
             sortOrder: input.sortOrder,
             isPublic: input.isPublic,
+            visibility,
+            accessPasswordHash,
+            accessHint: input.accessHint ?? "",
             createdAt: now,
             updatedAt: now,
           })
@@ -191,6 +290,18 @@ export function createAlbumsService(db: AppDatabase) {
       const existing = db.select().from(album).where(eq(album.id, id)).get();
       if (!existing) throw errors.notFound("相册不存在");
 
+      const nextVisibility = input.visibility ?? existing.visibility;
+      let nextPasswordHash = existing.accessPasswordHash;
+      if (input.clearAccessPassword || nextVisibility !== "password") {
+        nextPasswordHash = "";
+      }
+      if (input.accessPassword && input.accessPassword.trim()) {
+        nextPasswordHash = hashContentPasswordSync(input.accessPassword);
+      }
+      if (nextVisibility === "password" && !nextPasswordHash) {
+        throw errors.validation("暗号保护相册必须设置访问暗号");
+      }
+
       let updated: typeof album.$inferSelect | undefined;
       try {
         updated = db
@@ -207,6 +318,11 @@ export function createAlbumsService(db: AppDatabase) {
               : {}),
             ...(input.isPublic !== undefined
               ? { isPublic: input.isPublic }
+              : {}),
+            visibility: nextVisibility,
+            accessPasswordHash: nextPasswordHash,
+            ...(input.accessHint !== undefined
+              ? { accessHint: input.accessHint }
               : {}),
             updatedAt: new Date(),
           })

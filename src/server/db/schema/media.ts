@@ -2,6 +2,7 @@ import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { booleanColumn, createdAt, updatedAt } from "./columns";
 
 export type ImagebedAuthMode = "token" | "authCode";
+export type ImageConvertFormat = "original" | "webp" | "avif";
 
 /**
  * Metadata ledger of images uploaded through Folio to the self-hosted
@@ -48,5 +49,10 @@ export const imagebedSetting = sqliteTable("imagebed_setting", {
   channelName: text("channel_name").notNull().default(""),
   uploadFolder: text("upload_folder").notNull().default(""),
   defaultBlur: booleanColumn("default_blur", false),
+  convertFormat: text("convert_format")
+    .$type<ImageConvertFormat>()
+    .notNull()
+    .default("original"),
+  convertQuality: integer("convert_quality").notNull().default(82),
   updatedAt: updatedAt(),
 });

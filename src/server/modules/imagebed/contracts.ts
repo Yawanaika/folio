@@ -1,5 +1,7 @@
 import { z } from "zod";
-import type { ImagebedAuthMode } from "@/server/db/schema";
+import type { ImagebedAuthMode, ImageConvertFormat } from "@/server/db/schema";
+
+export const IMAGE_CONVERT_FORMATS = ["original", "webp", "avif"] as const;
 
 export const IMAGEBED_CHANNELS = [
   "default",
@@ -24,6 +26,8 @@ export interface ImagebedSettingsView {
   channelName: string;
   uploadFolder: string;
   defaultBlur: boolean;
+  convertFormat: ImageConvertFormat;
+  convertQuality: number;
   secretConfigured: boolean;
   source: "database" | "env" | "unconfigured";
 }
@@ -37,6 +41,8 @@ export interface ImagebedRuntimeConfig {
   channelName: string;
   uploadFolder: string;
   defaultBlur?: boolean;
+  convertFormat?: ImageConvertFormat;
+  convertQuality?: number;
 }
 
 /** Syntactic validation; DNS & IP checks are enforced in client.ts. */
@@ -179,6 +185,8 @@ export const imagebedSettingsInput = z.object({
   channelName: z.string().trim().max(120).default(""),
   uploadFolder: uploadFolderSchema,
   defaultBlur: z.boolean().default(false),
+  convertFormat: z.enum(IMAGE_CONVERT_FORMATS).default("original"),
+  convertQuality: z.coerce.number().int().min(40).max(100).default(82),
 });
 
 export type ImagebedSettingsInput = z.input<typeof imagebedSettingsInput>;

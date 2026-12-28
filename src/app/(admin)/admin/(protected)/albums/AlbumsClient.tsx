@@ -9,6 +9,7 @@ import {
   getApiErrorMessage,
   toSlugCandidate,
 } from "@/lib/admin-api";
+import type { ContentVisibility } from "@/server/db/schema";
 import type { AlbumDto } from "@/server/modules/albums/contracts";
 import {
   AdminNoticeBanner,
@@ -24,6 +25,9 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
   const [description, setDescription] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
   const [isPublic, setIsPublic] = useState(true);
+  const [visibility, setVisibility] = useState<ContentVisibility>("public");
+  const [accessPassword, setAccessPassword] = useState("");
+  const [accessHint, setAccessHint] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
 
@@ -35,6 +39,10 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
   const [editCover, setEditCover] = useState("");
   const [editSortOrder, setEditSortOrder] = useState("0");
   const [editIsPublic, setEditIsPublic] = useState(true);
+  const [editVisibility, setEditVisibility] =
+    useState<ContentVisibility>("public");
+  const [editAccessPassword, setEditAccessPassword] = useState("");
+  const [editAccessHint, setEditAccessHint] = useState("");
   const [editBusy, setEditBusy] = useState(false);
 
   function openEdit(item: AlbumDto) {
@@ -45,6 +53,9 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
     setEditCover(item.cover);
     setEditSortOrder(String(item.sortOrder));
     setEditIsPublic(item.isPublic);
+    setEditVisibility(item.visibility ?? "public");
+    setEditAccessPassword("");
+    setEditAccessHint(item.accessHint ?? "");
   }
 
   async function onSaveEdit(e: SubmitEvent) {
@@ -60,6 +71,14 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
         cover: editCover,
         sortOrder: Number(editSortOrder) || 0,
         isPublic: editIsPublic,
+        visibility: editVisibility,
+        accessHint: editAccessHint,
+        ...(editVisibility === "password" && editAccessPassword.trim()
+          ? { accessPassword: editAccessPassword.trim() }
+          : {}),
+        ...(editVisibility !== "password" && editing.hasPassword
+          ? { clearAccessPassword: true }
+          : {}),
       });
       setEditing(null);
       await refresh();
@@ -90,12 +109,18 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
         description,
         sortOrder: Number(sortOrder) || 0,
         isPublic,
+        visibility,
+        ...(visibility === "password" ? { accessPassword } : {}),
+        accessHint,
       });
       setTitle("");
       setSlug("");
       setDescription("");
       setSortOrder("0");
       setIsPublic(true);
+      setVisibility("public");
+      setAccessPassword("");
+      setAccessHint("");
       await refresh();
       setNotice({ type: "ok", text: "相册已创建" });
     } catch (err) {
@@ -202,6 +227,44 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
               onChange={(e) => setSortOrder(e.target.value)}
             />
           </div>
+          <div className="admin-field">
+            <label className="admin-label">访问权限</label>
+            <select
+              className="admin-select"
+              value={visibility}
+              onChange={(e) =>
+                setVisibility(e.target.value as ContentVisibility)
+              }
+            >
+              <option value="public">完全公开</option>
+              <option value="password">暗号加密相册（亲友可见）</option>
+              <option value="auth">仅登录访客可见</option>
+            </select>
+          </div>
+          {visibility === "password" ? (
+            <>
+              <div className="admin-field">
+                <label className="admin-label">相册访问暗号 *</label>
+                <input
+                  type="password"
+                  className="admin-input"
+                  required
+                  value={accessPassword}
+                  onChange={(e) => setAccessPassword(e.target.value)}
+                  placeholder="输入访问暗号…"
+                />
+              </div>
+              <div className="admin-field admin-form-span-2">
+                <label className="admin-label">暗号提示（选填）</label>
+                <input
+                  className="admin-input"
+                  value={accessHint}
+                  onChange={(e) => setAccessHint(e.target.value)}
+                  placeholder="给亲友的提示语…"
+                />
+              </div>
+            </>
+          ) : null}
           <div
             className="admin-form-span-2"
             style={{ display: "flex", alignItems: "center", gap: 16 }}
@@ -257,7 +320,12 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
                         className="admin-mono"
                         style={{ fontSize: 11, color: "var(--ink-muted)" }}
                       >
-                        {alb.slug}
+                        /photos/{alb.slug}
+                        {alb.visibility === "password"
+                          ? " · 暗号锁"
+                          : alb.visibility === "auth"
+                            ? " · 登录可见"
+                            : ""}
                       </div>
                     </td>
                     <td className="admin-num">{alb.photoCount}</td>
@@ -374,6 +442,45 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
               onChange={(e) => setEditSortOrder(e.target.value)}
             />
           </div>
+          <div className="admin-field">
+            <label className="admin-label">访问权限</label>
+            <select
+              className="admin-select"
+              value={editVisibility}
+              onChange={(e) =>
+                setEditVisibility(e.target.value as ContentVisibility)
+              }
+            >
+              <option value="public">完全公开</option>
+              <option value="password">暗号加密相册</option>
+              <option value="auth">仅登录访客可见</option>
+            </select>
+          </div>
+          {editVisibility === "password" ? (
+            <>
+              <div className="admin-field">
+                <label className="admin-label">
+                  访问暗号{editing?.hasPassword ? "（留空保持原暗号）" : " *"}
+                </label>
+                <input
+                  type="password"
+                  className="admin-input"
+                  value={editAccessPassword}
+                  onChange={(e) => setEditAccessPassword(e.target.value)}
+                  required={!editing?.hasPassword}
+                  placeholder={editing?.hasPassword ? "留空不改" : "输入暗号…"}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">暗号提示（选填）</label>
+                <input
+                  className="admin-input"
+                  value={editAccessHint}
+                  onChange={(e) => setEditAccessHint(e.target.value)}
+                />
+              </div>
+            </>
+          ) : null}
           <div
             className="admin-form-span-2"
             style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}

@@ -46,8 +46,14 @@ export async function POST(
             title: String(form.get("title") ?? "").trim() || file.name.replace(/\.[^.]+$/, ""),
             caption: String(form.get("caption") ?? "").trim(),
             location: String(form.get("location") ?? "").trim(),
-            camera: String(form.get("camera") ?? "").trim(),
-            takenAt: String(form.get("takenAt") ?? "").trim(),
+            camera:
+              String(form.get("camera") ?? "").trim() ||
+              uploaded.exif?.cameraSummary ||
+              "",
+            takenAt:
+              String(form.get("takenAt") ?? "").trim() ||
+              uploaded.exif?.takenAt ||
+              "",
             url: uploaded.url,
             remotePath: uploaded.remotePath,
             width: uploaded.width,

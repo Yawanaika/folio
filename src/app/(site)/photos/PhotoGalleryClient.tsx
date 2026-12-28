@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { isBlurredMediaUrl } from "@/lib/media-blur";
@@ -79,21 +80,44 @@ export function PhotoGalleryClient({
           >
             全部影像 ({photos.length})
           </button>
-          {albums.map((alb) => (
-            <button
-              key={alb.id}
-              type="button"
-              className={`filter-tab filter-tab-btn${activeSlug === alb.slug ? " active" : ""}`}
-              onClick={() => {
-                setActiveSlug(alb.slug);
-                setLightboxIndex(null);
-                setRevealedMap({});
-              }}
-            >
-              {alb.title} ({alb.photoCount})
-            </button>
-          ))}
+          {albums.map((alb) =>
+            alb.visibility && alb.visibility !== "public" ? (
+              <Link
+                key={alb.id}
+                href={`/photos/${encodeURIComponent(alb.slug)}`}
+                className="filter-tab"
+                title={alb.locked ? "加密 / 成员可见影集，点击前往解锁" : "私密影集独立页"}
+              >
+                {alb.locked ? "🔒 " : "🔓 "}
+                {alb.title} ({alb.photoCount})
+              </Link>
+            ) : (
+              <button
+                key={alb.id}
+                type="button"
+                className={`filter-tab filter-tab-btn${activeSlug === alb.slug ? " active" : ""}`}
+                onClick={() => {
+                  setActiveSlug(alb.slug);
+                  setLightboxIndex(null);
+                  setRevealedMap({});
+                }}
+              >
+                {alb.title} ({alb.photoCount})
+              </button>
+            ),
+          )}
         </nav>
+      ) : null}
+
+      {activeSlug ? (
+        <div className="meta-line" style={{ marginBottom: 16 }}>
+          <Link
+            href={`/photos/${encodeURIComponent(activeSlug)}`}
+            className="section-more"
+          >
+            打开此影集独立分享页 →
+          </Link>
+        </div>
       ) : null}
 
       {visiblePhotos.length === 0 ? (

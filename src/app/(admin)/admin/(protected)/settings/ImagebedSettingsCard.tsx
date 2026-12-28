@@ -3,7 +3,7 @@
 import { useState, type SubmitEvent } from "react";
 import { PlugZap, Save } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
-import type { ImagebedAuthMode } from "@/server/db/schema";
+import type { ImagebedAuthMode, ImageConvertFormat } from "@/server/db/schema";
 import {
   IMAGEBED_CHANNELS,
   type ImagebedSettingsView,
@@ -39,6 +39,12 @@ export function ImagebedSettingsCard({
   const [ibDefaultBlur, setIbDefaultBlur] = useState(
     initialImagebed.defaultBlur,
   );
+  const [ibConvertFormat, setIbConvertFormat] = useState<ImageConvertFormat>(
+    initialImagebed.convertFormat ?? "original",
+  );
+  const [ibConvertQuality, setIbConvertQuality] = useState(
+    String(initialImagebed.convertQuality ?? 82),
+  );
   const [ibBusy, setIbBusy] = useState(false);
   const [testingIb, setTestingIb] = useState(false);
 
@@ -60,6 +66,8 @@ export function ImagebedSettingsCard({
           channelName: ibChannelName,
           uploadFolder: ibFolder,
           defaultBlur: ibDefaultBlur,
+          convertFormat: ibConvertFormat,
+          convertQuality: Number(ibConvertQuality) || 82,
         },
       );
       setIb(updated);
@@ -67,6 +75,8 @@ export function ImagebedSettingsCard({
       setIbBaseUrl(updated.baseUrl);
       setIbPublicBaseUrl(updated.publicBaseUrl);
       setIbDefaultBlur(updated.defaultBlur);
+      setIbConvertFormat(updated.convertFormat);
+      setIbConvertQuality(String(updated.convertQuality));
       setIbSecret("");
       setIbClearSecret(false);
       onNotice({ type: "ok", text: "自建图床配置已加密保存" });
@@ -250,6 +260,38 @@ export function ImagebedSettingsCard({
             value={ibFolder}
             onChange={(e) => setIbFolder(e.target.value)}
           />
+        </div>
+
+        <div className="admin-field">
+          <label className="admin-label">上传自动转码压缩</label>
+          <select
+            className="admin-select"
+            value={ibConvertFormat}
+            onChange={(e) =>
+              setIbConvertFormat(e.target.value as ImageConvertFormat)
+            }
+          >
+            <option value="original">保持原格式（仅剥离 EXIF）</option>
+            <option value="webp">自动转码 WebP（体积小、兼容性极佳）</option>
+            <option value="avif">自动转码 AVIF（压缩率最高）</option>
+          </select>
+          <span className="admin-help">
+            对静态 JPEG/PNG/WebP/AVIF 生效，自动跳过 GIF 动图与视频
+          </span>
+        </div>
+
+        <div className="admin-field">
+          <label className="admin-label">转码压缩质量（40–100）</label>
+          <input
+            type="number"
+            min={40}
+            max={100}
+            className="admin-input admin-mono"
+            disabled={ibConvertFormat === "original"}
+            value={ibConvertQuality}
+            onChange={(e) => setIbConvertQuality(e.target.value)}
+          />
+          <span className="admin-help">推荐 WebP 80–85、AVIF 65–75</span>
         </div>
 
         <div className="admin-form-span-2">

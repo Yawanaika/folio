@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { getDbCache } from "@/server/cache/runtime-cache";
 import { getDb } from "@/server/db/client";
 import { getPublicSiteUrl } from "@/server/env";
+import { getAlbumsService } from "@/server/modules/albums";
 import { getPostsService } from "@/server/modules/posts";
 import { getSeriesService } from "@/server/modules/series";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
@@ -35,7 +36,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     const postsService = getPostsService();
     postsService.publishDueScheduledPosts();
     return getDbCache(getDb()).getOrCompute(
-      ["posts", "taxonomy", "series"],
+      ["posts", "taxonomy", "series", "albums"],
       `sitemap:${siteUrl}`,
       () => {
         const posts = postsService.listAllPublishedForSitemap();
@@ -109,10 +110,21 @@ export default function sitemap(): MetadataRoute.Sitemap {
             priority: 0.5,
           }));
 
+        const albumEntries: MetadataRoute.Sitemap = getAlbumsService()
+          .listPublicAlbums()
+          .filter((a) => !a.locked && (a.visibility ?? "public") === "public")
+          .map((item) => ({
+            url: `${siteUrl}/photos/${encodeURIComponent(item.slug)}`,
+            lastModified: new Date(item.updatedAt),
+            changeFrequency: "weekly",
+            priority: 0.65,
+          }));
+
         return [
           ...baseEntries,
           ...pageEntries,
           ...seriesEntries,
+          ...albumEntries,
           ...postEntries,
           ...categoryEntries,
           ...tagEntries,

@@ -60,12 +60,14 @@ export function verifyContentPasswordSync(
  * Generates an item-scoped unlock grant key bound to the current password hash
  * prefix so changing the passphrase immediately revokes existing unlock cookies.
  */
+export type ContentUnlockTargetType = "post" | "memo" | "album";
+
 export function makeUnlockGrantKey(
-  targetType: "post" | "memo",
+  targetType: ContentUnlockTargetType,
   id: number,
   passwordHash: string,
 ): string {
-  const prefix = targetType === "post" ? "p" : "m";
+  const prefix = targetType === "post" ? "p" : targetType === "memo" ? "m" : "a";
   const hashVer = crypto
     .createHash("sha256")
     .update(passwordHash || "")
@@ -141,7 +143,7 @@ export function buildContentUnlockCookieHeader(
 }
 
 export function hasContentAccess(params: {
-  targetType: "post" | "memo";
+  targetType: ContentUnlockTargetType;
   id: number;
   visibility: ContentVisibility | null | undefined;
   accessPasswordHash: string | null | undefined;

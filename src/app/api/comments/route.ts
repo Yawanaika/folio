@@ -46,19 +46,22 @@ export async function GET(request: Request) {
         rawTargetId,
       );
       const isRestrictedTarget =
-        (targetType === "post" || targetType === "memo") &&
+        (targetType === "post" ||
+          targetType === "memo" ||
+          targetType === "photo") &&
         targetMeta.exists &&
         targetMeta.visibility !== "public";
 
-      if (
-        (targetType === "post" || targetType === "memo") &&
-        targetMeta.exists &&
-        targetMeta.visibility !== "public"
-      ) {
+      if (isRestrictedTarget) {
         const accessCtx = await getRequestContentAccessContext(request);
+        const unlockType = targetType === "photo" ? "album" : targetType;
+        const unlockId =
+          targetType === "photo"
+            ? (targetMeta.accessTargetId ?? rawTargetId)
+            : rawTargetId;
         const allowed = hasContentAccess({
-          targetType,
-          id: rawTargetId,
+          targetType: unlockType,
+          id: unlockId,
           visibility: targetMeta.visibility,
           accessPasswordHash: targetMeta.accessPasswordHash,
           context: accessCtx,

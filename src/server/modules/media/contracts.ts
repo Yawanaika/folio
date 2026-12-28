@@ -37,6 +37,14 @@ export type UpdateMediaInput = z.infer<typeof updateMediaInput>;
 export type SyncMediaInput = z.input<typeof syncMediaInput>;
 export type BatchMediaInput = z.input<typeof batchMediaInput>;
 
+export interface SafeExifDto {
+  camera: string;
+  lens: string;
+  params: string;
+  takenAt: string;
+  cameraSummary: string;
+}
+
 export interface MediaDto {
   id: number;
   storage: string;
@@ -49,6 +57,7 @@ export interface MediaDto {
   height: number;
   sizeBytes: number;
   isBlurred: boolean;
+  exif?: SafeExifDto | null;
   createdAt: string;
 }
 

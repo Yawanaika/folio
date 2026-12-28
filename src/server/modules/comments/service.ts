@@ -181,6 +181,7 @@ export function createCommentsService(db: AppDatabase) {
     exists: boolean;
     visibility: ContentVisibility;
     accessPasswordHash: string;
+    accessTargetId?: number;
   } {
     if (targetType === "guestbook") {
       return { exists: true, visibility: "public", accessPasswordHash: "" };
@@ -228,15 +229,24 @@ export function createCommentsService(db: AppDatabase) {
     }
     if (targetType === "photo") {
       const found = db
-        .select({ id: photo.id })
+        .select({
+          id: photo.id,
+          albumId: album.id,
+          visibility: album.visibility,
+          accessPasswordHash: album.accessPasswordHash,
+        })
         .from(photo)
         .innerJoin(album, eq(photo.albumId, album.id))
         .where(and(eq(photo.id, targetId), eq(album.isPublic, true)))
         .get();
+      if (!found) {
+        return { exists: false, visibility: "public" as const, accessPasswordHash: "" };
+      }
       return {
-        exists: Boolean(found),
-        visibility: "public",
-        accessPasswordHash: "",
+        exists: true,
+        visibility: found.visibility,
+        accessPasswordHash: found.accessPasswordHash,
+        accessTargetId: found.albumId,
       };
     }
     return { exists: false, visibility: "public", accessPasswordHash: "" };
@@ -446,7 +456,11 @@ export function createCommentsService(db: AppDatabase) {
         input.targetType === "guestbook" ? 0 : input.targetId;
       assertTargetExists(input.targetType, normalizedTargetId);
 
-      if (input.targetType === "post" || input.targetType === "memo") {
+      if (
+        input.targetType === "post" ||
+        input.targetType === "memo" ||
+        input.targetType === "photo"
+      ) {
         const accessMeta = getTargetAccessMeta(
           input.targetType,
           normalizedTargetId,
@@ -457,9 +471,15 @@ export function createCommentsService(db: AppDatabase) {
             isVisitorAuthenticated: Boolean(context.oauthUser),
             unlockGrants: new Set<string>(),
           };
+          const unlockType =
+            input.targetType === "photo" ? "album" : input.targetType;
+          const unlockId =
+            input.targetType === "photo"
+              ? (accessMeta.accessTargetId ?? normalizedTargetId)
+              : normalizedTargetId;
           const allowed = hasContentAccess({
-            targetType: input.targetType,
-            id: normalizedTargetId,
+            targetType: unlockType,
+            id: unlockId,
             visibility: accessMeta.visibility,
             accessPasswordHash: accessMeta.accessPasswordHash,
             context: accessCtx,

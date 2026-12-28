@@ -7,6 +7,8 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { booleanColumn, createdAt, updatedAt } from "./columns";
 
+export type FriendLinkStatus = "approved" | "pending" | "rejected";
+
 export const friendLink = sqliteTable(
   "friend_link",
   {
@@ -21,6 +23,12 @@ export const friendLink = sqliteTable(
     rssLastError: text("rss_last_error").notNull().default(""),
     sortOrder: integer("sort_order").notNull().default(0),
     isVisible: booleanColumn("is_visible", true),
+    status: text("status")
+      .$type<FriendLinkStatus>()
+      .notNull()
+      .default("approved"),
+    applicantEmail: text("applicant_email").notNull().default(""),
+    reviewNote: text("review_note").notNull().default(""),
     lastCheckedAt: integer("last_checked_at", { mode: "timestamp_ms" }),
     lastStatusCode: integer("last_status_code"),
     lastCheckOk: integer("last_check_ok", { mode: "boolean" }),
@@ -28,7 +36,14 @@ export const friendLink = sqliteTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("idx_friend_link_visible_sort").on(t.isVisible, t.sortOrder)],
+  (t) => [
+    index("idx_friend_link_visible_sort").on(t.isVisible, t.sortOrder),
+    index("idx_friend_link_status_sort").on(
+      t.status,
+      t.isVisible,
+      t.sortOrder,
+    ),
+  ],
 );
 
 export const friendFeedItem = sqliteTable(

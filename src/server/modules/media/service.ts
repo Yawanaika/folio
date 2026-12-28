@@ -151,7 +151,8 @@ export function createMediaService(
     if (!created) throw errors.internal("保存媒体记录失败");
     invalidateDbCache(db, ["media"]);
     invalidateBlurredPreviewCache(created.id);
-    return toDto(created, createPublicMediaRewriter(db));
+    const dto = toDto(created, createPublicMediaRewriter(db));
+    return inspected.exif ? { ...dto, exif: inspected.exif } : dto;
   }
 
   return {
@@ -226,7 +227,11 @@ export function createMediaService(
       rawBuffer: Buffer,
       options: { isBlurred?: boolean } = {},
     ): Promise<MediaDto> {
-      const inspected = await inspectAndSanitizeImage(rawBuffer);
+      const cfg = imagebed.getSettings();
+      const inspected = await inspectAndSanitizeImage(rawBuffer, {
+        convertFormat: cfg.convertFormat,
+        convertQuality: cfg.convertQuality,
+      });
       return persistUploaded(inspected, options);
     },
 
@@ -234,7 +239,11 @@ export function createMediaService(
       rawBuffer: Buffer,
       options: { isBlurred?: boolean } = {},
     ): Promise<MediaDto> {
-      const inspected = await inspectAndSanitizeMedia(rawBuffer);
+      const cfg = imagebed.getSettings();
+      const inspected = await inspectAndSanitizeMedia(rawBuffer, {
+        convertFormat: cfg.convertFormat,
+        convertQuality: cfg.convertQuality,
+      });
       return persistUploaded(inspected, options);
     },
 

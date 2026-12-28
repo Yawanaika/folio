@@ -536,7 +536,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
         .prepare(
           `SELECT a."id", a."title", a."slug", a."description", a."updated_at"
            FROM "album" AS a
-           WHERE a."is_public" = 1 AND ${clauses.join(" AND ")}
+           WHERE a."is_public" = 1 AND a."visibility" = 'public' AND ${clauses.join(" AND ")}
            ORDER BY a."sort_order" ASC, a."id" DESC
            LIMIT ?`,
         )
@@ -556,7 +556,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
         summary: row.description,
         snippet: buildHighlightedSnippet(row.description, row.title, q),
         publishedAt: new Date(row.updated_at).toISOString(),
-        url: "/photos",
+        url: `/photos/${encodeURIComponent(row.slug)}`,
         category: "相册",
       }));
     } catch {

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { getServerContentAccessContext } from "@/server/auth/content-unlock";
 import { getAlbumsService } from "@/server/modules/albums";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { PhotoGalleryClient } from "./PhotoGalleryClient";
@@ -17,13 +18,17 @@ export async function generateMetadata({
       .listPublicAlbums()
       .find((item) => item.slug === albumSlug);
     if (album) {
+      const isRestricted = album.visibility && album.visibility !== "public";
       return buildPageMetadata({
         title: `${album.title} · 照片墙`,
         ogTitle: album.title,
-        description: album.description || "纸感摄影画册与日常光影记录",
+        description: isRestricted
+          ? "此本影集已设置访问权限"
+          : album.description || "纸感摄影画册与日常光影记录",
         path: `/photos?album=${encodeURIComponent(album.slug)}`,
-        image: album.cover,
+        image: isRestricted ? undefined : album.cover,
         imageAlt: album.title,
+        robots: isRestricted ? { index: false, follow: false } : undefined,
       });
     }
   }
@@ -41,7 +46,8 @@ export default async function PhotosPage({
 }) {
   const sp = await searchParams;
   const service = getAlbumsService();
-  const albums = service.listPublicAlbums();
+  const accessCtx = await getServerContentAccessContext();
+  const albums = service.listPublicAlbums(accessCtx);
   const photos = service.listPublicPhotos();
 
   return (

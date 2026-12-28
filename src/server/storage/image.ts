@@ -2,6 +2,15 @@ import "server-only";
 import crypto from "node:crypto";
 import sharp, { type Metadata } from "sharp";
 import { errors } from "@/server/http/errors";
+import { extractSafeExif, type SafeExifMetadata } from "./exif";
+
+export type { SafeExifMetadata };
+export type ImageTranscodeFormat = "original" | "webp" | "avif";
+
+export interface ImageSanitizeOptions {
+  convertFormat?: ImageTranscodeFormat;
+  convertQuality?: number;
+}
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50MB
@@ -61,6 +70,7 @@ export interface InspectedImage {
   width: number;
   height: number;
   sizeBytes: number;
+  exif?: SafeExifMetadata | null;
 }
 
 export interface InspectedMedia extends InspectedImage {
@@ -146,6 +156,7 @@ function buildUploadFilename(ext: string): string {
  */
 export async function inspectAndSanitizeImage(
   rawBuffer: Buffer,
+  options: ImageSanitizeOptions = {},
 ): Promise<InspectedImage> {
   if (rawBuffer.length === 0) {
     throw errors.badRequest("上传文件为空");
@@ -178,6 +189,10 @@ const MAX_IMAGE_DIMENSION = 8192;
     throw errors.validation("不支持的图片格式，仅支持 PNG/JPEG/WebP/GIF/AVIF");
   }
 
+  // Extract privacy-safe photographic EXIF (camera/lens/exposure/date only; never GPS)
+  // BEFORE `.rotate()` strips all EXIF/GPS metadata from the uploaded bytes.
+  const safeExif = extractSafeExif(metadata.exif);
+
   const isAnimated = Boolean(metadata.pages && metadata.pages > 1);
   let outputBuffer = rawBuffer;
   const width = metadata.width ?? 0;
@@ -195,15 +210,31 @@ const MAX_IMAGE_DIMENSION = 8192;
 
   let finalWidth = width;
   let finalHeight = height;
+  let finalMime = formatInfo.mime;
+  let finalExt = formatInfo.ext;
 
   if (!isAnimated && formatInfo.ext !== "gif") {
     try {
       // `.rotate()` applies EXIF orientation and strips EXIF/GPS metadata by default.
-      const processed = await sharp(rawBuffer, {
+      let pipeline = sharp(rawBuffer, {
         limitInputPixels: MAX_IMAGE_PIXELS,
-      })
-        .rotate()
-        .toBuffer({ resolveWithObject: true });
+      }).rotate();
+
+      const quality = Math.min(
+        100,
+        Math.max(40, Math.round(options.convertQuality ?? 82)),
+      );
+      if (options.convertFormat === "webp") {
+        pipeline = pipeline.webp({ quality });
+        finalMime = "image/webp";
+        finalExt = "webp";
+      } else if (options.convertFormat === "avif") {
+        pipeline = pipeline.avif({ quality });
+        finalMime = "image/avif";
+        finalExt = "avif";
+      }
+
+      const processed = await pipeline.toBuffer({ resolveWithObject: true });
       outputBuffer = processed.data;
       finalWidth = processed.info.width;
       finalHeight = processed.info.height;
@@ -219,12 +250,13 @@ const MAX_IMAGE_DIMENSION = 8192;
   return {
     kind: "image",
     buffer: outputBuffer,
-    filename: buildUploadFilename(formatInfo.ext),
-    mime: formatInfo.mime,
-    ext: formatInfo.ext,
+    filename: buildUploadFilename(finalExt),
+    mime: finalMime,
+    ext: finalExt,
     width: finalWidth,
     height: finalHeight,
     sizeBytes: outputBuffer.length,
+    exif: safeExif,
   };
 }
 
@@ -234,6 +266,7 @@ const MAX_IMAGE_DIMENSION = 8192;
  */
 export async function inspectAndSanitizeMedia(
   rawBuffer: Buffer,
+  options: ImageSanitizeOptions = {},
 ): Promise<InspectedMedia> {
   if (rawBuffer.length === 0) {
     throw errors.badRequest("上传文件为空");
@@ -265,7 +298,7 @@ export async function inspectAndSanitizeMedia(
     };
   }
 
-  const inspectedImage = await inspectAndSanitizeImage(rawBuffer);
+  const inspectedImage = await inspectAndSanitizeImage(rawBuffer, options);
   return {
     ...inspectedImage,
     kind: "image",

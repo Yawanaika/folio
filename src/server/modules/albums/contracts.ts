@@ -1,6 +1,8 @@
 import { z } from "zod";
+import type { ContentVisibility } from "@/server/db/schema";
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const albumVisibilitySchema = z.enum(["public", "password", "auth"]);
 
 const safeUrl = z
   .string()
@@ -27,6 +29,9 @@ export const createAlbumInput = z.object({
   cover: safeUrl.default(""),
   sortOrder: z.coerce.number().int().min(-1000).max(10000).default(0),
   isPublic: z.boolean().default(true),
+  visibility: albumVisibilitySchema.optional(),
+  accessPassword: z.string().trim().max(128).optional(),
+  accessHint: z.string().trim().max(200).optional(),
 });
 
 export const updateAlbumInput = z
@@ -37,6 +42,10 @@ export const updateAlbumInput = z
     cover: safeUrl.optional(),
     sortOrder: z.coerce.number().int().min(-1000).max(10000).optional(),
     isPublic: z.boolean().optional(),
+    visibility: albumVisibilitySchema.optional(),
+    accessPassword: z.string().trim().max(128).optional(),
+    clearAccessPassword: z.boolean().optional(),
+    accessHint: z.string().trim().max(200).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个修改字段" });
 
@@ -90,6 +99,10 @@ export interface AlbumDto {
   photoCount: number;
   sortOrder: number;
   isPublic: boolean;
+  visibility?: ContentVisibility;
+  accessHint?: string;
+  hasPassword?: boolean;
+  locked?: boolean;
   createdAt: string;
   updatedAt: string;
 }

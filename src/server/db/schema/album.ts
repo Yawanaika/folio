@@ -1,5 +1,6 @@
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { booleanColumn, createdAt, updatedAt } from "./columns";
+import type { ContentVisibility } from "./post";
 
 export const album = sqliteTable(
   "album",
@@ -12,6 +13,12 @@ export const album = sqliteTable(
     photoCount: integer("photo_count").notNull().default(0),
     sortOrder: integer("sort_order").notNull().default(0),
     isPublic: booleanColumn("is_public", true),
+    visibility: text("visibility")
+      .$type<ContentVisibility>()
+      .notNull()
+      .default("public"),
+    accessPasswordHash: text("access_password_hash").notNull().default(""),
+    accessHint: text("access_hint").notNull().default(""),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

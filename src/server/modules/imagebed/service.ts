@@ -41,6 +41,8 @@ function loadEnvFallbackConfig(): ImagebedRuntimeConfig | null {
     channelName: env.IMAGEBED_CHANNEL_NAME ?? "",
     uploadFolder: env.IMAGEBED_UPLOAD_FOLDER ?? "",
     defaultBlur: false,
+    convertFormat: "original",
+    convertQuality: 82,
   };
 }
 
@@ -57,6 +59,8 @@ export function createImagebedService(db: AppDatabase) {
       channelName: "",
       uploadFolder: "",
       defaultBlur: false,
+      convertFormat: "original",
+      convertQuality: 82,
       updatedAt: new Date(0),
     };
   }
@@ -89,6 +93,8 @@ export function createImagebedService(db: AppDatabase) {
           channelName: "",
           uploadFolder: "",
           defaultBlur: false,
+          convertFormat: "original",
+          convertQuality: 82,
         })
         .onConflictDoNothing()
         .run();
@@ -118,6 +124,8 @@ export function createImagebedService(db: AppDatabase) {
         channelName: row.channelName,
         uploadFolder: row.uploadFolder,
         defaultBlur: row.defaultBlur,
+        convertFormat: row.convertFormat ?? "original",
+        convertQuality: row.convertQuality ?? 82,
         secretConfigured: true,
         source: "database",
       };
@@ -133,6 +141,8 @@ export function createImagebedService(db: AppDatabase) {
         channelName: envFallback.channelName,
         uploadFolder: envFallback.uploadFolder,
         defaultBlur: row.defaultBlur,
+        convertFormat: row.convertFormat ?? "original",
+        convertQuality: row.convertQuality ?? 82,
         secretConfigured: true,
         source: "env",
       };
@@ -147,6 +157,8 @@ export function createImagebedService(db: AppDatabase) {
       channelName: row.channelName,
       uploadFolder: row.uploadFolder,
       defaultBlur: row.defaultBlur,
+      convertFormat: row.convertFormat ?? "original",
+      convertQuality: row.convertQuality ?? 82,
       secretConfigured: row.apiSecretEnc.length > 0,
       source: row.baseUrl || row.apiSecretEnc ? "database" : "unconfigured",
     };
@@ -197,6 +209,8 @@ export function createImagebedService(db: AppDatabase) {
           channelName: input.channelName,
           uploadFolder: input.uploadFolder,
           defaultBlur: input.defaultBlur,
+          convertFormat: input.convertFormat,
+          convertQuality: input.convertQuality,
           updatedAt: new Date(),
         })
         .where(eq(imagebedSetting.id, 1))
@@ -228,6 +242,8 @@ export function createImagebedService(db: AppDatabase) {
           channelName: row.channelName,
           uploadFolder: row.uploadFolder,
           defaultBlur: row.defaultBlur,
+          convertFormat: row.convertFormat ?? "original",
+          convertQuality: row.convertQuality ?? 82,
         };
       }
 
@@ -236,6 +252,8 @@ export function createImagebedService(db: AppDatabase) {
         return {
           ...envFallback,
           defaultBlur: row.defaultBlur,
+          convertFormat: row.convertFormat ?? "original",
+          convertQuality: row.convertQuality ?? 82,
         };
       }
 
