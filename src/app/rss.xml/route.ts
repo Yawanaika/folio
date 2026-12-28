@@ -44,6 +44,13 @@ export async function GET(request: Request) {
     rawKind === "post" || rawKind === "note" || rawKind === "memo"
       ? rawKind
       : "all";
+  const tagFilter = (url.searchParams.get("tag") ?? "").trim().slice(0, 80);
+  const categoryFilter = (url.searchParams.get("category") ?? "")
+    .trim()
+    .slice(0, 80);
+  const seriesFilter = (url.searchParams.get("series") ?? "")
+    .trim()
+    .slice(0, 120);
   const includeFull = url.searchParams.get("full") !== "0";
   const siteUrl = getPublicSiteUrl();
 
@@ -55,8 +62,8 @@ export async function GET(request: Request) {
   const domains =
     kindFilter === "memo"
       ? (["memos", "settings", "media"] as const)
-      : (["posts", "taxonomy", "settings", "media"] as const);
-  const cacheKey = `rss:${kindFilter}:${includeFull ? 1 : 0}:${siteUrl}`;
+      : (["posts", "taxonomy", "series", "settings", "media"] as const);
+  const cacheKey = `rss:${kindFilter}:${tagFilter.toLowerCase()}:${categoryFilter.toLowerCase()}:${seriesFilter.toLowerCase()}:${includeFull ? 1 : 0}:${siteUrl}`;
 
   const cached = await getDbCache(getDb()).getOrComputeAsync(
     domains,
@@ -66,11 +73,14 @@ export async function GET(request: Request) {
       let itemsXml = "";
 
       if (kindFilter === "memo") {
-        const memos = getMemosService().listPublicForFeeds(50);
+        const memos = getMemosService().listPublicForFeeds(
+          50,
+          tagFilter || undefined,
+        );
         itemsXml = (
           await Promise.all(
             memos.map(async (memo) => {
-              const link = `${siteUrl}/memos#memo-${memo.id}`;
+              const link = `${siteUrl}/memos/${memo.id}`;
               const pubDate = new Date(memo.createdAt).toUTCString();
               const excerpt = extractPlainExcerpt(memo.content, 240);
               const title = excerpt.slice(0, 60) || `碎碎念 #${memo.id}`;
@@ -109,11 +119,15 @@ export async function GET(request: Request) {
           )
         ).join("\n");
       } else {
-        const allPosts = postsService.listAllPublishedForFeeds(50);
-        const posts =
-          kindFilter === "post" || kindFilter === "note"
-            ? allPosts.filter((p) => p.kind === kindFilter)
-            : allPosts;
+        const posts = postsService.listAllPublishedForFeeds({
+          limit: 50,
+          ...(kindFilter === "post" || kindFilter === "note"
+            ? { kind: kindFilter }
+            : {}),
+          ...(tagFilter ? { tag: tagFilter } : {}),
+          ...(categoryFilter ? { category: categoryFilter } : {}),
+          ...(seriesFilter ? { series: seriesFilter } : {}),
+        });
 
         itemsXml = (
           await Promise.all(
@@ -158,10 +172,18 @@ export async function GET(request: Request) {
         ).join("\n");
       }
 
-      const selfHref =
-        kindFilter !== "all"
-          ? `${siteUrl}/rss.xml?kind=${encodeURIComponent(kindFilter)}`
-          : `${siteUrl}/rss.xml`;
+      const selfParams = new URLSearchParams();
+      if (kindFilter !== "all") selfParams.set("kind", kindFilter);
+      if (tagFilter) selfParams.set("tag", tagFilter);
+      if (categoryFilter && kindFilter !== "memo")
+        selfParams.set("category", categoryFilter);
+      if (seriesFilter && kindFilter !== "memo")
+        selfParams.set("series", seriesFilter);
+      if (!includeFull) selfParams.set("full", "0");
+      const selfQs = selfParams.toString();
+      const selfHref = selfQs
+        ? `${siteUrl}/rss.xml?${selfQs}`
+        : `${siteUrl}/rss.xml`;
 
       const xml = [
         '<?xml version="1.0" encoding="UTF-8"?>',

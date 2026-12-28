@@ -13,6 +13,7 @@ import {
   type AnimeStatus,
   type UpdateAnimeItemAnnotationInput,
 } from "@/server/modules/anime/contracts";
+import { AdminImageField } from "../../_components/AdminImageField";
 
 export function AnimeCurateTab({
   items,
@@ -417,15 +418,12 @@ export function AnimeCurateTab({
                 />
               </div>
 
-              <div className="admin-field" style={{ margin: 0 }}>
-                <label className="admin-label">自定义封面 URL（可选，留空用 Bangumi 封面）</label>
-                <input
-                  className="admin-input"
-                  value={editCoverUrl}
-                  onChange={(e) => setEditCoverUrl(e.target.value)}
-                  placeholder="https://... 或站内媒体路径"
-                />
-              </div>
+              <AdminImageField
+                label="自定义封面 URL（可选，留空用 Bangumi 封面）"
+                value={editCoverUrl}
+                onChange={setEditCoverUrl}
+                placeholder="https://... 或站内媒体路径"
+              />
 
               <div style={{ display: "flex", gap: 18 }}>
                 <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getServerContentAccessContext } from "@/server/auth/content-unlock";
+import { renderMarkdownCached } from "@/server/markdown";
 import { getMemosService } from "@/server/modules/memos";
 import {
   buildPageMetadata,
@@ -46,6 +47,19 @@ export default async function MemosPage({
     items: memosService.maskLockedItems(rawList.items, accessCtx),
   };
 
+  const renderedEntries = await Promise.all(
+    initialData.items
+      .filter((item) => !item.locked && item.content.trim().length > 0)
+      .map(async (item) => {
+        const html = await renderMarkdownCached(
+          `memo:${item.id}:${item.updatedAt}`,
+          item.content,
+        );
+        return [item.id, html] as const;
+      }),
+  );
+  const renderedHtmlById = Object.fromEntries(renderedEntries);
+
   return (
     <div className="sheet-enter">
       <header className="page-head">
@@ -66,6 +80,7 @@ export default async function MemosPage({
         initialTag={activeTag}
         authorName={settings.author}
         authorAvatar={settings.hero.avatar}
+        renderedHtmlById={renderedHtmlById}
       />
     </div>
   );

@@ -13,11 +13,15 @@ type SearchFilterKind =
   | "project"
   | "anime"
   | "album"
+  | "book"
+  | "series"
   | "game";
 
 const KIND_TABS: Array<{ key: SearchFilterKind; label: string }> = [
   { key: "", label: "全部" },
   { key: "article", label: "文章/笔记" },
+  { key: "series", label: "专栏" },
+  { key: "book", label: "书单" },
   { key: "memo", label: "碎碎念" },
   { key: "bookmark", label: "书签" },
   { key: "project", label: "项目" },
@@ -30,6 +34,8 @@ const KIND_LABELS: Record<string, string> = {
   post: "长文",
   note: "笔记",
   page: "页面",
+  series: "专栏",
+  book: "书单",
   bookmark: "书签",
   memo: "碎碎念",
   project: "项目",

@@ -8,6 +8,7 @@ import {
   category,
   post,
   postTag,
+  series,
   tag,
   type PostKind,
 } from "@/server/db/schema";
@@ -178,6 +179,66 @@ export function createPortabilityService(db: AppDatabase) {
     }
   }
 
+  function ensureSeriesId(raw: string): number {
+    const clean = raw.trim().slice(0, 120);
+    const bySlug = db
+      .select({ id: series.id })
+      .from(series)
+      .where(eq(series.slug, clean.toLowerCase()))
+      .get();
+    if (bySlug) return bySlug.id;
+
+    const byTitle = db
+      .select({ id: series.id })
+      .from(series)
+      .where(eq(series.title, clean))
+      .get();
+    if (byTitle) return byTitle.id;
+
+    const baseSlug = toAsciiSlug(clean) || `series-${Date.now().toString(36)}`;
+    let candidate = baseSlug;
+    let suffix = 2;
+    while (
+      db
+        .select({ id: series.id })
+        .from(series)
+        .where(eq(series.slug, candidate))
+        .get()
+    ) {
+      candidate = `${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+    const now = new Date();
+    try {
+      const inserted = db
+        .insert(series)
+        .values({
+          title: clean,
+          slug: candidate,
+          description: "",
+          cover: "",
+          sortOrder: 0,
+          isVisible: true,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning({ id: series.id })
+        .get();
+      invalidateDbCache(db, ["series"]);
+      return inserted.id;
+    } catch (error) {
+      if (isSqliteUniqueError(error)) {
+        const raced = db
+          .select({ id: series.id })
+          .from(series)
+          .where(eq(series.slug, candidate))
+          .get();
+        if (raced) return raced.id;
+      }
+      throw error;
+    }
+  }
+
   return {
     exportMarkdownArchive(): { filename: string; buffer: Buffer; count: number } {
       const rows = db
@@ -192,6 +253,14 @@ export function createPortabilityService(db: AppDatabase) {
           .from(category)
           .all()
           .map((c) => [c.id, c.name]),
+      );
+
+      const seriesMap = new Map(
+        db
+          .select({ id: series.id, slug: series.slug })
+          .from(series)
+          .all()
+          .map((s) => [s.id, s.slug]),
       );
 
       const tagRows = db
@@ -218,6 +287,13 @@ export function createPortabilityService(db: AppDatabase) {
             maturity: row.maturity,
             summary: row.summary || undefined,
             category: row.categoryId ? categories.get(row.categoryId) : undefined,
+            series: row.seriesId ? seriesMap.get(row.seriesId) : undefined,
+            seriesOrder:
+              row.seriesId && row.seriesOrder !== 0
+                ? row.seriesOrder
+                : undefined,
+            visibility: row.visibility !== "public" ? row.visibility : undefined,
+            accessHint: row.accessHint || undefined,
             tags: tagsByPost.get(row.id) ?? [],
             cover: row.cover || undefined,
             isPinned: row.isPinned,
@@ -271,7 +347,11 @@ export function createPortabilityService(db: AppDatabase) {
 
           const existing = requestedSlug
             ? db
-                .select({ id: post.id, slug: post.slug })
+                .select({
+                  id: post.id,
+                  slug: post.slug,
+                  accessPasswordHash: post.accessPasswordHash,
+                })
                 .from(post)
                 .where(eq(post.slug, requestedSlug))
                 .get()
@@ -280,6 +360,25 @@ export function createPortabilityService(db: AppDatabase) {
           const categoryId = meta.category
             ? ensureCategoryId(meta.category)
             : undefined;
+          const seriesId = meta.series
+            ? ensureSeriesId(meta.series)
+            : undefined;
+
+          // Never leak previously password-protected posts as public on import
+          const requestedVisibility = meta.visibility ?? "public";
+          const canKeepPassword =
+            requestedVisibility === "password" &&
+            Boolean(existing?.accessPasswordHash);
+          const safeVisibility =
+            requestedVisibility === "password" && !canKeepPassword
+              ? "auth"
+              : requestedVisibility;
+          const safeStatus =
+            requestedVisibility === "password" && !canKeepPassword
+              ? "draft"
+              : meta.status === "scheduled"
+                ? "draft"
+                : (meta.status ?? "draft");
 
           if (existing) {
             if (input.conflictStrategy === "skip") {
@@ -298,8 +397,12 @@ export function createPortabilityService(db: AppDatabase) {
                 content: body,
                 cover: meta.cover ?? "",
                 categoryId: categoryId ?? null,
+                seriesId: seriesId ?? null,
+                seriesOrder: meta.seriesOrder ?? 0,
                 tags: meta.tags ?? [],
-                status: meta.status === "scheduled" ? "draft" : (meta.status ?? "draft"),
+                status: safeStatus,
+                visibility: safeVisibility,
+                accessHint: meta.accessHint ?? "",
                 isPinned: Boolean(meta.isPinned),
                 publishedAt: meta.publishedAt ?? undefined,
               });
@@ -318,9 +421,12 @@ export function createPortabilityService(db: AppDatabase) {
             content: body,
             cover: meta.cover ?? "",
             categoryId: categoryId ?? null,
+            seriesId: seriesId ?? null,
+            seriesOrder: meta.seriesOrder ?? 0,
             tags: meta.tags ?? [],
-            status:
-              meta.status === "scheduled" ? "draft" : (meta.status ?? "draft"),
+            status: safeStatus,
+            visibility: safeVisibility,
+            accessHint: meta.accessHint ?? "",
             isPinned: Boolean(meta.isPinned),
             publishedAt: meta.publishedAt ?? undefined,
             scheduledAt: null,

@@ -16,11 +16,13 @@ export function MemosTimelineClient({
   initialTag,
   authorName,
   authorAvatar,
+  renderedHtmlById = {},
 }: {
   initialData: MemoListResult;
   initialTag: string;
   authorName: string;
   authorAvatar: string;
+  renderedHtmlById?: Record<number, string>;
 }) {
   const [likeOverrides, setLikeOverrides] = useState<Record<number, number>>({});
   const [commentCountOverrides, setCommentCountOverrides] = useState<
@@ -173,9 +175,15 @@ export function MemosTimelineClient({
                           <span className="memo-mood-badge">{item.mood}</span>
                         ) : null}
                       </div>
-                      <time className="memo-time" dateTime={item.createdAt}>
-                        {formatEditorialDateTime(item.createdAt, item.createdAt)}
-                      </time>
+                      <Link
+                        href={`/memos/${item.id}`}
+                        className="memo-time-link"
+                        title="打开这条碎碎念的永久链接"
+                      >
+                        <time className="memo-time" dateTime={item.createdAt}>
+                          {formatEditorialDateTime(item.createdAt, item.createdAt)}
+                        </time>
+                      </Link>
                     </div>
                   </div>
                 </header>
@@ -187,6 +195,13 @@ export function MemosTimelineClient({
                     visibility={item.visibility ?? "password"}
                     hint={item.accessHint}
                     compact
+                  />
+                ) : renderedHtmlById[item.id] ? (
+                  <div
+                    className="memo-content prose memo-prose"
+                    dangerouslySetInnerHTML={{
+                      __html: renderedHtmlById[item.id]!,
+                    }}
                   />
                 ) : (
                   <div className="memo-content">{item.content}</div>

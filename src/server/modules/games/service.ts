@@ -13,6 +13,7 @@ import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import { createOAuthService } from "@/server/modules/oauth/service";
 import {
   DEFAULT_GAMES_PAGE_CONFIG,
+  PLATFORM_GAME_STATUS_LABELS,
   gamesPageConfigSchema,
   normalizeSteamIdentifier,
   steamSnapshotSchema,
@@ -415,6 +416,114 @@ export function createGamesService(
         steamConfigured: rawConfig.steamEnabled && Boolean(target.identifier),
         resolvedHandle: target.displayHandle,
       };
+    },
+
+    getNowPlayingSnippet(limit = 4): {
+      items: Array<{
+        id: string;
+        title: string;
+        platformLabel: string;
+        statusLabel: string;
+        hoursText: string;
+        coverUrl: string;
+        note: string;
+        url: string;
+      }>;
+      syncedAt: string | null;
+    } {
+      const safeLimit = Math.min(12, Math.max(1, limit));
+      return getDbCache(db).getOrCompute(
+        ["games", "media", "settings"],
+        `games:nowPlaying:${safeLimit}`,
+        () => {
+          const rawConfig = getConfig();
+          const rewriteMedia = createSiteMediaRewriter(db).rewrite;
+          const noteByAppId = new Map(
+            rawConfig.gameNotes.map((n) => [n.appId, n]),
+          );
+          const out: Array<{
+            id: string;
+            title: string;
+            platformLabel: string;
+            statusLabel: string;
+            hoursText: string;
+            coverUrl: string;
+            note: string;
+            url: string;
+          }> = [];
+          const seenTitles = new Set<string>();
+
+          const target = resolveTarget(rawConfig);
+          const cache = rawConfig.steamEnabled ? readCache() : null;
+          const snap =
+            cache?.targetKey === target.targetKey && cache.snapshot !== null
+              ? cache.snapshot
+              : null;
+
+          if (snap) {
+            const steamRecent = [...snap.recentGames].sort(
+              (a, b) =>
+                b.playtime2WeeksMinutes - a.playtime2WeeksMinutes ||
+                b.playtimeForeverMinutes - a.playtimeForeverMinutes,
+            );
+            for (const g of steamRecent) {
+              if (out.length >= safeLimit) break;
+              const customNote = noteByAppId.get(g.appId);
+              const twoWeeksHrs = (g.playtime2WeeksMinutes / 60).toFixed(1);
+              const foreverHrs = (g.playtimeForeverMinutes / 60).toFixed(1);
+              out.push({
+                id: `steam-${g.appId}`,
+                title: g.name,
+                platformLabel: "Steam",
+                statusLabel:
+                  customNote?.badge ||
+                  (g.playtime2WeeksMinutes > 0
+                    ? `近两周 ${twoWeeksHrs}h`
+                    : "近期游玩"),
+                hoursText: `累计 ${foreverHrs}h`,
+                coverUrl: customNote?.coverUrl
+                  ? rewriteMedia(customNote.coverUrl)
+                  : g.headerUrl,
+                note: customNote?.note || "",
+                url: "/games",
+              });
+              seenTitles.add(g.name.trim().toLowerCase());
+            }
+          }
+
+          const manualActive = rawConfig.games
+            .filter(
+              (g) =>
+                g.visible &&
+                (g.status === "playing" || g.status === "daily" || g.pinned),
+            )
+            .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+
+          for (const g of manualActive) {
+            if (out.length >= safeLimit) break;
+            if (seenTitles.has(g.title.trim().toLowerCase())) continue;
+            out.push({
+              id: `custom-${g.id}`,
+              title: g.title,
+              platformLabel: g.platformLabel || "多平台",
+              statusLabel:
+                g.badges[0] ||
+                PLATFORM_GAME_STATUS_LABELS[g.status] ||
+                "正在游玩",
+              hoursText: g.progress || g.hoursPlayed || "",
+              coverUrl: g.coverUrl ? rewriteMedia(g.coverUrl) : "",
+              note: g.note,
+              url: g.url || "/games",
+            });
+            seenTitles.add(g.title.trim().toLowerCase());
+          }
+
+          return {
+            items: out,
+            syncedAt: snap?.syncedAt ?? null,
+          };
+        },
+      );
     },
 
     getAdminOverview(): GamesAdminOverview {

@@ -4,6 +4,7 @@ import { getRequestNowConfig } from "@/server/loaders";
 import { renderMarkdownCached } from "@/server/markdown";
 import { getAnimeService } from "@/server/modules/anime";
 import { getBooksService } from "@/server/modules/books";
+import { getGamesService } from "@/server/modules/games";
 import {
   buildPageMetadata,
   loadSafePublicSettings,
@@ -30,6 +31,7 @@ export default async function NowPage() {
     allowSync: true,
   });
   const readingBooks = getBooksService().listReadingForNow(4);
+  const playingGames = getGamesService().getNowPlayingSnippet(4);
   const settings = loadSafePublicSettings();
   const html = nowData.markdown.trim()
     ? await renderMarkdownCached(
@@ -153,6 +155,46 @@ export default async function NowPage() {
       ) : null}
 
       <NowAnimeWatchingSection snippet={watchingAnime} />
+
+      {playingGames.items.length > 0 ? (
+        <section className="now-books-section now-games-section" aria-label="近期在玩">
+          <div className="section-heading">
+            <span>近期在玩</span>
+            <Link href="/games" className="section-more">
+              全部游戏档案 →
+            </Link>
+          </div>
+          <div className="now-books-grid">
+            {playingGames.items.map((item) => (
+              <div key={item.id} className="now-book-pill now-game-pill">
+                <div className="now-book-title">
+                  {item.url && item.url.startsWith("http") ? (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {item.title} ↗
+                    </a>
+                  ) : (
+                    <Link href={item.url || "/games"}>{item.title}</Link>
+                  )}
+                </div>
+                <div className="now-book-sub">
+                  {[item.platformLabel, item.statusLabel, item.hoursText]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+                {item.note ? (
+                  <p className="now-entry-note" style={{ marginTop: 6 }}>
+                    {item.note}
+                  </p>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {html ? (
         <section className="now-markdown-section">

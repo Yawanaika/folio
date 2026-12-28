@@ -897,36 +897,83 @@ export function createPostsService(db: AppDatabase) {
       );
     },
 
-    listAllPublishedForFeeds(limit = 50): PostDetailDto[] {
+    listAllPublishedForFeeds(
+      limitOrOpts:
+        | number
+        | {
+            limit?: number;
+            kind?: "post" | "note";
+            tag?: string;
+            category?: string;
+            series?: string;
+          } = 50,
+    ): PostDetailDto[] {
       this.publishDueScheduledPosts();
+      const opts =
+        typeof limitOrOpts === "number" ? { limit: limitOrOpts } : limitOrOpts;
+      const safeLimit = Math.min(100, Math.max(1, opts.limit ?? 50));
+      const kindFilter = opts.kind ?? "";
+      const tagFilter = opts.tag?.trim().toLowerCase() ?? "";
+      const categoryFilter = opts.category?.trim().toLowerCase() ?? "";
+      const seriesFilter = opts.series?.trim().toLowerCase() ?? "";
+      const hasNarrowFilter = Boolean(
+        kindFilter || tagFilter || categoryFilter || seriesFilter,
+      );
 
       return getDbCache(db).getOrCompute(
-        ["posts", "taxonomy", "media"],
-        `posts:feeds:${limit}`,
+        ["posts", "taxonomy", "series", "media"],
+        `posts:feeds:${safeLimit}:${kindFilter}:${tagFilter}:${categoryFilter}:${seriesFilter}`,
         () => {
+          const conditions = [
+            eq(post.status, "published"),
+            eq(post.visibility, "public"),
+            kindFilter
+              ? eq(post.kind, kindFilter)
+              : inArray(post.kind, ["post", "note"]),
+          ];
           const rows = db
             .select()
             .from(post)
-            .where(
-              and(
-                eq(post.status, "published"),
-                eq(post.visibility, "public"),
-                inArray(post.kind, ["post", "note"]),
-              ),
-            )
+            .where(and(...conditions))
             .orderBy(desc(post.publishedAt), desc(post.id))
-            .limit(limit)
+            .limit(hasNarrowFilter ? 500 : safeLimit)
             .all();
 
           const summaries = hydrateSummaries(rows, { protectBlurred: true });
-          return summaries.map((summary, i) => ({
-            ...summary,
-            content: rows[i]?.content ?? "",
-            outboundLinks: [],
-            backlinks: [],
-            prev: null,
-            next: null,
-          }));
+          const out: PostDetailDto[] = [];
+          for (let i = 0; i < summaries.length; i += 1) {
+            const summary = summaries[i]!;
+            if (categoryFilter) {
+              const catMatch =
+                summary.category?.slug.toLowerCase() === categoryFilter ||
+                summary.category?.name.toLowerCase() === categoryFilter;
+              if (!catMatch) continue;
+            }
+            if (seriesFilter) {
+              const seriesMatch =
+                summary.series?.slug.toLowerCase() === seriesFilter ||
+                summary.series?.title.toLowerCase() === seriesFilter;
+              if (!seriesMatch) continue;
+            }
+            if (tagFilter) {
+              const tagMatch = summary.tags.some(
+                (t) =>
+                  t.slug.toLowerCase() === tagFilter ||
+                  t.name.toLowerCase() === tagFilter,
+              );
+              if (!tagMatch) continue;
+            }
+            out.push({
+              ...summary,
+              content: rows[i]?.content ?? "",
+              outboundLinks: [],
+              backlinks: [],
+              prev: null,
+              next: null,
+            });
+            if (out.length >= safeLimit) break;
+          }
+          return out;
         },
       );
     },

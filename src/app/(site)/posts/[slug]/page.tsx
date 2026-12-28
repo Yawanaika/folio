@@ -7,6 +7,7 @@ import {
 import { getPublicSiteUrl } from "@/server/env";
 import { getRequestPublicPostBySlug } from "@/server/loaders";
 import { renderMarkdownWithTocCached } from "@/server/markdown";
+import { getBooksService } from "@/server/modules/books";
 import { getCommentsService } from "@/server/modules/comments";
 import {
   getPostsService,
@@ -126,6 +127,7 @@ export default async function PostDetailPage({
     post.series?.id,
     post.id,
   );
+  const relatedBooks = getBooksService().listPublicByNoteSlug(post.slug);
 
   const settings = loadSafePublicSettings();
   const siteUrl = getPublicSiteUrl();
@@ -180,6 +182,7 @@ export default async function PostDetailPage({
         initialComments={initialComments}
         localGraph={localGraph}
         seriesContext={seriesContext}
+        relatedBooks={relatedBooks}
       />
     </>
   );

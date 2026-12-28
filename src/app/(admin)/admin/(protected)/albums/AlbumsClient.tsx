@@ -15,6 +15,7 @@ import {
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
 import { AdminModalDialog } from "../../_components/AdminModalDialog";
+import { AdminImageField } from "../../_components/AdminImageField";
 
 export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
   const [albums, setAlbums] = useState<AlbumDto[]>(initialAlbums);
@@ -355,13 +356,13 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
               onChange={(e) => setEditDescription(e.target.value)}
             />
           </div>
-          <div className="admin-field">
-            <label className="admin-label">封面地址（可选）</label>
-            <input
-              className="admin-input admin-mono"
-              placeholder="/m/... 或 https://..."
+          <div className="admin-form-span-2">
+            <AdminImageField
+              label="封面地址（可选）"
               value={editCover}
-              onChange={(e) => setEditCover(e.target.value)}
+              onChange={setEditCover}
+              placeholder="/m/... 或 https://..."
+              onError={(msg) => setNotice({ type: "error", text: msg })}
             />
           </div>
           <div className="admin-field">

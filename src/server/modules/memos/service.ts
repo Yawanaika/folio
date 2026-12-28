@@ -190,23 +190,67 @@ export function createMemosService(db: AppDatabase) {
       );
     },
 
-    listPublicForFeeds(limit = 50): MemoDto[] {
+    listPublicForFeeds(limit = 50, tag?: string): MemoDto[] {
       const safeLimit = Math.min(100, Math.max(1, limit));
+      const cleanTag = tag?.replace(/^#+/, "").trim().toLowerCase() ?? "";
       return getDbCache(db).getOrCompute(
         ["memos", "media"],
-        `memos:feeds:${safeLimit}`,
+        `memos:feeds:${safeLimit}:${cleanTag}`,
         () => {
           const rw = createSiteMediaRewriter(db).rewrite;
-          return db
+          const rows = db
             .select()
             .from(memo)
             .where(and(eq(memo.isPublic, true), eq(memo.visibility, "public")))
             .orderBy(desc(memo.createdAt), desc(memo.id))
-            .limit(safeLimit)
-            .all()
-            .map((row) => toDto(row, rw, { redactBlurredText: true }));
+            .limit(cleanTag ? 500 : safeLimit)
+            .all();
+          const filtered = cleanTag
+            ? rows
+                .filter((row) =>
+                  parseMemoTags(row.tags, row.content).some(
+                    (t) => t.toLowerCase() === cleanTag,
+                  ),
+                )
+                .slice(0, safeLimit)
+            : rows;
+          return filtered.map((row) =>
+            toDto(row, rw, { redactBlurredText: true }),
+          );
         },
       );
+    },
+
+    getPublicById(id: number): MemoDto | null {
+      const row = db
+        .select()
+        .from(memo)
+        .where(and(eq(memo.id, id), eq(memo.isPublic, true)))
+        .get();
+      if (!row) return null;
+      const rw = createSiteMediaRewriter(db).rewrite;
+      return toDto(row, rw, { redactBlurredText: true });
+    },
+
+    getAccessMetaById(id: number): {
+      id: number;
+      isPublic: boolean;
+      visibility: typeof memo.$inferSelect.visibility;
+      accessPasswordHash: string;
+      accessHint: string;
+    } | null {
+      const row = db
+        .select({
+          id: memo.id,
+          isPublic: memo.isPublic,
+          visibility: memo.visibility,
+          accessPasswordHash: memo.accessPasswordHash,
+          accessHint: memo.accessHint,
+        })
+        .from(memo)
+        .where(eq(memo.id, id))
+        .get();
+      return row ?? null;
     },
 
     getById(id: number): MemoDto | null {

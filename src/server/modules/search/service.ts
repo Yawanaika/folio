@@ -412,7 +412,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
           summary: plain.slice(0, 140),
           snippet: buildHighlightedSnippet("", row.content, q),
           publishedAt: new Date(row.created_at).toISOString(),
-          url: `/memos#memo-${row.id}`,
+          url: `/memos/${row.id}`,
           category: "碎碎念",
         };
       });
@@ -677,6 +677,101 @@ export function createSearchService(sqlite: DatabaseConnection) {
     });
   }
 
+  function searchBooks(q: string, limit: number): SearchHit[] {
+    const tokens = splitLikeTokens(q);
+    if (tokens.length === 0 || limit <= 0) return [];
+    try {
+      const clauses = tokens.map(
+        () =>
+          `(b."title" LIKE ? ESCAPE '\\' OR b."author" LIKE ? ESCAPE '\\' OR b."category" LIKE ? ESCAPE '\\' OR b."review" LIKE ? ESCAPE '\\' OR b."quote" LIKE ? ESCAPE '\\')`,
+      );
+      const args = tokens.flatMap((token) => {
+        const p = `%${escapeLikePattern(token)}%`;
+        return [p, p, p, p, p];
+      });
+      const rows = sqlite
+        .prepare(
+          `SELECT b."id", b."title", b."author", b."category", b."review", b."quote", b."updated_at"
+           FROM "book" AS b
+           WHERE b."is_visible" = 1 AND ${clauses.join(" AND ")}
+           ORDER BY b."is_pinned" DESC, b."sort_order" ASC, b."id" DESC
+           LIMIT ?`,
+        )
+        .all(...args, limit) as Array<{
+        id: number;
+        title: string;
+        author: string;
+        category: string;
+        review: string;
+        quote: string;
+        updated_at: number;
+      }>;
+      return rows.map((row) => {
+        const descText = [row.author, row.review || row.quote]
+          .filter(Boolean)
+          .join(" · ");
+        return {
+          id: row.id,
+          kind: "book",
+          maturity: null,
+          title: row.title,
+          slug: String(row.id),
+          summary: descText,
+          snippet: buildHighlightedSnippet(descText, row.title, q),
+          publishedAt: new Date(row.updated_at).toISOString(),
+          url: "/books",
+          category: row.category || "书单",
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  function searchSeries(q: string, limit: number): SearchHit[] {
+    const tokens = splitLikeTokens(q);
+    if (tokens.length === 0 || limit <= 0) return [];
+    try {
+      const clauses = tokens.map(
+        () =>
+          `(s."title" LIKE ? ESCAPE '\\' OR s."slug" LIKE ? ESCAPE '\\' OR s."description" LIKE ? ESCAPE '\\')`,
+      );
+      const args = tokens.flatMap((token) => {
+        const p = `%${escapeLikePattern(token)}%`;
+        return [p, p, p];
+      });
+      const rows = sqlite
+        .prepare(
+          `SELECT s."id", s."title", s."slug", s."description", s."updated_at"
+           FROM "series" AS s
+           WHERE s."is_visible" = 1 AND ${clauses.join(" AND ")}
+           ORDER BY s."sort_order" ASC, s."id" DESC
+           LIMIT ?`,
+        )
+        .all(...args, limit) as Array<{
+        id: number;
+        title: string;
+        slug: string;
+        description: string;
+        updated_at: number;
+      }>;
+      return rows.map((row) => ({
+        id: row.id,
+        kind: "series",
+        maturity: null,
+        title: row.title,
+        slug: row.slug,
+        summary: row.description,
+        snippet: buildHighlightedSnippet(row.description, row.title, q),
+        publishedAt: new Date(row.updated_at).toISOString(),
+        url: `/series/${encodeURIComponent(row.slug)}`,
+        category: "专栏",
+      }));
+    } catch {
+      return [];
+    }
+  }
+
   function searchGames(q: string, limit: number): SearchHit[] {
     const tokens = splitLikeTokens(q).map((t) => t.toLowerCase());
     if (tokens.length === 0 || limit <= 0) return [];
@@ -720,19 +815,25 @@ export function createSearchService(sqlite: DatabaseConnection) {
                   ? (["albums"] as const)
                   : params.kind === "game"
                     ? (["games"] as const)
-                    : params.kind === "article" ||
-                        params.kind === "post" ||
-                        params.kind === "note"
-                      ? (["posts"] as const)
-                      : ([
-                          "posts",
-                          "bookmarks",
-                          "memos",
-                          "projects",
-                          "anime",
-                          "albums",
-                          "games",
-                        ] as const);
+                    : params.kind === "book"
+                      ? (["books"] as const)
+                      : params.kind === "series"
+                        ? (["series"] as const)
+                        : params.kind === "article" ||
+                            params.kind === "post" ||
+                            params.kind === "note"
+                          ? (["posts"] as const)
+                          : ([
+                              "posts",
+                              "bookmarks",
+                              "memos",
+                              "projects",
+                              "anime",
+                              "albums",
+                              "games",
+                              "books",
+                              "series",
+                            ] as const);
 
       const cacheKey = `search:${params.kind ?? "all"}:${params.limit}:${cleanQ}`;
       const now = Date.now();
@@ -786,6 +887,16 @@ export function createSearchService(sqlite: DatabaseConnection) {
           return { query: cleanQ, strategy: "like", total: items.length, items };
         }
 
+        if (params.kind === "book") {
+          const items = searchBooks(cleanQ, params.limit);
+          return { query: cleanQ, strategy: "like", total: items.length, items };
+        }
+
+        if (params.kind === "series") {
+          const items = searchSeries(cleanQ, params.limit);
+          return { query: cleanQ, strategy: "like", total: items.length, items };
+        }
+
         if (params.kind === "article") {
           const items = searchPosts(cleanQ, ftsQuery, undefined, params.limit);
           return { query: cleanQ, strategy, total: items.length, items };
@@ -820,6 +931,12 @@ export function createSearchService(sqlite: DatabaseConnection) {
         const albumHits =
           remaining > 0 ? searchAlbums(cleanQ, Math.min(remaining, 4)) : [];
         remaining = Math.max(0, remaining - albumHits.length);
+        const bookHits =
+          remaining > 0 ? searchBooks(cleanQ, Math.min(remaining, 4)) : [];
+        remaining = Math.max(0, remaining - bookHits.length);
+        const seriesHits =
+          remaining > 0 ? searchSeries(cleanQ, Math.min(remaining, 4)) : [];
+        remaining = Math.max(0, remaining - seriesHits.length);
         const gameHits =
           remaining > 0 ? searchGames(cleanQ, Math.min(remaining, 4)) : [];
 
@@ -830,6 +947,8 @@ export function createSearchService(sqlite: DatabaseConnection) {
           ...projectHits,
           ...animeHits,
           ...albumHits,
+          ...bookHits,
+          ...seriesHits,
           ...gameHits,
         ].slice(0, params.limit);
 

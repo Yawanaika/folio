@@ -9,6 +9,7 @@ import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
+import { AdminImageField } from "../../_components/AdminImageField";
 
 export function SeriesAdminClient({
   initialItems,
@@ -149,15 +150,13 @@ export function SeriesAdminClient({
                 placeholder="简述专栏主题与阅读路线…"
               />
             </div>
-            <div className="admin-field">
-              <label className="admin-label">封面图 URL（选填）</label>
-              <input
-                className="admin-input admin-mono"
-                value={cover}
-                onChange={(e) => setCover(e.target.value)}
-                placeholder="/m/..."
-              />
-            </div>
+            <AdminImageField
+              label="封面图 URL（选填）"
+              value={cover}
+              onChange={setCover}
+              placeholder="/m/... 或 https://..."
+              onError={(msg) => setNotice({ type: "error", text: msg })}
+            />
             <div className="admin-grid-2">
               <div className="admin-field">
                 <label className="admin-label">排序权重（越小越靠前）</label>

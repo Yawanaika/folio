@@ -57,6 +57,8 @@ const HIT_BADGE_MAP: Record<string, string> = {
   post: "文章",
   note: "笔记",
   page: "页面",
+  series: "专栏",
+  book: "书单",
   bookmark: "书签",
   memo: "动态",
   project: "项目",

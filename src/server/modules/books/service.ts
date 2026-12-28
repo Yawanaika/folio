@@ -113,6 +113,14 @@ export function createBooksService(db: AppDatabase) {
         .slice(0, limit);
     },
 
+    listPublicByNoteSlug(slug: string): BookDto[] {
+      const normalized = slug.trim().toLowerCase();
+      if (!normalized) return [];
+      return this.listPublic().items.filter(
+        (item) => item.noteSlug.trim().toLowerCase() === normalized,
+      );
+    },
+
     listAdmin(): BookDto[] {
       const rows = db
         .select()

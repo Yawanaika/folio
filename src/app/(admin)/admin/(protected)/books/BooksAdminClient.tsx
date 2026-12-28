@@ -17,6 +17,7 @@ import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
+import { AdminImageField } from "../../_components/AdminImageField";
 
 export function BooksAdminClient({ initialItems }: { initialItems: BookDto[] }) {
   const [items, setItems] = useState<BookDto[]>(initialItems);
@@ -310,15 +311,13 @@ export function BooksAdminClient({ initialItems }: { initialItems: BookDto[] }) 
               </div>
             </div>
 
-            <div className="admin-field">
-              <label className="admin-label">封面图 URL</label>
-              <input
-                className="admin-input admin-mono"
-                value={cover}
-                onChange={(e) => setCover(e.target.value)}
-                placeholder="https://... 或 /m/..."
-              />
-            </div>
+            <AdminImageField
+              label="封面图 URL"
+              value={cover}
+              onChange={setCover}
+              placeholder="https://... 或 /m/..."
+              onError={(msg) => setNotice({ type: "error", text: msg })}
+            />
 
             <div className="admin-field">
               <label className="admin-label">豆瓣 / NeoDB / 书籍外链（选填）</label>

@@ -10800,3 +10800,125 @@ html[data-reading-focus="true"] .site-footer:hover {
     display: none !important;
   }
 }
+
+/* Related Book Card on Linked Reading Notes / Essays */
+.related-books-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 0 28px;
+}
+
+.related-book-card {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  padding: 16px 18px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+}
+
+.related-book-cover {
+  width: 68px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  background: var(--paper-sunk);
+}
+
+.related-book-cover img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+}
+
+.related-book-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.related-book-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  margin-bottom: 4px;
+}
+
+.related-book-title {
+  font-family: var(--font-serif), serif;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.4;
+}
+
+.related-book-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.related-book-title a:hover {
+  color: var(--vermilion);
+}
+
+.related-book-meta {
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+.related-book-excerpt {
+  margin: 8px 0 0;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.related-book-foot {
+  margin-top: 8px;
+}
+
+/* Unified Memo Markdown Prose & Permalink */
+.memo-time-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.memo-time-link:hover .memo-time {
+  color: var(--vermilion);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.memo-prose {
+  white-space: normal;
+  font-size: var(--text-base);
+  line-height: 1.75;
+}
+
+.memo-prose > :first-child {
+  margin-top: 0;
+}
+
+.memo-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.memo-prose p {
+  margin: 0.5em 0;
+}
+
+.memo-prose pre {
+  margin: 0.8em 0;
+}
+
+.memo-detail-wrap {
+  max-width: 720px;
+}

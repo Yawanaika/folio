@@ -3,6 +3,7 @@ import { getDbCache } from "@/server/cache/runtime-cache";
 import { getDb } from "@/server/db/client";
 import { getPublicSiteUrl } from "@/server/env";
 import { renderMarkdownCached } from "@/server/markdown";
+import { getMemosService } from "@/server/modules/memos";
 import { getPostsService } from "@/server/modules/posts";
 import { getSettingsService } from "@/server/modules/settings";
 import {
@@ -21,64 +22,136 @@ function absolutizeHtmlUrls(html: string, siteUrl: string): string {
 }
 
 export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const rawKind = url.searchParams.get("kind");
+  const kindFilter =
+    rawKind === "post" || rawKind === "note" || rawKind === "memo"
+      ? rawKind
+      : "all";
+  const tagFilter = (url.searchParams.get("tag") ?? "").trim().slice(0, 80);
+  const categoryFilter = (url.searchParams.get("category") ?? "")
+    .trim()
+    .slice(0, 80);
+  const seriesFilter = (url.searchParams.get("series") ?? "")
+    .trim()
+    .slice(0, 120);
+
   const siteUrl = getPublicSiteUrl();
   const postsService = getPostsService();
-  postsService.publishDueScheduledPosts();
+  if (kindFilter !== "memo") {
+    postsService.publishDueScheduledPosts();
+  }
+
+  const domains =
+    kindFilter === "memo"
+      ? (["memos", "settings", "media"] as const)
+      : (["posts", "taxonomy", "series", "settings", "media"] as const);
+  const cacheKey = `feed.json:${kindFilter}:${tagFilter.toLowerCase()}:${categoryFilter.toLowerCase()}:${seriesFilter.toLowerCase()}:${siteUrl}`;
 
   const cached = await getDbCache(getDb()).getOrComputeAsync(
-    ["posts", "taxonomy", "settings", "media"],
-    `feed.json:${siteUrl}`,
+    domains,
+    cacheKey,
     async () => {
       const settings = getSettingsService().getPublic();
-      const posts = postsService.listAllPublishedForFeeds(50);
+      const authorList = settings.author
+        ? [{ name: settings.author, url: siteUrl }]
+        : undefined;
 
-      const items = await Promise.all(
-        posts.map(async (item) => {
-          const prefix = item.kind === "note" ? "/notes/" : "/posts/";
-          const url = `${siteUrl}${prefix}${encodeURIComponent(item.slug)}`;
-          const summary =
-            item.summary || extractPlainExcerpt(item.content, 280);
-          const html = absolutizeHtmlUrls(
-            await renderMarkdownCached(
-              `feed-post:${item.id}:${item.updatedAt}`,
-              item.content,
-            ),
-            siteUrl,
-          );
-          return {
-            id: url,
-            url,
-            title: item.title,
-            summary,
-            content_html: html,
-            date_published: item.publishedAt ?? item.createdAt,
-            date_modified: item.updatedAt,
-            ...(item.cover
-              ? { image: toAbsoluteSiteUrl(item.cover, siteUrl) }
-              : {}),
-            ...(item.tags.length > 0
-              ? { tags: item.tags.map((t) => t.name) }
-              : {}),
-            ...(settings.author
-              ? { authors: [{ name: settings.author, url: siteUrl }] }
-              : {}),
-          };
-        }),
-      );
+      const items =
+        kindFilter === "memo"
+          ? await Promise.all(
+              getMemosService()
+                .listPublicForFeeds(50, tagFilter || undefined)
+                .map(async (memoItem) => {
+                  const link = `${siteUrl}/memos/${memoItem.id}`;
+                  const summary = extractPlainExcerpt(memoItem.content, 240);
+                  const title = summary.slice(0, 60) || `碎碎念 #${memoItem.id}`;
+                  const html = absolutizeHtmlUrls(
+                    await renderMarkdownCached(
+                      `rss-memo:${memoItem.id}:${memoItem.updatedAt}`,
+                      memoItem.content,
+                    ),
+                    siteUrl,
+                  );
+                  return {
+                    id: link,
+                    url: link,
+                    title,
+                    summary,
+                    content_html: html,
+                    date_published: memoItem.createdAt,
+                    date_modified: memoItem.updatedAt,
+                    ...(memoItem.tagList.length > 0
+                      ? { tags: memoItem.tagList }
+                      : {}),
+                    ...(authorList ? { authors: authorList } : {}),
+                  };
+                }),
+            )
+          : await Promise.all(
+              postsService
+                .listAllPublishedForFeeds({
+                  limit: 50,
+                  ...(kindFilter === "post" || kindFilter === "note"
+                    ? { kind: kindFilter }
+                    : {}),
+                  ...(tagFilter ? { tag: tagFilter } : {}),
+                  ...(categoryFilter ? { category: categoryFilter } : {}),
+                  ...(seriesFilter ? { series: seriesFilter } : {}),
+                })
+                .map(async (item) => {
+                  const prefix = item.kind === "note" ? "/notes/" : "/posts/";
+                  const itemUrl = `${siteUrl}${prefix}${encodeURIComponent(item.slug)}`;
+                  const summary =
+                    item.summary || extractPlainExcerpt(item.content, 280);
+                  const html = absolutizeHtmlUrls(
+                    await renderMarkdownCached(
+                      `feed-post:${item.id}:${item.updatedAt}`,
+                      item.content,
+                    ),
+                    siteUrl,
+                  );
+                  return {
+                    id: itemUrl,
+                    url: itemUrl,
+                    title: item.title,
+                    summary,
+                    content_html: html,
+                    date_published: item.publishedAt ?? item.createdAt,
+                    date_modified: item.updatedAt,
+                    ...(item.cover
+                      ? { image: toAbsoluteSiteUrl(item.cover, siteUrl) }
+                      : {}),
+                    ...(item.tags.length > 0
+                      ? { tags: item.tags.map((t) => t.name) }
+                      : {}),
+                    ...(authorList ? { authors: authorList } : {}),
+                  };
+                }),
+            );
+
+      const feedParams = new URLSearchParams();
+      if (kindFilter !== "all") feedParams.set("kind", kindFilter);
+      if (tagFilter) feedParams.set("tag", tagFilter);
+      if (categoryFilter && kindFilter !== "memo")
+        feedParams.set("category", categoryFilter);
+      if (seriesFilter && kindFilter !== "memo")
+        feedParams.set("series", seriesFilter);
+      const feedQs = feedParams.toString();
 
       const feed = {
         version: "https://jsonfeed.org/version/1.1",
         title: settings.title,
         home_page_url: siteUrl,
-        feed_url: `${siteUrl}/feed.json`,
+        feed_url: feedQs
+          ? `${siteUrl}/feed.json?${feedQs}`
+          : `${siteUrl}/feed.json`,
         description: settings.subtitle,
         language: settings.language,
         ...(settings.favicon
           ? { favicon: toAbsoluteSiteUrl(settings.favicon, siteUrl) }
           : {}),
-        ...(settings.author
-          ? { authors: [{ name: settings.author, url: siteUrl }] }
-          : {}),
+        ...(authorList ? { authors: authorList } : {}),
         items,
       };
 

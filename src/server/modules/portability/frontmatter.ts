@@ -1,4 +1,9 @@
-import type { PostKind, PostMaturity, PostStatus } from "@/server/db/schema";
+import type {
+  ContentVisibility,
+  PostKind,
+  PostMaturity,
+  PostStatus,
+} from "@/server/db/schema";
 
 export interface MarkdownFrontmatter {
   title?: string;
@@ -8,6 +13,10 @@ export interface MarkdownFrontmatter {
   maturity?: PostMaturity | null;
   summary?: string;
   category?: string;
+  series?: string;
+  seriesOrder?: number;
+  visibility?: ContentVisibility;
+  accessHint?: string;
   tags?: string[];
   cover?: string;
   isPinned?: boolean;
@@ -52,6 +61,18 @@ export function serializeMarkdownWithFrontmatter(
   }
   if (meta.category) {
     lines.push(`category: ${escapeYamlString(meta.category)}`);
+  }
+  if (meta.series) {
+    lines.push(`series: ${escapeYamlString(meta.series)}`);
+  }
+  if (typeof meta.seriesOrder === "number" && meta.seriesOrder !== 0) {
+    lines.push(`seriesOrder: ${Math.trunc(meta.seriesOrder)}`);
+  }
+  if (meta.visibility && meta.visibility !== "public") {
+    lines.push(`visibility: ${meta.visibility}`);
+  }
+  if (meta.accessHint) {
+    lines.push(`accessHint: ${escapeYamlString(meta.accessHint)}`);
   }
   if (meta.tags && meta.tags.length > 0) {
     lines.push("tags:");
@@ -182,6 +203,26 @@ export function parseMarkdownWithFrontmatter(raw: string): {
         break;
       case "category":
         meta.category = val;
+        break;
+      case "series":
+        meta.series = val;
+        break;
+      case "seriesorder":
+      case "series_order": {
+        const parsedOrder = Number.parseInt(val, 10);
+        if (Number.isFinite(parsedOrder)) {
+          meta.seriesOrder = parsedOrder;
+        }
+        break;
+      }
+      case "visibility":
+        if (val === "public" || val === "password" || val === "auth") {
+          meta.visibility = val;
+        }
+        break;
+      case "accesshint":
+      case "access_hint":
+        meta.accessHint = val;
         break;
       case "cover":
         meta.cover = val;

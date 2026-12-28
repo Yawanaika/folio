@@ -20,6 +20,8 @@ const VALID_SEARCH_KINDS = new Set([
   "project",
   "anime",
   "album",
+  "book",
+  "series",
   "game",
 ] as const);
 
@@ -31,6 +33,8 @@ type InitialSearchKind =
   | "project"
   | "anime"
   | "album"
+  | "book"
+  | "series"
   | "game";
 
 export default async function SearchPage({
@@ -64,7 +68,7 @@ export default async function SearchPage({
         </div>
         <h1 className="page-title">搜索</h1>
         <p className="page-desc">
-          全文检索覆盖已公开的文章、笔记、碎碎念、书签、项目、动漫、相册与游戏档案，支持中英文子串匹配。
+          全文检索覆盖已公开的文章、笔记、专栏、书单、碎碎念、书签、项目、动漫、相册与游戏档案，支持中英文子串匹配。
         </p>
       </header>
       <SearchClient

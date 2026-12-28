@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { TocEntry } from "@/server/markdown";
+import type { BookDto } from "@/server/modules/books/contracts";
 import type { CommentListResult } from "@/server/modules/comments/contracts";
 import type { PostDetailDto } from "@/server/modules/posts";
 import type { KnowledgeGraphData } from "@/server/modules/posts/graph";
@@ -19,7 +20,15 @@ interface ArticleReaderProps {
   initialComments?: CommentListResult;
   localGraph?: KnowledgeGraphData;
   seriesContext?: PostSeriesContextDto | null;
+  relatedBooks?: BookDto[];
 }
+
+const BOOK_STATUS_TEXT: Record<BookDto["status"], string> = {
+  reading: "在读",
+  read: "已读",
+  wish: "想读",
+  dropped: "搁置",
+};
 
 export function ArticleReader({
   post,
@@ -28,6 +37,7 @@ export function ArticleReader({
   initialComments,
   localGraph,
   seriesContext,
+  relatedBooks = [],
 }: ArticleReaderProps) {
   const hasToc = toc.length > 0;
   const hasLinks =
@@ -171,6 +181,68 @@ export function ArticleReader({
                 </div>
               ) : null}
             </details>
+          ) : null}
+
+          {relatedBooks.length > 0 ? (
+            <section className="related-books-strip" aria-label="关联书籍">
+              {relatedBooks.map((item) => (
+                <div key={item.id} className="related-book-card">
+                  {item.cover ? (
+                    <div className="related-book-cover">
+                      <ProtectedImage
+                        src={item.cover}
+                        alt={item.title}
+                        compact
+                      />
+                    </div>
+                  ) : null}
+                  <div className="related-book-info">
+                    <div className="related-book-kicker">
+                      <span>对应书籍</span>
+                      <span>·</span>
+                      <span>{BOOK_STATUS_TEXT[item.status]}</span>
+                      {item.rating > 0 ? (
+                        <>
+                          <span>·</span>
+                          <span aria-label={`评分 ${item.rating} 星`}>
+                            {"★".repeat(item.rating)}
+                            {"☆".repeat(Math.max(0, 5 - item.rating))}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                    <div className="related-book-title">
+                      {item.externalUrl ? (
+                        <a
+                          href={item.externalUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          《{item.title}》 ↗
+                        </a>
+                      ) : (
+                        <>《{item.title}》</>
+                      )}
+                    </div>
+                    <div className="related-book-meta">
+                      {[item.author, item.category, item.progress]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                    {item.review || item.quote ? (
+                      <p className="related-book-excerpt">
+                        {item.review || item.quote}
+                      </p>
+                    ) : null}
+                    <div className="related-book-foot">
+                      <Link href="/books" className="section-more">
+                        查看书架 →
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </section>
           ) : null}
 
           {post.cover ? (

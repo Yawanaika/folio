@@ -8,7 +8,9 @@ export type SearchHitKind =
   | "project"
   | "anime"
   | "game"
-  | "album";
+  | "album"
+  | "book"
+  | "series";
 
 export const searchQuerySchema = z.object({
   q: z
@@ -26,6 +28,8 @@ export const searchQuerySchema = z.object({
       "anime",
       "game",
       "album",
+      "book",
+      "series",
     ])
     .optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
