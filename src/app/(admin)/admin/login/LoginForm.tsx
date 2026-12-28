@@ -188,7 +188,9 @@ export function LoginForm({
                 id="admin-totp"
                 className="admin-input"
                 type="text"
-                inputMode="numeric"
+                inputMode="text"
+                autoCapitalize="characters"
+                spellCheck={false}
                 autoComplete="one-time-code"
                 required
                 autoFocus

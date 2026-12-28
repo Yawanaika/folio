@@ -274,7 +274,17 @@ export function CommentSection({
         error?: { message?: string };
       } | null;
 
+      const resetTurnstile = () => {
+        if (!turnstileWidgetIdRef.current) return;
+        const win = window as unknown as {
+          turnstile?: { reset?: (id: string) => void };
+        };
+        win.turnstile?.reset?.(turnstileWidgetIdRef.current);
+        setTurnstileToken("");
+      };
+
       if (!res.ok) {
+        resetTurnstile();
         setFeedback({
           type: "error",
           text: data?.error?.message || "提交失败，请稍后重试",
@@ -282,13 +292,7 @@ export function CommentSection({
         return;
       }
 
-      if (turnstileWidgetIdRef.current) {
-        const win = window as unknown as {
-          turnstile?: { reset?: (id: string) => void };
-        };
-        win.turnstile?.reset?.(turnstileWidgetIdRef.current);
-        setTurnstileToken("");
-      }
+      resetTurnstile();
 
       if (!isSignedIn) {
         try {
@@ -330,7 +334,14 @@ export function CommentSection({
   }
 
   useEffect(() => {
-    if (!turnstileSiteKey || adminUser || !turnstileBoxRef.current) return;
+    if (
+      !turnstileSiteKey ||
+      adminUser ||
+      mustLoginToComment ||
+      !turnstileBoxRef.current
+    ) {
+      return;
+    }
     let cancelled = false;
     const renderWidget = () => {
       if (cancelled || !turnstileBoxRef.current) return;
@@ -395,7 +406,7 @@ export function CommentSection({
         turnstileWidgetIdRef.current = null;
       }
     };
-  }, [turnstileSiteKey, adminUser]);
+  }, [turnstileSiteKey, adminUser, mustLoginToComment]);
 
   function renderProviderLoginButtons(compactStyle = false) {
     const returnTo = currentReturnTo();

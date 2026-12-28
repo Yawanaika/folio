@@ -130,6 +130,15 @@ export function CommentsAdminClient({
         setPendingCount(res.pendingCount);
         setRequireApproval(res.settings.requireApproval);
         setAllowGuestComments(res.settings.allowGuestComments);
+        const visibleIds = new Set(res.items.map((item) => item.id));
+        setSelectedIds((prev) => {
+          if (prev.size === 0) return prev;
+          const next = new Set<number>();
+          for (const id of prev) {
+            if (visibleIds.has(id)) next.add(id);
+          }
+          return next.size === prev.size ? prev : next;
+        });
       }
     } catch (err) {
       if (reqId === refreshReqIdRef.current) {
@@ -448,6 +457,7 @@ export function CommentsAdminClient({
           onChange={(e) => {
             const v = e.target.value as "" | CommentStatus;
             setStatusFilter(v);
+            setSelectedIds(new Set());
             void refresh(v, targetFilter);
           }}
         >
@@ -464,6 +474,7 @@ export function CommentsAdminClient({
           onChange={(e) => {
             const v = e.target.value as "" | CommentTargetType;
             setTargetFilter(v);
+            setSelectedIds(new Set());
             void refresh(statusFilter, v);
           }}
         >
