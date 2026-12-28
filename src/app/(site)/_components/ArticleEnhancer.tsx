@@ -13,6 +13,7 @@ import type { PostHoverPreviewDto } from "@/server/modules/posts/graph";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { maturityText } from "./format";
 import { useProseBlurEnhancer } from "./ProseBlurEnhancer";
+import { useVisitorAuth } from "./VisitorAuthContext";
 
 const previewCache = new Map<string, PostHoverPreviewDto | null>();
 
@@ -54,8 +55,14 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
   const [focusMode, setFocusMode] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
   const [wikiPopover, setWikiPopover] = useState<WikiPopoverState | null>(null);
+  const { isSignedIn } = useVisitorAuth();
 
   useProseBlurEnhancer(containerId);
+
+  // Invalidate hover-preview cache whenever visitor auth state changes
+  useEffect(() => {
+    previewCache.clear();
+  }, [isSignedIn]);
 
   // Sync reading focus mode attribute on <html> and always clear on unmount
   useEffect(() => {
@@ -402,6 +409,8 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
       setWikiPopover({ preview, left, top });
     };
 
+    let previewController: AbortController | null = null;
+
     const onEnter = (event: Event) => {
       const resolved = resolveAnchorSlug(event.target);
       if (!resolved) return;
@@ -421,9 +430,15 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
           }
           return;
         }
-        void fetch(`/api/posts/preview/${encodeURIComponent(slug)}`)
+        previewController?.abort();
+        const controller = new AbortController();
+        previewController = controller;
+        void fetch(`/api/posts/preview/${encodeURIComponent(slug)}`, {
+          signal: controller.signal,
+        })
           .then((res) => (res.ok ? (res.json() as Promise<PostHoverPreviewDto>) : null))
           .then((data) => {
+            if (controller.signal.aborted) return;
             previewCache.set(slug, data);
             if (data && activeSlug === slug) {
               showPopoverFor(anchor, data);
@@ -441,6 +456,8 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
         hoverTimer = null;
       }
       activeSlug = "";
+      previewController?.abort();
+      previewController = null;
       if (hideTimer) window.clearTimeout(hideTimer);
       hideTimer = window.setTimeout(() => {
         hideTimer = null;
@@ -453,6 +470,9 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
     articleEl.addEventListener("focusin", onEnter);
     articleEl.addEventListener("focusout", onLeave);
     cleanups.push(() => {
+      activeSlug = "";
+      previewController?.abort();
+      previewController = null;
       if (hoverTimer) window.clearTimeout(hoverTimer);
       if (hideTimer) window.clearTimeout(hideTimer);
       articleEl.removeEventListener("mouseover", onEnter);

@@ -175,6 +175,7 @@ export function ArticleReader({
 
           {post.cover ? (
             <ProtectedImage
+              key={post.id}
               src={post.cover}
               alt={post.title}
               className="article-cover"
@@ -311,7 +312,7 @@ export function ArticleReader({
               </nav>
             ) : null}
 
-            <NewsletterSubscribeBox compact />
+            <NewsletterSubscribeBox key={post.id} compact />
 
             <CommentSection
               key={post.id}

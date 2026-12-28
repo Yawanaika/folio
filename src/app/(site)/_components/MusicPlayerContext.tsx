@@ -161,7 +161,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
           const audio = audioRef.current;
           const activeSong = songs[currentIndex] ?? songs[0];
           if (activeSong) {
-            if (audio.src !== activeSong.src) {
+            if (audio.getAttribute("src") !== activeSong.src) {
               audio.src = activeSong.src;
             }
             setActivated(true);
@@ -503,6 +503,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
               playlists.length > 1 ? activePlaylist?.title : undefined
             }
             playing={playing}
+            errorMessage={audioError}
             onTogglePlay={togglePlay}
             onNext={next}
             onClose={stopAndHide}

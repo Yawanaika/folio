@@ -64,6 +64,7 @@ export const FloatingMiniPlayer = memo(function FloatingMiniPlayer({
   song,
   playlistTitle,
   playing,
+  errorMessage = null,
   progressPct = 0,
   progressBar,
   onTogglePlay,
@@ -73,6 +74,7 @@ export const FloatingMiniPlayer = memo(function FloatingMiniPlayer({
   song: PlayableSong;
   playlistTitle?: string;
   playing: boolean;
+  errorMessage?: string | null;
   progressPct?: number;
   progressBar?: ReactNode;
   onTogglePlay: () => void;
@@ -296,14 +298,19 @@ export const FloatingMiniPlayer = memo(function FloatingMiniPlayer({
               </span>
             ) : null}
           </span>
-          <span className="mini-player-artist">
-            {[
-              song.artist,
-              playlistTitle,
-              song.isTrial ? `试听 ${song.trialSeconds ?? 30}s` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+          <span
+            className="mini-player-artist"
+            role={errorMessage ? "alert" : undefined}
+            style={errorMessage ? { color: "var(--vermilion)" } : undefined}
+          >
+            {errorMessage ||
+              [
+                song.artist,
+                playlistTitle,
+                song.isTrial ? `试听 ${song.trialSeconds ?? 30}s` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
           </span>
         </Link>
 
@@ -360,6 +367,30 @@ export const FloatingMiniPlayer = memo(function FloatingMiniPlayer({
               <line x1="19" y1="5" x2="19" y2="19" />
             </svg>
           </button>
+          {pos ? (
+            <button
+              type="button"
+              className="mini-ctrl-btn"
+              onClick={onResetPosition}
+              aria-label="重置播放器位置到右下角"
+              title="重置播放器位置"
+            >
+              <svg
+                width={12}
+                height={12}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.85}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="1 4 1 10 7 10" />
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+              </svg>
+            </button>
+          ) : null}
           <button
             type="button"
             className="mini-ctrl-btn"

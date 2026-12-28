@@ -4,7 +4,11 @@ import { notFound } from "next/navigation";
 import { getPostsService } from "@/server/modules/posts";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
-import { formatEditorialDate, postHref } from "../../_components/format";
+import {
+  buildPagedHref,
+  formatEditorialDate,
+  postHref,
+} from "../../_components/format";
 
 export const dynamic = "force-dynamic";
 
@@ -31,18 +35,23 @@ export async function generateMetadata({
 
 export default async function TagDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ page?: string }>;
 }) {
   const { slug } = await params;
+  const sp = await searchParams;
+  const page = Math.max(1, Number(sp.page) || 1);
   const tag = getTaxonomyService().getTagBySlug(slug);
   if (!tag) notFound();
 
   const result = getPostsService().listPublic({
     tag: tag.slug,
-    page: 1,
-    size: 50,
+    page,
+    size: 20,
   });
+  const basePath = `/tags/${encodeURIComponent(tag.slug)}`;
 
   return (
     <div className="sheet-enter">
@@ -61,28 +70,50 @@ export default async function TagDetailPage({
       {result.items.length === 0 ? (
         <div className="empty-sheet">该标签下暂无公开内容。</div>
       ) : (
-        <ul className="entry-list">
-          {result.items.map((item) => (
-            <li key={item.id} className="entry-item">
-              <div>
-                <h2 className="entry-title">
-                  <Link href={postHref(item.kind, item.slug)}>
-                    {item.title}
+        <>
+          <ul className="entry-list">
+            {result.items.map((item) => (
+              <li key={item.id} className="entry-item">
+                <div>
+                  <h2 className="entry-title">
+                    <Link href={postHref(item.kind, item.slug)}>
+                      {item.title}
+                    </Link>
+                  </h2>
+                  {item.summary ? (
+                    <p className="entry-summary">{item.summary}</p>
+                  ) : null}
+                </div>
+                <time
+                  className="entry-date"
+                  dateTime={item.publishedAt ?? item.createdAt}
+                >
+                  {formatEditorialDate(item.publishedAt ?? item.createdAt)}
+                </time>
+              </li>
+            ))}
+          </ul>
+
+          {result.totalPages > 1 ? (
+            <nav className="pagination-bar" aria-label="标签分页">
+              <span>
+                第 {result.page} / {result.totalPages} 页
+              </span>
+              <div className="pagination-links">
+                {result.page > 1 ? (
+                  <Link href={buildPagedHref(basePath, result.page - 1)}>
+                    ← 上一页
                   </Link>
-                </h2>
-                {item.summary ? (
-                  <p className="entry-summary">{item.summary}</p>
+                ) : null}
+                {result.page < result.totalPages ? (
+                  <Link href={buildPagedHref(basePath, result.page + 1)}>
+                    下一页 →
+                  </Link>
                 ) : null}
               </div>
-              <time
-                className="entry-date"
-                dateTime={item.publishedAt ?? item.createdAt}
-              >
-                {formatEditorialDate(item.publishedAt ?? item.createdAt)}
-              </time>
-            </li>
-          ))}
-        </ul>
+            </nav>
+          ) : null}
+        </>
       )}
     </div>
   );

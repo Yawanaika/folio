@@ -40,13 +40,15 @@ const KIND_LABELS: Record<string, string> = {
 
 export function SearchClient({
   initialQuery,
+  initialKind = "",
   initialResult = null,
 }: {
   initialQuery: string;
+  initialKind?: SearchFilterKind;
   initialResult?: SearchResult | null;
 }) {
   const [query, setQuery] = useState(initialQuery);
-  const [kind, setKind] = useState<SearchFilterKind>("");
+  const [kind, setKind] = useState<SearchFilterKind>(initialKind);
   const [result, setResult] = useState<SearchResult | null>(initialResult);
   const [loading, setLoading] = useState(
     () => Boolean(initialQuery.trim()) && !initialResult,
@@ -143,13 +145,28 @@ export function SearchClient({
     };
   }, [initialQuery, initialResult]);
 
+  function syncSearchUrl(term: string, filterKind: SearchFilterKind) {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams();
+    const cleaned = term.trim();
+    if (cleaned) params.set("q", cleaned);
+    if (filterKind) params.set("kind", filterKind);
+    const qs = params.toString();
+    const nextUrl = qs ? `/search?${qs}` : "/search";
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }
+
   function onSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    syncSearchUrl(query, kind);
     void runSearch(query, kind);
   }
 
   function onSwitchKind(nextKind: SearchFilterKind) {
     setKind(nextKind);
+    syncSearchUrl(query, nextKind);
     if (query.trim()) {
       void runSearch(query, nextKind);
     }

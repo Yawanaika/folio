@@ -13,15 +13,45 @@ export async function generateMetadata(): Promise<Metadata> {
   });
 }
 
+const VALID_SEARCH_KINDS = new Set([
+  "article",
+  "bookmark",
+  "memo",
+  "project",
+  "anime",
+  "album",
+  "game",
+] as const);
+
+type InitialSearchKind =
+  | ""
+  | "article"
+  | "bookmark"
+  | "memo"
+  | "project"
+  | "anime"
+  | "album"
+  | "game";
+
 export default async function SearchPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{ q?: string; kind?: string }>;
 }) {
   const sp = await searchParams;
   const initialQuery = (sp.q ?? "").trim().slice(0, 120);
+  const rawKind = (sp.kind ?? "").trim();
+  const initialKind: InitialSearchKind = VALID_SEARCH_KINDS.has(
+    rawKind as Exclude<InitialSearchKind, "">,
+  )
+    ? (rawKind as InitialSearchKind)
+    : "";
   const initialResult = initialQuery
-    ? getSearchService().search({ q: initialQuery, limit: 30 })
+    ? getSearchService().search({
+        q: initialQuery,
+        ...(initialKind ? { kind: initialKind } : {}),
+        limit: 30,
+      })
     : null;
 
   return (
@@ -34,12 +64,13 @@ export default async function SearchPage({
         </div>
         <h1 className="page-title">搜索</h1>
         <p className="page-desc">
-          全文索引覆盖所有已公开的文章与书签收藏，支持中英文子串匹配。
+          全文检索覆盖已公开的文章、笔记、碎碎念、书签、项目、动漫、相册与游戏档案，支持中英文子串匹配。
         </p>
       </header>
       <SearchClient
-        key={initialQuery}
+        key={`${initialQuery}:${initialKind}`}
         initialQuery={initialQuery}
+        initialKind={initialKind}
         initialResult={initialResult}
       />
     </div>
