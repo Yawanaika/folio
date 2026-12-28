@@ -435,8 +435,46 @@ describe("Garden, reading, community, redirects, and analytics extensions", () =
         sentPayloads[1]!.text,
       );
       expect(unsubMatch?.[1]).toBeTruthy();
+
+      // Standalone page broadcast uses /<slug> rather than /posts/<slug>
+      const pubPage = posts.create({
+        kind: "page",
+        maturity: null,
+        title: "更新日志",
+        slug: "changelog",
+        summary: "站点日志",
+        content: "日志正文",
+        cover: "",
+        tags: [],
+        status: "published",
+        visibility: "public",
+        accessPassword: "",
+        accessHint: "",
+        isPinned: false,
+      });
+      await newsletter.broadcastPost(
+        { postId: pubPage.id, customSubject: "", introNote: "" },
+        mockFetch,
+      );
+      expect(sentPayloads[2]!.text).toContain("/changelog");
+      expect(sentPayloads[2]!.text).not.toContain("/posts/changelog");
+
       expect(newsletter.unsubscribe(unsubMatch![1]!).ok).toBe(true);
       expect(newsletter.getAdminOverview().stats.active).toBe(0);
+
+      // Stats count all subscribers in SQL rather than truncating at the 200-row list limit
+      const insertSub = sqlite.prepare(
+        `INSERT INTO "newsletter_subscriber" ("email","status","confirm_token_hash","unsubscribe_token","created_at","updated_at")
+         VALUES (?, 'active', '', ?, ?, ?)`,
+      );
+      const nowMs = Date.now();
+      for (let i = 0; i < 205; i++) {
+        insertSub.run(`sub${i}@example.com`, `tok-${i}`, nowMs, nowMs);
+      }
+      const overview = newsletter.getAdminOverview();
+      expect(overview.subscribers).toHaveLength(200);
+      expect(overview.stats.active).toBe(205);
+      expect(overview.stats.unsubscribed).toBe(1);
     } finally {
       sqlite.close();
     }

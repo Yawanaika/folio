@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
-import { desc, eq } from "drizzle-orm";
+import { count, desc, eq } from "drizzle-orm";
 import { invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import {
@@ -195,21 +195,30 @@ export function createNewsletterService(db: AppDatabase) {
     },
 
     getAdminOverview(): NewsletterAdminOverview {
+      const statusCounts = db
+        .select({
+          status: newsletterSubscriber.status,
+          total: count(),
+        })
+        .from(newsletterSubscriber)
+        .groupBy(newsletterSubscriber.status)
+        .all();
+
+      let active = 0;
+      let pending = 0;
+      let unsubscribed = 0;
+      for (const row of statusCounts) {
+        if (row.status === "active") active = row.total;
+        else if (row.status === "pending") pending = row.total;
+        else unsubscribed += row.total;
+      }
+
       const subscribers = db
         .select()
         .from(newsletterSubscriber)
         .orderBy(desc(newsletterSubscriber.createdAt))
         .limit(200)
         .all();
-
-      let active = 0;
-      let pending = 0;
-      let unsubscribed = 0;
-      for (const s of subscribers) {
-        if (s.status === "active") active += 1;
-        else if (s.status === "pending") pending += 1;
-        else unsubscribed += 1;
-      }
 
       const broadcasts = db
         .select()
@@ -288,7 +297,9 @@ export function createNewsletterService(db: AppDatabase) {
       const postPath =
         targetPost.kind === "note"
           ? `/notes/${targetPost.slug}`
-          : `/posts/${targetPost.slug}`;
+          : targetPost.kind === "page"
+            ? `/${targetPost.slug}`
+            : `/posts/${targetPost.slug}`;
       const articleUrl = `${siteUrl}${postPath}`;
       const subject =
         input.customSubject.trim() || `[${siteTitle}] 新文发布：${targetPost.title}`;
