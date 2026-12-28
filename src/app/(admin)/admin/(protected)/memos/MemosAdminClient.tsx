@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Film,
+  FolderOpen,
   ImagePlus,
   Pencil,
   Pin,
@@ -26,6 +27,7 @@ import {
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
 import { AdminModalDialog } from "../../_components/AdminModalDialog";
+import { AdminMediaPickerDialog } from "../../_components/AdminMediaPickerDialog";
 
 const MEMO_PAGE_SIZE = 20;
 
@@ -68,6 +70,9 @@ export function MemosAdminClient({
   const [editAccessHint, setEditAccessHint] = useState("");
   const [editSaving, setEditSaving] = useState(false);
   const [editUploading, setEditUploading] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<"create" | "edit" | null>(
+    null,
+  );
 
   const items = data.items;
 
@@ -402,6 +407,15 @@ export function MemosAdminClient({
                 <ImagePlus size={14} />
                 <span>{uploading ? "上传中…" : "上传图片/视频"}</span>
               </button>
+              <button
+                type="button"
+                className="admin-btn"
+                disabled={images.length >= 9}
+                onClick={() => setPickerTarget("create")}
+              >
+                <FolderOpen size={14} />
+                <span>媒体库</span>
+              </button>
               <input
                 ref={imgInputRef}
                 type="file"
@@ -721,6 +735,15 @@ export function MemosAdminClient({
                 <ImagePlus size={14} />
                 <span>{editUploading ? "上传中…" : "上传附件"}</span>
               </button>
+              <button
+                type="button"
+                className="admin-btn"
+                disabled={editImages.length >= 9}
+                onClick={() => setPickerTarget("edit")}
+              >
+                <FolderOpen size={14} />
+                <span>媒体库</span>
+              </button>
               <input
                 ref={editImgInputRef}
                 type="file"
@@ -810,6 +833,24 @@ export function MemosAdminClient({
           </div>
         </form>
       </AdminModalDialog>
+
+      <AdminMediaPickerDialog
+        open={pickerTarget !== null}
+        onClose={() => setPickerTarget(null)}
+        mediaType="all"
+        title="从媒体库选择附件"
+        onSelect={(_item, resolvedUrl) => {
+          if (pickerTarget === "create") {
+            setImages((prev) =>
+              prev.length >= 9 ? prev : [...prev, resolvedUrl],
+            );
+          } else if (pickerTarget === "edit") {
+            setEditImages((prev) =>
+              prev.length >= 9 ? prev : [...prev, resolvedUrl],
+            );
+          }
+        }}
+      />
     </div>
   );
 }

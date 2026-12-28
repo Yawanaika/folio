@@ -35,6 +35,7 @@ import {
   postLink,
   postRevision,
   postTag,
+  redirectRule,
   series,
   tag,
   type PostKind,
@@ -1267,6 +1268,7 @@ export function createPostsService(db: AppDatabase) {
       const now = new Date();
 
       try {
+        let redirectTouched = false;
         db.transaction((tx) => {
           const existing = tx.select().from(post).where(eq(post.id, id)).get();
           if (!existing) throw errors.notFound("文章不存在");
@@ -1414,6 +1416,63 @@ export function createPostsService(db: AppDatabase) {
             }
           }
 
+          // Auto-create 301 redirect when a previously published post/note/page changes URL
+          if (
+            existing.status === "published" &&
+            (updated.slug !== existing.slug || updated.kind !== existing.kind)
+          ) {
+            const toPublicPath = (k: PostKind, s: string) =>
+              k === "note" ? `/notes/${s}` : k === "page" ? `/${s}` : `/posts/${s}`;
+            const oldPath = toPublicPath(existing.kind, existing.slug).toLowerCase();
+            const newPath = toPublicPath(updated.kind, updated.slug);
+            const newPathLower = newPath.toLowerCase();
+            const reservedPrefixes = ["/admin", "/api", "/_next", "/m/"];
+            const isReserved = reservedPrefixes.some(
+              (p) =>
+                oldPath === p ||
+                oldPath.startsWith(`${p}/`) ||
+                (p.endsWith("/") && oldPath.startsWith(p)),
+            );
+
+            if (oldPath !== newPathLower && !isReserved) {
+              tx.delete(redirectRule)
+                .where(eq(redirectRule.sourcePath, newPathLower))
+                .run();
+
+              const existingRule = tx
+                .select({ id: redirectRule.id })
+                .from(redirectRule)
+                .where(eq(redirectRule.sourcePath, oldPath))
+                .get();
+              if (existingRule) {
+                tx.update(redirectRule)
+                  .set({
+                    targetUrl: newPath,
+                    statusCode: 301,
+                    isEnabled: true,
+                    note: `文章改名自动重定向（#${id}）`,
+                    updatedAt: now,
+                  })
+                  .where(eq(redirectRule.id, existingRule.id))
+                  .run();
+              } else {
+                tx.insert(redirectRule)
+                  .values({
+                    sourcePath: oldPath,
+                    targetUrl: newPath,
+                    statusCode: 301,
+                    isEnabled: true,
+                    note: `文章改名自动重定向（#${id}）`,
+                    hitCount: 0,
+                    createdAt: now,
+                    updatedAt: now,
+                  })
+                  .run();
+              }
+              redirectTouched = true;
+            }
+          }
+
           recalculateCategoryCounts(tx, [existing.categoryId, updated.categoryId]);
           recalculateTagCounts(tx, [...previousTagIds, ...nextTagIds]);
 
@@ -1450,7 +1509,12 @@ export function createPostsService(db: AppDatabase) {
           }
         }, { behavior: "immediate" });
 
-        invalidateDbCache(db, ["posts", "taxonomy", "series"]);
+        invalidateDbCache(
+          db,
+          redirectTouched
+            ? ["posts", "taxonomy", "series", "redirects"]
+            : ["posts", "taxonomy", "series"],
+        );
         return this.getAdminById(id);
       } catch (error) {
         if (isSqliteUniqueError(error)) {

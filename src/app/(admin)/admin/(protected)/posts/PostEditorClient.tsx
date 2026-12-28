@@ -9,6 +9,7 @@ import {
   useState,
   type ClipboardEvent,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import {
@@ -16,11 +17,15 @@ import {
   Columns2,
   Eye,
   Film,
+  FolderOpen,
   History,
   ImagePlus,
   Link2,
+  MessageSquareQuote,
   PenLine,
   Save,
+  StickyNote,
+  Table2,
 } from "lucide-react";
 import {
   adminApi,
@@ -43,11 +48,14 @@ import type {
 import type { SeriesDto } from "@/server/modules/series/contracts";
 import type { MediaDto } from "@/server/modules/media";
 import type {
+  PaginatedPostsDto,
   PostDetailDto,
   PostDraftDto,
   PostSnapshot,
+  PostSummaryDto,
 } from "@/server/modules/posts";
 import type { CategoryDto } from "@/server/modules/taxonomy";
+import { AdminMediaPickerDialog } from "../../_components/AdminMediaPickerDialog";
 import {
   AdminNoticeBanner,
   type AdminNotice,
@@ -158,6 +166,158 @@ export function PostEditorClient({
   const lastCleanSnapshotRef = useRef<string | null>(null);
 
   const [revisionsOpen, setRevisionsOpen] = useState(false);
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
+
+  // [[ Wikilink autocomplete state
+  const [wikiSuggest, setWikiSuggest] = useState<{
+    startOffset: number;
+    endOffset: number;
+    query: string;
+    items: PostSummaryDto[];
+    activeIndex: number;
+    loading: boolean;
+  } | null>(null);
+  const wikiReqIdRef = useRef(0);
+
+  function detectWikilinkTrigger(text: string, cursor: number) {
+    const before = text.slice(0, cursor);
+    const openIdx = before.lastIndexOf("[[");
+    if (openIdx < 0) {
+      setWikiSuggest(null);
+      return;
+    }
+    const fragment = before.slice(openIdx + 2);
+    if (
+      fragment.includes("]") ||
+      fragment.includes("\n") ||
+      fragment.includes("|") ||
+      fragment.length > 60
+    ) {
+      setWikiSuggest(null);
+      return;
+    }
+    const reqId = ++wikiReqIdRef.current;
+    setWikiSuggest((prev) => ({
+      startOffset: openIdx,
+      endOffset: cursor,
+      query: fragment,
+      items: prev?.items ?? [],
+      activeIndex: 0,
+      loading: true,
+    }));
+
+    const params = new URLSearchParams({ size: "8", page: "1" });
+    if (fragment.trim()) params.set("q", fragment.trim());
+    void adminApi
+      .get<PaginatedPostsDto>(`/api/admin/posts?${params.toString()}`)
+      .then((res) => {
+        if (reqId !== wikiReqIdRef.current) return;
+        const filtered = res.items.filter(
+          (item) => item.id !== initialPost?.id,
+        );
+        setWikiSuggest((prev) =>
+          prev
+            ? {
+                ...prev,
+                items: filtered,
+                activeIndex: 0,
+                loading: false,
+              }
+            : null,
+        );
+      })
+      .catch(() => {
+        if (reqId !== wikiReqIdRef.current) return;
+        setWikiSuggest((prev) => (prev ? { ...prev, loading: false } : null));
+      });
+  }
+
+  function applyWikilinkSuggestion(item: PostSummaryDto) {
+    if (!wikiSuggest) return;
+    const { startOffset, endOffset } = wikiSuggest;
+    const inserted = `[[${item.slug}|${item.title}]]`;
+    const next =
+      content.slice(0, startOffset) + inserted + content.slice(endOffset);
+    setContent(next);
+    setWikiSuggest(null);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        const pos = startOffset + inserted.length;
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  function onTextareaKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (!wikiSuggest) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setWikiSuggest(null);
+      return;
+    }
+    if (wikiSuggest.items.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setWikiSuggest((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeIndex: (prev.activeIndex + 1) % prev.items.length,
+            }
+          : null,
+      );
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setWikiSuggest((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeIndex:
+                (prev.activeIndex - 1 + prev.items.length) % prev.items.length,
+            }
+          : null,
+      );
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      const picked = wikiSuggest.items[wikiSuggest.activeIndex];
+      if (picked) {
+        e.preventDefault();
+        applyWikilinkSuggestion(picked);
+      }
+    }
+  }
+
+  function insertCallout() {
+    insertAtCursor("\n> [!NOTE] 提示标题\n> 在此输入提示框正文内容。\n");
+  }
+
+  function insertTufteSidenote() {
+    const existingNums = [...content.matchAll(/\[\^n(\d+)\]/g)].map((m) =>
+      Number.parseInt(m[1]!, 10),
+    );
+    const nextNum =
+      existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1;
+    const tag = `[^n${nextNum}]`;
+    const el = textareaRef.current;
+    const start = el ? el.selectionStart : content.length;
+    const end = el ? el.selectionEnd : content.length;
+    const next = `${content.slice(0, start)}${tag}${content.slice(end).trimEnd()}\n\n${tag}: 在此补充 Tufte 边注说明。`;
+    setContent(next);
+    requestAnimationFrame(() => {
+      if (el) {
+        el.focus();
+        const pos = start + tag.length;
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  function insertMarkdownTable() {
+    insertAtCursor(
+      "\n| 列一 | 列二 | 列三 |\n| :--- | :---: | ---: |\n| 内容 A | 内容 B | 100 |\n| 内容 C | 内容 D | 200 |\n",
+    );
+  }
 
   const parsedTags = useCallback(
     () =>
@@ -850,6 +1010,46 @@ export function PostEditorClient({
           }}
         />
 
+        <button
+          type="button"
+          className="admin-btn admin-btn-sm"
+          onClick={() => setMediaPickerOpen(true)}
+          title="从媒体库插入图片或视频"
+        >
+          <FolderOpen size={13} />
+          <span>媒体库</span>
+        </button>
+
+        <button
+          type="button"
+          className="admin-btn admin-btn-sm"
+          onClick={insertCallout}
+          title="插入 Callout 提示框"
+        >
+          <MessageSquareQuote size={13} />
+          <span>提示框</span>
+        </button>
+
+        <button
+          type="button"
+          className="admin-btn admin-btn-sm"
+          onClick={insertTufteSidenote}
+          title="插入 Tufte 边注（GFM 脚注）"
+        >
+          <StickyNote size={13} />
+          <span>边注</span>
+        </button>
+
+        <button
+          type="button"
+          className="admin-btn admin-btn-sm"
+          onClick={insertMarkdownTable}
+          title="插入 Markdown 表格"
+        >
+          <Table2 size={13} />
+          <span>表格</span>
+        </button>
+
         <span className="admin-help admin-num" style={{ marginLeft: "auto" }}>
           {metrics.wordCount.toLocaleString("zh-CN")} 字 · 约 {metrics.readingTime} 分钟
         </span>
@@ -860,14 +1060,61 @@ export function PostEditorClient({
           <div className="admin-editor-pane">
             <div className="admin-editor-bar">
               <span>Markdown 正文</span>
-              <span className="admin-help">支持直接粘贴 / 拖拽图片或视频</span>
+              <span className="admin-help">输入 <code>[[</code> 触发双链补全 · 支持拖拽媒体</span>
             </div>
+            {wikiSuggest ? (
+              <div
+                className="admin-wikilink-popover"
+                role="listbox"
+                aria-label="双链候选文章"
+              >
+                <div className="admin-wikilink-head">
+                  <span>
+                    插入双链 <code>[[{wikiSuggest.query}…]]</code>
+                  </span>
+                  <span className="admin-help">↑↓ 选择 · Enter 插入 · Esc 关闭</span>
+                </div>
+                {wikiSuggest.loading && wikiSuggest.items.length === 0 ? (
+                  <div className="admin-help" style={{ padding: "8px 10px" }}>
+                    检索中…
+                  </div>
+                ) : wikiSuggest.items.length === 0 ? (
+                  <div className="admin-help" style={{ padding: "8px 10px" }}>
+                    无匹配内容，继续输入自定义 slug 可创建待写双链。
+                  </div>
+                ) : (
+                  wikiSuggest.items.map((item, idx) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === wikiSuggest.activeIndex}
+                      className={`admin-wikilink-option${idx === wikiSuggest.activeIndex ? " is-active" : ""}`}
+                      onMouseDown={(ev) => {
+                        ev.preventDefault();
+                        applyWikilinkSuggestion(item);
+                      }}
+                    >
+                      <span className="admin-wikilink-title">{item.title}</span>
+                      <span className="admin-mono admin-wikilink-slug">
+                        {item.kind === "note" ? "笔记" : item.kind === "page" ? "页面" : "文章"} · {item.slug}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
             <textarea
               ref={textareaRef}
               className="admin-md-textarea"
-              placeholder="在此撰写 Markdown，使用 [[target-slug]] 建立数字花园双链…"
+              placeholder="在此撰写 Markdown，输入 [[ 触发数字花园双链补全…"
               value={content}
-              onChange={(e) => setContent(e.target.value)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setContent(nextVal);
+                detectWikilinkTrigger(nextVal, e.target.selectionStart);
+              }}
+              onKeyDown={onTextareaKeyDown}
               onPaste={onPaste}
               onDrop={onDrop}
             />
@@ -914,12 +1161,26 @@ export function PostEditorClient({
       {mode === "edit" && initialPost ? (
         <PostRevisionsDrawer
           postId={initialPost.id}
+          currentTitle={title}
+          currentContent={content}
           open={revisionsOpen}
           onClose={() => setRevisionsOpen(false)}
           onRestored={handleRevisionRestored}
           onError={handleRevisionError}
         />
       ) : null}
+
+      <AdminMediaPickerDialog
+        open={mediaPickerOpen}
+        onClose={() => setMediaPickerOpen(false)}
+        mediaType="all"
+        title="从媒体库插入正文"
+        onSelect={(item, resolvedUrl) => {
+          const alt =
+            item.remotePath.split("/").pop()?.replace(/\.[^.]+$/, "") || "media";
+          insertAtCursor(buildMediaMarkdown(resolvedUrl, alt, item.mime));
+        }}
+      />
     </div>
   );
 }

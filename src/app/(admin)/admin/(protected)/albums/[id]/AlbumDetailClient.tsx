@@ -15,6 +15,7 @@ import {
   ChevronRight,
   ExternalLink,
   Film,
+  FolderOpen,
   ImagePlus,
   Pencil,
   Plus,
@@ -29,11 +30,13 @@ import {
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 import { isVideoMedia, MEDIA_ACCEPT_ATTR } from "@/lib/media-type";
 import type { AlbumDto, PhotoDto } from "@/server/modules/albums/contracts";
+import type { MediaDto } from "@/server/modules/media/contracts";
 import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../../_components/AdminNoticeBanner";
 import { AdminModalDialog } from "../../../_components/AdminModalDialog";
+import { AdminMediaPickerDialog } from "../../../_components/AdminMediaPickerDialog";
 
 const PHOTO_MIN_ZOOM = 0.5;
 const PHOTO_MAX_ZOOM = 4;
@@ -474,6 +477,29 @@ export function AlbumDetailClient({
   const [editPhotoTakenAt, setEditPhotoTakenAt] = useState("");
   const [editPhotoSort, setEditPhotoSort] = useState("0");
   const [savingPhoto, setSavingPhoto] = useState(false);
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
+
+  async function onPickFromLibrary(item: MediaDto, resolvedUrl: string) {
+    setNotice(null);
+    try {
+      await adminApi.post(`/api/admin/albums/${album.id}/photos`, {
+        url: resolvedUrl,
+        remotePath: item.remotePath,
+        width: item.width,
+        height: item.height,
+        sizeBytes: item.sizeBytes,
+        mime: item.mime,
+        title: item.remotePath.split("/").pop()?.replace(/\.[^.]+$/, "") || "",
+      });
+      await refresh();
+      setNotice({ type: "ok", text: "已从媒体库加入本相册" });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "从媒体库添加照片失败"),
+      });
+    }
+  }
 
   const previewablePhotos = photos.filter((item) => !isVideoMedia(item));
   const previewIndex =
@@ -677,14 +703,24 @@ export function AlbumDetailClient({
             {album.description || `共 ${photos.length} 张作品`}
           </p>
         </div>
-        <button
-          type="button"
-          className="admin-btn admin-btn-sm"
-          onClick={openAlbumEdit}
-        >
-          <Pencil size={13} />
-          <span>编辑相册信息</span>
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="admin-btn admin-btn-sm"
+            onClick={() => setMediaPickerOpen(true)}
+          >
+            <FolderOpen size={13} />
+            <span>从媒体库添加</span>
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn-sm"
+            onClick={openAlbumEdit}
+          >
+            <Pencil size={13} />
+            <span>编辑相册信息</span>
+          </button>
+        </div>
       </header>
 
       <AdminNoticeBanner notice={notice} />
@@ -1083,6 +1119,16 @@ export function AlbumDetailClient({
           </div>
         </form>
       </AdminModalDialog>
+
+      <AdminMediaPickerDialog
+        open={mediaPickerOpen}
+        onClose={() => setMediaPickerOpen(false)}
+        mediaType="all"
+        title="从媒体库添加到相册"
+        onSelect={(item, resolvedUrl) => {
+          void onPickFromLibrary(item, resolvedUrl);
+        }}
+      />
     </div>
   );
 }

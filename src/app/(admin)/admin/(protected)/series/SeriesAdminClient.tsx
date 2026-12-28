@@ -2,14 +2,27 @@
 
 import Link from "next/link";
 import { useState, type SubmitEvent } from "react";
-import { BookOpen, Plus, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  GripVertical,
+  ListOrdered,
+  Plus,
+  Save,
+  Trash2,
+} from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
-import type { SeriesDto } from "@/server/modules/series/contracts";
+import type {
+  SeriesAdminChapterDto,
+  SeriesDto,
+} from "@/server/modules/series/contracts";
 import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
 import { AdminImageField } from "../../_components/AdminImageField";
+import { AdminModalDialog } from "../../_components/AdminModalDialog";
 
 export function SeriesAdminClient({
   initialItems,
@@ -26,6 +39,72 @@ export function SeriesAdminClient({
   const [isVisible, setIsVisible] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
+
+  // Series chapter ordering workbench modal
+  const [orderingSeries, setOrderingSeries] = useState<SeriesDto | null>(null);
+  const [chapters, setChapters] = useState<SeriesAdminChapterDto[]>([]);
+  const [chaptersLoading, setChaptersLoading] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+
+  async function openChapterWorkbench(item: SeriesDto) {
+    setOrderingSeries(item);
+    setChapters([]);
+    setChaptersLoading(true);
+    setNotice(null);
+    try {
+      const res = await adminApi.get<{
+        seriesId: number;
+        items: SeriesAdminChapterDto[];
+      }>(`/api/admin/series/${item.id}/posts`);
+      setChapters(res.items);
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "加载专栏章节失败"),
+      });
+    } finally {
+      setChaptersLoading(false);
+    }
+  }
+
+  function moveChapter(fromIdx: number, toIdx: number) {
+    if (toIdx < 0 || toIdx >= chapters.length || fromIdx === toIdx) return;
+    setChapters((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      if (moved) next.splice(toIdx, 0, moved);
+      return next;
+    });
+  }
+
+  async function saveChapterOrder() {
+    if (!orderingSeries || savingOrder) return;
+    setSavingOrder(true);
+    setNotice(null);
+    try {
+      const res = await adminApi.put<{
+        seriesId: number;
+        items: SeriesAdminChapterDto[];
+      }>(`/api/admin/series/${orderingSeries.id}/posts`, {
+        orderedPostIds: chapters.map((c) => c.id),
+      });
+      setChapters(res.items);
+      setOrderingSeries(null);
+      await reload();
+      setNotice({
+        type: "ok",
+        text: `已保存专栏「${orderingSeries.title}」的章节顺序（共 ${res.items.length} 篇）`,
+      });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "保存章节顺序失败"),
+      });
+    } finally {
+      setSavingOrder(false);
+    }
+  }
 
   function resetForm() {
     setEditingId(null);
@@ -227,6 +306,15 @@ export function SeriesAdminClient({
                           <button
                             type="button"
                             className="admin-btn admin-btn-sm"
+                            onClick={() => void openChapterWorkbench(item)}
+                            title="调整该专栏下的文章章节顺序"
+                          >
+                            <ListOrdered size={13} />
+                            <span>排章节</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm"
                             onClick={() => startEdit(item)}
                           >
                             编辑
@@ -250,6 +338,105 @@ export function SeriesAdminClient({
           )}
         </section>
       </div>
+
+      <AdminModalDialog
+        open={orderingSeries !== null}
+        title={orderingSeries ? `章节排序：${orderingSeries.title}` : "章节排序"}
+        subtitle="支持拖拽条目或点击上下箭头调整阅读顺序，保存后立即写入各篇 seriesOrder"
+        size="lg"
+        onClose={() => setOrderingSeries(null)}
+      >
+        {chaptersLoading ? (
+          <div className="admin-empty">正在加载专栏章节…</div>
+        ) : chapters.length === 0 ? (
+          <div className="admin-empty">
+            该专栏下暂无关联文章或笔记，请在文章编辑页选择此专栏。
+          </div>
+        ) : (
+          <>
+            <ol className="admin-series-order-list">
+              {chapters.map((ch, idx) => (
+                <li
+                  key={ch.id}
+                  draggable
+                  onDragStart={() => setDragIdx(idx)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    if (dragIdx !== null) moveChapter(dragIdx, idx);
+                    setDragIdx(null);
+                  }}
+                  onDragEnd={() => setDragIdx(null)}
+                  className={`admin-series-order-item${dragIdx === idx ? " is-dragging" : ""}`}
+                >
+                  <span className="admin-series-order-grip" aria-hidden="true">
+                    <GripVertical size={14} />
+                  </span>
+                  <span className="admin-num admin-series-order-num">
+                    {String(idx + 1).padStart(2, "0")}
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <Link
+                      href={`/admin/posts/${ch.id}`}
+                      style={{ fontWeight: 600 }}
+                    >
+                      {ch.title}
+                    </Link>
+                    <div className="admin-help admin-mono">
+                      {ch.kind === "note" ? "笔记" : "文章"} · {ch.slug} ·{" "}
+                      {ch.status === "published" ? "已发布" : ch.status}
+                    </div>
+                  </div>
+                  <div style={{ display: "inline-flex", gap: 4 }}>
+                    <button
+                      type="button"
+                      className="admin-btn admin-btn-sm"
+                      disabled={idx === 0}
+                      aria-label={`上移章节 ${ch.title}`}
+                      onClick={() => moveChapter(idx, idx - 1)}
+                    >
+                      <ArrowUp size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="admin-btn admin-btn-sm"
+                      disabled={idx === chapters.length - 1}
+                      aria-label={`下移章节 ${ch.title}`}
+                      onClick={() => moveChapter(idx, idx + 1)}
+                    >
+                      <ArrowDown size={12} />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ol>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 8,
+                marginTop: 14,
+              }}
+            >
+              <button
+                type="button"
+                className="admin-btn"
+                onClick={() => setOrderingSeries(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="admin-btn admin-btn-primary"
+                disabled={savingOrder}
+                onClick={() => void saveChapterOrder()}
+              >
+                <Save size={13} />
+                <span>{savingOrder ? "保存中…" : "保存章节顺序"}</span>
+              </button>
+            </div>
+          </>
+        )}
+      </AdminModalDialog>
     </div>
   );
 }

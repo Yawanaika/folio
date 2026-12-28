@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PostKind, PostMaturity } from "@/server/db/schema";
+import type { PostKind, PostMaturity, PostStatus } from "@/server/db/schema";
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -32,8 +32,25 @@ export const updateSeriesInput = z
     message: "至少提供一个修改字段",
   });
 
+export const reorderSeriesPostsInput = z.object({
+  orderedPostIds: z
+    .array(z.coerce.number().int().positive())
+    .max(500, "单次最多排序 500 个章节"),
+});
+
 export type CreateSeriesInput = z.infer<typeof createSeriesInput>;
 export type UpdateSeriesInput = z.infer<typeof updateSeriesInput>;
+export type ReorderSeriesPostsInput = z.infer<typeof reorderSeriesPostsInput>;
+
+export interface SeriesAdminChapterDto {
+  id: number;
+  kind: PostKind;
+  status: PostStatus;
+  title: string;
+  slug: string;
+  seriesOrder: number;
+  publishedAt: string | null;
+}
 
 export interface SeriesDto {
   id: number;

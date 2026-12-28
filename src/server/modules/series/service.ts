@@ -12,6 +12,7 @@ import { createPostsService } from "@/server/modules/posts/service";
 import type {
   CreateSeriesInput,
   PostSeriesContextDto,
+  SeriesAdminChapterDto,
   SeriesChapterRef,
   SeriesDetailDto,
   SeriesDto,
@@ -203,6 +204,73 @@ export function createSeriesService(db: AppDatabase) {
       const counts = getPublishedCountsMap();
       const rw = createPublicMediaRewriter(db);
       return rows.map((r) => toDto(r, counts.get(r.id) ?? 0, rw));
+    },
+
+    listAdminChapters(seriesId: number): SeriesAdminChapterDto[] {
+      const existing = db
+        .select({ id: series.id })
+        .from(series)
+        .where(eq(series.id, seriesId))
+        .get();
+      if (!existing) throw errors.notFound("专栏不存在");
+
+      const rows = db
+        .select({
+          id: post.id,
+          kind: post.kind,
+          status: post.status,
+          title: post.title,
+          slug: post.slug,
+          seriesOrder: post.seriesOrder,
+          publishedAt: post.publishedAt,
+        })
+        .from(post)
+        .where(eq(post.seriesId, seriesId))
+        .orderBy(asc(post.seriesOrder), asc(post.publishedAt), asc(post.id))
+        .all();
+
+      return rows.map((r) => ({
+        id: r.id,
+        kind: r.kind,
+        status: r.status,
+        title: r.title,
+        slug: r.slug,
+        seriesOrder: r.seriesOrder,
+        publishedAt: r.publishedAt?.toISOString() ?? null,
+      }));
+    },
+
+    reorderChapters(
+      seriesId: number,
+      orderedPostIds: number[],
+    ): SeriesAdminChapterDto[] {
+      const existing = db
+        .select({ id: series.id })
+        .from(series)
+        .where(eq(series.id, seriesId))
+        .get();
+      if (!existing) throw errors.notFound("专栏不存在");
+
+      const uniqueIds = [...new Set(orderedPostIds)];
+      const now = new Date();
+      db.transaction(
+        (tx) => {
+          uniqueIds.forEach((postId, idx) => {
+            tx.update(post)
+              .set({ seriesOrder: idx + 1, updatedAt: now })
+              .where(and(eq(post.id, postId), eq(post.seriesId, seriesId)))
+              .run();
+          });
+          tx.update(series)
+            .set({ updatedAt: now })
+            .where(eq(series.id, seriesId))
+            .run();
+        },
+        { behavior: "immediate" },
+      );
+
+      invalidateDbCache(db, ["series", "posts"]);
+      return this.listAdminChapters(seriesId);
     },
 
     create(input: CreateSeriesInput): SeriesDto {

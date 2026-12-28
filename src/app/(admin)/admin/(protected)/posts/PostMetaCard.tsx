@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef } from "react";
-import { ImagePlus } from "lucide-react";
+import { useRef, useState } from "react";
+import { FolderOpen, ImagePlus } from "lucide-react";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
 import type {
   ContentVisibility,
@@ -11,6 +11,7 @@ import type {
 } from "@/server/db/schema";
 import type { SeriesDto } from "@/server/modules/series/contracts";
 import type { CategoryDto } from "@/server/modules/taxonomy";
+import { AdminMediaPickerDialog } from "../../_components/AdminMediaPickerDialog";
 
 export interface PostMetaCardProps {
   title: string;
@@ -92,6 +93,7 @@ export function PostMetaCard({
   onUploadCover,
 }: PostMetaCardProps) {
   const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
 
   return (
     <div className="admin-card" style={{ marginBottom: 14 }}>
@@ -201,6 +203,14 @@ export function PostMetaCard({
               <ImagePlus size={14} />
               <span>上传</span>
             </button>
+            <button
+              type="button"
+              className="admin-btn"
+              onClick={() => setCoverPickerOpen(true)}
+            >
+              <FolderOpen size={14} />
+              <span>媒体库</span>
+            </button>
             <input
               ref={coverInputRef}
               type="file"
@@ -213,6 +223,13 @@ export function PostMetaCard({
               }}
             />
           </div>
+          <AdminMediaPickerDialog
+            open={coverPickerOpen}
+            onClose={() => setCoverPickerOpen(false)}
+            mediaType="image"
+            title="选择文章封面"
+            onSelect={(_item, resolvedUrl) => onCoverChange(resolvedUrl)}
+          />
         </div>
 
         <div className="admin-field" style={{ gridColumn: "span 2" }}>
