@@ -41,9 +41,45 @@ log() {
     printf '%s\n' "$msg"
 }
 
+load_alert_env() {
+    local env_file="$COMPOSE_DIR/.env"
+    [[ -f "$env_file" ]] || return 0
+    local line key val
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        [[ "$line" == *=* ]] || continue
+        key="${line%%=*}"
+        val="${line#*=}"
+        key="${key#"${key%%[![:space:]]*}"}"
+        key="${key%"${key##*[![:space:]]}"}"
+        case "$key" in
+            TELEGRAM_ALERT_BOT_TOKEN|TELEGRAM_ALERT_CHAT_ID|ALERT_WEBHOOK_URL|ALERT_WEBHOOK_SECRET|ALLOW_BACKUP_FAILURE)
+                if [[ -z "${!key:-}" ]]; then
+                    if [[ ( "$val" == \"*\" && "$val" == *\" ) || ( "$val" == \'*\' && "$val" == *\' ) ]]; then
+                        val="${val:1:${#val}-2}"
+                    fi
+                    export "${key}=${val}"
+                fi
+                ;;
+        esac
+    done < "$env_file"
+}
+
+json_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
+}
+
 notify_alert() {
     local level="$1"
     local text="$2"
+    load_alert_env
     if [[ -n "${TELEGRAM_ALERT_BOT_TOKEN:-}" && -n "${TELEGRAM_ALERT_CHAT_ID:-}" ]]; then
         curl -fsS --max-time 8 -X POST \
             "https://api.telegram.org/bot${TELEGRAM_ALERT_BOT_TOKEN}/sendMessage" \
@@ -52,9 +88,20 @@ notify_alert() {
             >/dev/null 2>&1 || true
     fi
     if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
+        local body ts sig
+        body="{\"source\":\"folio-auto-update\",\"level\":\"$(json_escape "$level")\",\"message\":\"$(json_escape "$text")\"}"
+        local -a extra_headers=()
+        if [[ -n "${ALERT_WEBHOOK_SECRET:-}" ]] && command -v openssl >/dev/null 2>&1; then
+            ts="$(date +%s)"
+            sig="$(printf '%s.%s' "$ts" "$body" | openssl dgst -sha256 -hmac "$ALERT_WEBHOOK_SECRET" -hex 2>/dev/null | awk '{print $NF}')"
+            if [[ -n "$sig" ]]; then
+                extra_headers+=(-H "x-folio-timestamp: ${ts}" -H "x-folio-signature: sha256=${sig}")
+            fi
+        fi
         curl -fsS --max-time 8 -X POST "${ALERT_WEBHOOK_URL}" \
-            -H "content-type: application/json" \
-            -d "{\"source\":\"folio-auto-update\",\"level\":\"${level}\",\"message\":\"${text//\"/\\\"}\"}" \
+            -H "content-type: application/json; charset=utf-8" \
+            "${extra_headers[@]}" \
+            -d "$body" \
             >/dev/null 2>&1 || true
     fi
 }
@@ -142,9 +189,15 @@ cmd_run() {
     fi
 
     # Pre-update online hot backup while the previous container is still healthy
+    load_alert_env
     if compose ps --status running --services 2>/dev/null | grep -qx "$APP_SERVICE"; then
-        compose exec -T "$APP_SERVICE" pnpm db:backup >/dev/null 2>&1 \
-            || log "warning: pre-update backup skipped or failed"
+        if ! compose exec -T "$APP_SERVICE" pnpm db:backup >/dev/null 2>&1; then
+            if [[ "${ALLOW_BACKUP_FAILURE:-0}" == "1" ]]; then
+                log "warning: pre-update backup failed (continuing because ALLOW_BACKUP_FAILURE=1)"
+            else
+                die "pre-update backup failed; aborting upgrade to avoid unbacked migrations (set ALLOW_BACKUP_FAILURE=1 to override)"
+            fi
+        fi
     fi
 
     log "updating $image: ${old_id:-<absent>} -> $new_id"
@@ -183,6 +236,7 @@ Requires=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory="$compose_dir"
+EnvironmentFile=-"$compose_dir/.env"
 Environment="COMPOSE_DIR=$compose_dir"
 Environment="COMPOSE_FILE=$compose_file"
 Environment="LOG_FILE=$log_file"

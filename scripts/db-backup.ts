@@ -188,11 +188,9 @@ async function main() {
 
   if (!integrityOk || foreignKeyViolations > 0) {
     fs.rmSync(destination, { force: true });
-    console.error(
+    throw new Error(
       `backup FAILED integrity/FK checks and was removed: ${destination} (integrity=${integrityOk}, fkViolations=${foreignKeyViolations})`,
     );
-    process.exitCode = 1;
-    return;
   }
 
   const size = fs.statSync(destination).size;
