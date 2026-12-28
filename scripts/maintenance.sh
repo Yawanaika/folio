@@ -14,18 +14,38 @@ notify_failure() {
   local exit_code=$?
   local failed_cmd="${BASH_COMMAND:-unknown}"
   echo "[folio-maintenance] FAILED (exit=${exit_code}) at: ${failed_cmd}" >&2
-  if [[ -n "${TELEGRAM_ALERT_BOT_TOKEN:-}" && -n "${TELEGRAM_ALERT_CHAT_ID:-}" ]]; then
-    curl -fsS --max-time 8 -X POST \
-      "https://api.telegram.org/bot${TELEGRAM_ALERT_BOT_TOKEN}/sendMessage" \
-      -d "chat_id=${TELEGRAM_ALERT_CHAT_ID}" \
-      --data-urlencode "text=[ERROR] Folio 日常维护失败 (exit=${exit_code}): ${failed_cmd}" \
-      >/dev/null 2>&1 || true
+  if [[ -z "${TELEGRAM_ALERT_BOT_TOKEN:-}" && -z "${ALERT_WEBHOOK_URL:-}" ]]; then
+    return 0
   fi
-  if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
-    curl -fsS --max-time 8 -X POST "${ALERT_WEBHOOK_URL}" \
-      -H "content-type: application/json" \
-      -d "{\"source\":\"folio-maintenance\",\"level\":\"error\",\"title\":\"Folio 日常维护失败\",\"exitCode\":${exit_code}}" \
-      >/dev/null 2>&1 || true
+  # Prefer shared TypeScript alert helper (safe JSON + ALERT_WEBHOOK_SECRET HMAC)
+  if FOLIO_FAILED_EXIT="$exit_code" FOLIO_FAILED_CMD="$failed_cmd" \
+    pnpm exec tsx -e '
+      import { sendOpsAlert } from "./src/server/storage/alert";
+      const exitCode = Number(process.env.FOLIO_FAILED_EXIT || 1);
+      const failedCmd = process.env.FOLIO_FAILED_CMD || "unknown";
+      sendOpsAlert({
+        level: "error",
+        title: "Folio 日常维护失败",
+        message: `exit=${exitCode} · ${failedCmd}`,
+        details: { exitCode, failedCmd },
+      }).catch(() => {});
+    ' >/dev/null 2>&1; then
+    return 0
+  fi
+  if command -v curl >/dev/null 2>&1; then
+    if [[ -n "${TELEGRAM_ALERT_BOT_TOKEN:-}" && -n "${TELEGRAM_ALERT_CHAT_ID:-}" ]]; then
+      curl -fsS --max-time 8 -X POST \
+        "https://api.telegram.org/bot${TELEGRAM_ALERT_BOT_TOKEN}/sendMessage" \
+        -d "chat_id=${TELEGRAM_ALERT_CHAT_ID}" \
+        --data-urlencode "text=[ERROR] Folio 日常维护失败 (exit=${exit_code}): ${failed_cmd}" \
+        >/dev/null 2>&1 || true
+    fi
+    if [[ -n "${ALERT_WEBHOOK_URL:-}" ]]; then
+      curl -fsS --max-time 8 -X POST "${ALERT_WEBHOOK_URL}" \
+        -H "content-type: application/json" \
+        -d "{\"source\":\"folio-maintenance\",\"level\":\"error\",\"title\":\"Folio 日常维护失败\",\"exitCode\":${exit_code}}" \
+        >/dev/null 2>&1 || true
+    fi
   fi
 }
 trap notify_failure ERR

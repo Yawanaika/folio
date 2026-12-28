@@ -40,6 +40,14 @@ ENV HOSTNAME=0.0.0.0
 ENV DATABASE_PATH=/data/folio.db
 ENV BACKUP_DIR=/backups
 
+# Install runtime CJK fonts for sharp/librsvg (/api/og) and curl for ops scripts
+RUN apt-get update && apt-get install -y --no-install-recommends \
+  curl \
+  fontconfig \
+  fonts-noto-cjk \
+  && fc-cache -f \
+  && rm -rf /var/lib/apt/lists/*
+
 COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/.next ./.next
 COPY --from=builder --chown=node:node /app/package.json ./package.json
