@@ -262,7 +262,10 @@ function fetchPinnedText(
           if (bytes <= FEED_MAX_BYTES) {
             chunks.push(chunk);
           } else {
-            res.destroy();
+            const oversizeErr = new Error("RSS 响应超出大小上限");
+            res.destroy(oversizeErr);
+            req.destroy(oversizeErr);
+            done(() => reject(oversizeErr));
           }
         });
         res.on("end", () => {

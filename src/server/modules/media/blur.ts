@@ -156,6 +156,10 @@ function getBlurredPathSnapshot(db: AppDatabase): BlurredPathSnapshot {
         const normalized = row.remotePath.trim().replace(/^\/+/, "");
         if (normalized) {
           blurredByPath.set(normalized, row.id);
+          const decoded = decodePathSafely(normalized);
+          if (decoded && decoded !== normalized && !blurredByPath.has(decoded)) {
+            blurredByPath.set(decoded, row.id);
+          }
         }
       }
     } catch {
@@ -218,10 +222,16 @@ export function isRemotePathBlurred(
   if (!normalized) return false;
   try {
     const { blurredByPath } = getBlurredPathSnapshot(db);
-    return blurredByPath.has(normalized);
+    if (blurredByPath.has(normalized)) return true;
+    const decoded = decodePathSafely(normalized);
+    return Boolean(decoded && blurredByPath.has(decoded));
   } catch {
     return false;
   }
+}
+
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**
@@ -237,13 +247,24 @@ export function redactBlurredUrlsInText(
   const rewriter = createSiteMediaRewriter(db);
   if (!rewriter.hasBlurred) return text;
 
-  return text.replace(
-    /(https?:\/\/[^\s"'<>()[\]]+|\/m\/[^\s"'<>()[\]]+)/g,
-    (candidate) => {
-      const blurred = rewriter.resolveBlurred(candidate);
-      return blurred ? blurred.blurUrl : candidate;
-    },
+  const { cfg } = getBlurredPathSnapshot(db);
+  const relativePrefixes = new Set<string>(["/m"]);
+  const configuredPublicBase = cfg.publicBaseUrl.trim().replace(/\/+$/, "");
+  if (configuredPublicBase.startsWith("/") && configuredPublicBase.length > 1) {
+    relativePrefixes.add(configuredPublicBase);
+  }
+  const prefixAlternation = [...relativePrefixes]
+    .map((prefix) => `${escapeRegExp(prefix)}\\/[^\\s"'<>()\\[\\]]+`)
+    .join("|");
+  const pattern = new RegExp(
+    `(https?:\\/\\/[^\\s"'<>()\\[\\]]+|${prefixAlternation})`,
+    "g",
   );
+
+  return text.replace(pattern, (candidate) => {
+    const blurred = rewriter.resolveBlurred(candidate);
+    return blurred ? blurred.blurUrl : candidate;
+  });
 }
 
 /**

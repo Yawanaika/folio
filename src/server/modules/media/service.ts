@@ -318,40 +318,53 @@ export function createMediaService(
       const config = input.deleteRemote ? imagebed.getRuntimeConfig() : null;
       let remoteDeleted = 0;
       const deletedIds: number[] = [];
+      let firstError: unknown = null;
 
       // Bounded parallel remote deletion (5 at a time) to avoid serial network latency.
+      // Always persist SQLite deletions for already-deleted remote objects even if a later item fails.
       const CONCURRENCY = 5;
-      for (let i = 0; i < rows.length; i += CONCURRENCY) {
-        const slice = rows.slice(i, i + CONCURRENCY);
-        const results = await Promise.all(
-          slice.map(async (row) => {
-            let remoteWasDeleted = false;
-            if (input.deleteRemote && config && row.storage === "imagebed") {
-              const res = await deleteRemoteFn(config, row.remotePath);
-              remoteWasDeleted = res.deleted;
+      try {
+        for (let i = 0; i < rows.length; i += CONCURRENCY) {
+          const slice = rows.slice(i, i + CONCURRENCY);
+          const settled = await Promise.allSettled(
+            slice.map(async (row) => {
+              let remoteWasDeleted = false;
+              if (input.deleteRemote && config && row.storage === "imagebed") {
+                const res = await deleteRemoteFn(config, row.remotePath);
+                remoteWasDeleted = res.deleted;
+              }
+              return { id: row.id, remoteWasDeleted };
+            }),
+          );
+          for (const outcome of settled) {
+            if (outcome.status === "fulfilled") {
+              if (outcome.value.remoteWasDeleted) remoteDeleted += 1;
+              deletedIds.push(outcome.value.id);
+            } else if (!firstError) {
+              firstError = outcome.reason;
             }
-            return { id: row.id, remoteWasDeleted };
-          }),
-        );
-        for (const r of results) {
-          if (r.remoteWasDeleted) remoteDeleted += 1;
-          deletedIds.push(r.id);
+          }
+          if (firstError) break;
+        }
+      } finally {
+        if (deletedIds.length > 0) {
+          db.transaction(
+            (tx) => {
+              for (let i = 0; i < deletedIds.length; i += 500) {
+                tx.delete(media)
+                  .where(inArray(media.id, deletedIds.slice(i, i + 500)))
+                  .run();
+              }
+            },
+            { behavior: "immediate" },
+          );
+          invalidateDbCache(db, ["media"]);
+          invalidateBlurredPreviewCache();
         }
       }
 
-      if (deletedIds.length > 0) {
-        db.transaction(
-          (tx) => {
-            for (let i = 0; i < deletedIds.length; i += 500) {
-              tx.delete(media)
-                .where(inArray(media.id, deletedIds.slice(i, i + 500)))
-                .run();
-            }
-          },
-          { behavior: "immediate" },
-        );
-        invalidateDbCache(db, ["media"]);
-        invalidateBlurredPreviewCache();
+      if (firstError) {
+        throw firstError;
       }
 
       return {

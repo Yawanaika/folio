@@ -15,7 +15,11 @@ import {
   user,
 } from "@/server/db/schema";
 import { createImagebedService } from "@/server/modules/imagebed";
-import { createSiteMediaRewriter, generateBlurredPreview } from "./blur";
+import {
+  createSiteMediaRewriter,
+  generateBlurredPreview,
+  redactBlurredUrlsInText,
+} from "./blur";
 import { createMediaService } from "./service";
 
 describe("media service + sharp image validation", () => {
@@ -525,6 +529,73 @@ describe("media service + sharp image validation", () => {
       expect(orphans.some((item) => item.id === mSeries.id)).toBe(false);
       expect(orphans.some((item) => item.id === mAvatar.id)).toBe(false);
       expect(orphans.some((item) => item.id === mDraft.id)).toBe(false);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("flushes already-deleted rows when batch remote delete fails partway and redacts encoded/custom-prefix blurred URLs", async () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const imagebed = createImagebedService(db);
+      imagebed.saveSettings({
+        enabled: true,
+        baseUrl: "https://img.example.com",
+        publicBaseUrl: "/media-cdn",
+        authMode: "token",
+        apiSecret: "tok-123",
+      });
+
+      const [m1, m2] = db
+        .insert(media)
+        .values([
+          {
+            storage: "imagebed",
+            remotePath: "folio/ok-delete.png",
+            url: "/media-cdn/folio/ok-delete.png",
+            mime: "image/png",
+            isBlurred: false,
+          },
+          {
+            storage: "imagebed",
+            remotePath: "folio/encoded%20pic.png",
+            url: "/media-cdn/folio/encoded%20pic.png",
+            mime: "image/png",
+            isBlurred: true,
+          },
+        ])
+        .returning()
+        .all();
+
+      // Custom relative publicBaseUrl & percent-encoded remotePath both redact cleanly
+      const redacted = redactBlurredUrlsInText(
+        "图：![secret](/media-cdn/folio/encoded%20pic.png)",
+        db,
+      );
+      expect(redacted).toBe(`图：![secret](/api/media/file/${m2!.id}?variant=blur)`);
+
+      // Partial batch remote failure still deletes the succeeded row from SQLite
+      const failingService = createMediaService(db, {
+        deleteRemote: async (_cfg, remotePath) => {
+          if (remotePath === "folio/encoded%20pic.png") {
+            throw new Error("remote 502");
+          }
+          return { deleted: true, alreadyGone: false, status: 200 };
+        },
+      });
+      await expect(
+        failingService.batch({
+          ids: [m1!.id, m2!.id],
+          action: "delete",
+          deleteRemote: true,
+          force: true,
+        }),
+      ).rejects.toThrow("remote 502");
+
+      expect(failingService.getById(m1!.id)).toBeNull();
+      expect(failingService.getById(m2!.id)).not.toBeNull();
     } finally {
       sqlite.close();
     }
