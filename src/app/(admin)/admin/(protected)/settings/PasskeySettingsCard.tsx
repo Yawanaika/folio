@@ -196,6 +196,8 @@ export function PasskeySettingsCard({
                     <button
                       type="button"
                       className="admin-btn admin-btn-sm admin-btn-danger"
+                      aria-label={`移除通行密钥 ${item.label || `#${item.id}`}`}
+                      title="移除通行密钥"
                       onClick={() => void onDelete(item)}
                     >
                       <Trash2 size={13} />

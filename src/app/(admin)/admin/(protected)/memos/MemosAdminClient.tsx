@@ -416,6 +416,7 @@ export function MemosAdminClient({
                           className={`admin-btn admin-btn-sm${item.isPinned ? " admin-btn-primary" : ""}`}
                           onClick={() => void onTogglePin(item)}
                           title={item.isPinned ? "取消置顶" : "置顶"}
+                          aria-label={item.isPinned ? `取消置顶动态 #${item.id}` : `置顶动态 #${item.id}`}
                         >
                           <Pin size={12} />
                         </button>
@@ -424,6 +425,7 @@ export function MemosAdminClient({
                           className="admin-btn admin-btn-sm admin-btn-danger"
                           onClick={() => void onDelete(item)}
                           title="删除"
+                          aria-label={`删除动态 #${item.id}`}
                         >
                           <Trash2 size={12} />
                         </button>

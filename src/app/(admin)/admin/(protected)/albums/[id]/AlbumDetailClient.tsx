@@ -345,6 +345,8 @@ export function AlbumDetailClient({
                     <button
                       type="button"
                       className="admin-btn admin-btn-sm admin-btn-danger"
+                      aria-label={`删除照片 ${item.title || `#${item.id}`}`}
+                      title="删除照片"
                       onClick={() => void onDeletePhoto(item)}
                     >
                       <Trash2 size={12} />

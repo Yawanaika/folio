@@ -934,6 +934,8 @@ export function CommentsAdminClient({
                       <button
                         type="button"
                         className="admin-btn admin-btn-sm admin-btn-danger"
+                        aria-label={`删除 ${item.authorName} 的评论`}
+                        title="删除评论"
                         onClick={() => void onDelete(item)}
                       >
                         <Trash2 size={12} />

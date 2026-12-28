@@ -865,6 +865,8 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
                       <button
                         type="button"
                         className="admin-btn admin-btn-sm admin-btn-danger"
+                        aria-label={`删除媒体 ${item.remotePath}`}
+                        title="删除媒体"
                         onClick={() => void onDelete(item)}
                       >
                         <Trash2 size={12} />

@@ -235,6 +235,8 @@ export function SeriesAdminClient({
                           <button
                             type="button"
                             className="admin-btn admin-btn-sm admin-btn-danger"
+                            aria-label={`删除专栏 ${item.title}`}
+                            title="删除专栏"
                             onClick={() => void onDelete(item)}
                           >
                             <Trash2 size={13} />

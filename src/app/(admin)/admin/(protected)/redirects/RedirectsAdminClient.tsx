@@ -205,6 +205,7 @@ export function RedirectsAdminClient({
                           type="button"
                           className="admin-btn admin-btn-sm"
                           title="复制完整短链"
+                          aria-label={`复制短链 ${item.sourcePath}`}
                           onClick={() => {
                             const full = `${window.location.origin}${item.sourcePath}`;
                             void copyTextToClipboard(full).then(() =>
@@ -217,6 +218,8 @@ export function RedirectsAdminClient({
                         <button
                           type="button"
                           className="admin-btn admin-btn-sm admin-btn-danger"
+                          aria-label={`删除重定向 ${item.sourcePath}`}
+                          title="删除重定向"
                           onClick={() => void onDelete(item)}
                         >
                           <Trash2 size={12} />

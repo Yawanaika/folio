@@ -428,6 +428,8 @@ export function BooksAdminClient({ initialItems }: { initialItems: BookDto[] }) 
                           <button
                             type="button"
                             className="admin-btn admin-btn-sm admin-btn-danger"
+                            aria-label={`删除书籍 ${item.title}`}
+                            title="删除书籍"
                             onClick={() => void onDelete(item)}
                           >
                             <Trash2 size={13} />

@@ -277,6 +277,8 @@ export function NewsletterAdminClient({
                           <button
                             type="button"
                             className="admin-btn admin-btn-sm admin-btn-danger"
+                            aria-label={`移除订阅者 ${sub.email}`}
+                            title="移除订阅者"
                             onClick={() => void onDeleteSub(sub.id, sub.email)}
                           >
                             <Trash2 size={13} />

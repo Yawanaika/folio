@@ -297,6 +297,8 @@ export function PostsTableClient({
                           <button
                             type="button"
                             className="admin-btn admin-btn-sm admin-btn-danger"
+                            aria-label={`删除文章 ${item.title}`}
+                            title="删除文章"
                             disabled={deletingId === item.id}
                             onClick={() => onDelete(item.id, item.title)}
                           >

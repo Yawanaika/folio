@@ -243,6 +243,8 @@ export function TaxonomyClient({
                         <button
                           type="button"
                           className="admin-btn admin-btn-sm admin-btn-danger"
+                          aria-label={`删除分类 ${cat.name}`}
+                          title="删除分类"
                           onClick={() => void onDeleteCategory(cat)}
                         >
                           <Trash2 size={13} />
@@ -338,6 +340,8 @@ export function TaxonomyClient({
                         <button
                           type="button"
                           className="admin-btn admin-btn-sm admin-btn-danger"
+                          aria-label={`删除标签 ${item.name}`}
+                          title="删除标签"
                           onClick={() => void onDeleteTag(item)}
                         >
                           <Trash2 size={13} />

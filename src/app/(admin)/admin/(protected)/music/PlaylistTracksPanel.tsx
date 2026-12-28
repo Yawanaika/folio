@@ -250,6 +250,8 @@ export function PlaylistTracksPanel({
                       <button
                         type="button"
                         className="admin-btn admin-btn-sm admin-btn-danger"
+                        aria-label={`删除曲目 ${item.title}`}
+                        title="删除曲目"
                         onClick={() => void onDeleteTrack(item)}
                       >
                         <Trash2 size={13} />

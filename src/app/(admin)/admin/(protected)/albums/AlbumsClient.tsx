@@ -249,6 +249,8 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
                         <button
                           type="button"
                           className="admin-btn admin-btn-sm admin-btn-danger"
+                          aria-label={`删除相册 ${alb.title}`}
+                          title="删除相册"
                           onClick={() => void onDelete(alb)}
                         >
                           <Trash2 size={13} />

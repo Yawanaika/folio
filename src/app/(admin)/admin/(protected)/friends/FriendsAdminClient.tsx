@@ -383,6 +383,8 @@ export function FriendsAdminClient({
                       <button
                         type="button"
                         className="admin-btn admin-btn-sm admin-btn-danger"
+                        aria-label={`删除友链 ${item.name}`}
+                        title="删除友链"
                         onClick={() => void onDelete(item)}
                       >
                         <Trash2 size={13} />
