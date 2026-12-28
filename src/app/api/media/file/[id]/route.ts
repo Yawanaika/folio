@@ -64,6 +64,15 @@ export async function GET(
       const variant = reqUrl.searchParams.get("variant");
       const isBlurPreview = variant === "blur";
 
+      // `/api/media/file/[id]` is exclusively a server-gated endpoint for blur-protected
+      // media; block unauthenticated sequential ID enumeration of non-blurred assets.
+      if (!mediaItem.isBlurred) {
+        const admin = await getAdminSession();
+        if (!admin) {
+          throw errors.notFound("媒体文件不存在");
+        }
+      }
+
       // Strict authentication check before serving original bytes of a blur-protected image.
       if (!isBlurPreview && mediaItem.isBlurred) {
         const [oauthUser, admin] = await Promise.all([
@@ -197,12 +206,8 @@ export async function GET(
         headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
       }
 
-      if (mediaItem.isBlurred) {
-        headers["Cache-Control"] = "private, no-store";
-        headers.Vary = "Cookie";
-      } else {
-        headers["Cache-Control"] = "public, max-age=3600";
-      }
+      headers["Cache-Control"] = "private, no-store";
+      headers.Vary = "Cookie";
 
       return new Response(new Uint8Array(fetched.buffer), {
         status: 200,
