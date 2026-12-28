@@ -76,7 +76,11 @@ export function SettingsClient({
         </div>
       </header>
 
-      <AdminNoticeBanner notice={notice} />
+      <AdminNoticeBanner
+        notice={notice}
+        onDismiss={() => setNotice(null)}
+        sticky
+      />
 
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         <HeroSettingsCard

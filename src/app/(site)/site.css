@@ -2,6 +2,18 @@
  * Scoped strictly to (site) route group via .site-root
  */
 
+html[data-theme="light"],
+html[data-theme="light"] body {
+  color-scheme: light;
+  background-color: #f7f4ee;
+}
+
+html[data-theme="dark"],
+html[data-theme="dark"] body {
+  color-scheme: dark;
+  background-color: #151413;
+}
+
 .site-root {
   --paper: #f7f4ee;
   --paper-card: #f1ede4;

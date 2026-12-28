@@ -23,13 +23,17 @@ import {
   Link2,
   LogOut,
   Mail,
+  Menu,
   MessageSquare,
+  Moon,
   Music,
   PenLine,
   ScrollText,
   Settings,
   Sparkles,
+  Sun,
   Tv,
+  X,
 } from "lucide-react";
 import { HeroSignatureSvg } from "@/components/HeroSignatureSvg";
 import { adminApi } from "@/lib/admin-api";
@@ -102,7 +106,24 @@ export function AdminShell({
   const router = useRouter();
   const navRef = useRef<HTMLElement | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const brandStrokeWidth = resolveAdminBrandStrokeWidth(signature.strokeWidth);
+
+  useEffect(() => {
+    const syncTheme = () => {
+      const current =
+        document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+      setTheme(current);
+    };
+    syncTheme();
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const activeLink = navRef.current?.querySelector<HTMLElement>(
@@ -110,6 +131,28 @@ export function AdminShell({
     );
     activeLink?.scrollIntoView({ block: "nearest" });
   }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileMenuOpen]);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try {
+      window.localStorage.setItem("folio-theme", next);
+    } catch {
+      // Ignore storage failures
+    }
+    setTheme(next);
+  }
 
   async function onLogout() {
     setLoggingOut(true);
@@ -133,6 +176,7 @@ export function AdminShell({
             href="/admin"
             className="admin-brand-title"
             aria-label={`${siteTitle} 管理后台`}
+            onClick={() => setMobileMenuOpen(false)}
           >
             <span className="admin-sr-only">{siteTitle}</span>
             <HeroSignatureSvg
@@ -145,64 +189,98 @@ export function AdminShell({
               className="admin-brand-sig-svg"
             />
           </Link>
-          <span className="admin-brand-tag">编辑部</span>
-        </div>
-
-        <Link
-          href="/admin/posts/new"
-          className="admin-btn admin-btn-primary admin-new-btn"
-        >
-          <PenLine size={15} />
-          <span>新建内容</span>
-        </Link>
-
-        <nav ref={navRef} className="admin-nav" aria-label="后台导航">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label} className="admin-nav-group">
-              <div className="admin-nav-group-label">{group.label}</div>
-              <div className="admin-nav-group-list">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = item.exact
-                    ? pathname === item.href
-                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className={`admin-nav-link${active ? " active" : ""}`}
-                    >
-                      <Icon size={15} />
-                      <span>{item.label}</span>
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
-
-        <div className="admin-sidebar-footer">
-          <Link href="/" className="admin-site-link">
-            <span>前往前台书房</span>
-            <ArrowUpRight size={14} />
-          </Link>
-          <div className="admin-user-row">
-            <div className="admin-user-chip">
-              <span className="admin-user-name">{user.displayName}</span>
-              <span className="admin-user-handle">@{user.username}</span>
-            </div>
+          <div className="admin-brand-controls">
+            <span className="admin-brand-tag">编辑部</span>
             <button
               type="button"
-              className="admin-btn admin-btn-sm admin-logout-btn"
-              disabled={loggingOut}
-              onClick={onLogout}
-              title="退出登录"
-              aria-label="退出登录"
+              className="admin-btn admin-btn-sm admin-btn-ghost admin-theme-toggle"
+              onClick={toggleTheme}
+              title={theme === "dark" ? "切换浅色主题" : "切换深色主题"}
+              aria-label={theme === "dark" ? "切换浅色主题" : "切换深色主题"}
             >
-              <LogOut size={13} />
-              <span>{loggingOut ? "退出中…" : "退出"}</span>
+              {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
             </button>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm admin-mobile-menu-btn"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="admin-sidebar-body"
+              aria-label={mobileMenuOpen ? "收起后台菜单" : "展开后台菜单"}
+              onClick={() => setMobileMenuOpen((v) => !v)}
+            >
+              {mobileMenuOpen ? <X size={15} /> : <Menu size={15} />}
+              <span>{mobileMenuOpen ? "收起" : "菜单"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          id="admin-sidebar-body"
+          className={`admin-sidebar-body${mobileMenuOpen ? " is-open" : ""}`}
+        >
+          <Link
+            href="/admin/posts/new"
+            className="admin-btn admin-btn-primary admin-new-btn"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <PenLine size={15} />
+            <span>新建内容</span>
+          </Link>
+
+          <nav ref={navRef} className="admin-nav" aria-label="后台导航">
+            {NAV_GROUPS.map((group) => (
+              <div key={group.label} className="admin-nav-group">
+                <div className="admin-nav-group-label">{group.label}</div>
+                <div className="admin-nav-group-list">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = item.exact
+                      ? pathname === item.href
+                      : pathname === item.href ||
+                        pathname.startsWith(`${item.href}/`);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        className={`admin-nav-link${active ? " active" : ""}`}
+                        onClick={() => setMobileMenuOpen(false)}
+                      >
+                        <Icon size={15} />
+                        <span>{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </nav>
+
+          <div className="admin-sidebar-footer">
+            <Link
+              href="/"
+              className="admin-site-link"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              <span>前往前台书房</span>
+              <ArrowUpRight size={14} />
+            </Link>
+            <div className="admin-user-row">
+              <div className="admin-user-chip">
+                <span className="admin-user-name">{user.displayName}</span>
+                <span className="admin-user-handle">@{user.username}</span>
+              </div>
+              <button
+                type="button"
+                className="admin-btn admin-btn-sm admin-logout-btn"
+                disabled={loggingOut}
+                onClick={onLogout}
+                title="退出登录"
+                aria-label="退出登录"
+              >
+                <LogOut size={13} />
+                <span>{loggingOut ? "退出中…" : "退出"}</span>
+              </button>
+            </div>
           </div>
         </div>
       </aside>
