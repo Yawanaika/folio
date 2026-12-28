@@ -12,6 +12,7 @@ import {
   Search,
   Trash2,
   UploadCloud,
+  ZoomIn,
 } from "lucide-react";
 import {
   adminApi,
@@ -36,6 +37,7 @@ import {
   AdminNoticeBanner,
   type AdminNotice,
 } from "../../_components/AdminNoticeBanner";
+import { MediaLightboxDialog } from "./MediaLightboxDialog";
 
 interface MediaClientProps {
   initialData: PaginatedMediaDto;
@@ -70,6 +72,14 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [batchBusy, setBatchBusy] = useState(false);
+  const [previewId, setPreviewId] = useState<number | null>(null);
+
+  const imageItems = data.items.filter((item) => !isVideoMedia(item));
+  const previewIndex =
+    previewId === null
+      ? -1
+      : imageItems.findIndex((item) => item.id === previewId);
+  const previewItem = previewIndex >= 0 ? imageItems[previewIndex] ?? null : null;
 
   const pageReqIdRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -107,6 +117,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
           setPage(1);
           setFilterKey("orphans");
           setSelectedIds(new Set());
+          setPreviewId(null);
         }
       } catch (err) {
         if (reqId === pageReqIdRef.current) {
@@ -143,6 +154,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
         setFilterKey(nextFilter);
         setActiveQuery(nextQuery);
         setSelectedIds(new Set());
+        setPreviewId(null);
       }
     } catch (err) {
       if (reqId === pageReqIdRef.current) {
@@ -763,13 +775,24 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
                         </span>
                       </>
                     ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={item.url}
-                        alt={item.remotePath}
-                        loading="lazy"
-                        className={item.isBlurred ? "is-blurred-preview" : undefined}
-                      />
+                      <button
+                        type="button"
+                        className="admin-media-thumb-btn"
+                        onClick={() => setPreviewId(item.id)}
+                        aria-label={`放大查看图片 ${item.remotePath}`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.url}
+                          alt={item.remotePath}
+                          loading="lazy"
+                          className={item.isBlurred ? "is-blurred-preview" : undefined}
+                        />
+                        <span className="admin-media-zoom-hint" aria-hidden="true">
+                          <ZoomIn size={12} />
+                          <span>放大</span>
+                        </span>
+                      </button>
                     )}
                   </div>
                   <div className="admin-media-body">
@@ -880,6 +903,38 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
           ) : null}
         </>
       )}
+
+      <MediaLightboxDialog
+        item={previewItem}
+        index={previewIndex >= 0 ? previewIndex : 0}
+        total={imageItems.length}
+        togglingId={togglingId}
+        copiedKey={copiedKey}
+        onClose={() => setPreviewId(null)}
+        onPrev={() => {
+          if (imageItems.length <= 1 || previewIndex < 0) return;
+          const prevItem =
+            imageItems[(previewIndex - 1 + imageItems.length) % imageItems.length];
+          if (prevItem) setPreviewId(prevItem.id);
+        }}
+        onNext={() => {
+          if (imageItems.length <= 1 || previewIndex < 0) return;
+          const nextItem = imageItems[(previewIndex + 1) % imageItems.length];
+          if (nextItem) setPreviewId(nextItem.id);
+        }}
+        onToggleBlur={(item) => {
+          void onToggleBlur(item);
+        }}
+        onCopyUrl={(item) => {
+          void copyText(`url:${item.id}`, item.url);
+        }}
+        onCopyMarkdown={(item) => {
+          void copyText(
+            `md:${item.id}`,
+            buildMediaMarkdown(item.url, "", item.mime),
+          );
+        }}
+      />
     </div>
   );
 }
