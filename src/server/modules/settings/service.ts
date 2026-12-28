@@ -165,7 +165,7 @@ export function createSettingsService(db: AppDatabase) {
     upsertMany(input: UpsertSettingsInput): SiteSettingItem[] {
       const validatedEntries: Array<[string, unknown]> = [];
       for (const [key, value] of Object.entries(input.settings)) {
-        if (key.startsWith("private.")) {
+        if (key.toLowerCase().startsWith("private.")) {
           throw errors.validation("系统内部配置键不可通过通用设置接口修改");
         }
         if (key === "site.navTabs") {

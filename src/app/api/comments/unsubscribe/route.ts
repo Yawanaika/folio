@@ -1,4 +1,6 @@
 import { getDb } from "@/server/db/client";
+import { AppError } from "@/server/http/errors";
+import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
 import {
   createCommentMailerStore,
   verifyUnsubscribeToken,
@@ -7,7 +9,12 @@ import { env } from "@/server/env";
 
 export const dynamic = "force-dynamic";
 
-function renderHtml(title: string, body: string, status = 200): Response {
+function renderHtml(
+  title: string,
+  body: string,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${title}</title></head>
@@ -24,11 +31,36 @@ function renderHtml(title: string, body: string, status = 200): Response {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
+      ...extraHeaders,
     },
   });
 }
 
 export async function GET(request: Request) {
+  try {
+    enforceRateLimit(request, rateLimits.comment);
+  } catch (err) {
+    if (err instanceof AppError && err.status === 429) {
+      const retryAfterMs =
+        typeof err.details === "object" &&
+        err.details !== null &&
+        "retryAfterMs" in err.details &&
+        typeof (err.details as { retryAfterMs?: unknown }).retryAfterMs ===
+          "number"
+          ? (err.details as { retryAfterMs: number }).retryAfterMs
+          : 60_000;
+      return renderHtml(
+        "请求过于频繁",
+        "当前操作过于频繁，请稍后再试。",
+        429,
+        {
+          "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
+        },
+      );
+    }
+    throw err;
+  }
+
   const url = new URL(request.url);
   const token = url.searchParams.get("token") ?? "";
   const email = verifyUnsubscribeToken(token);

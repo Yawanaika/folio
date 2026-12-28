@@ -1,5 +1,5 @@
 import { buildOAuthStateCookieHeader } from "@/server/auth/cookies";
-import { requireAdmin } from "@/server/auth/guard";
+import { requireAdminSession } from "@/server/auth/guard";
 import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
 import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
@@ -33,7 +33,7 @@ export async function GET(
       const intent = parsedIntent.success ? parsedIntent.data : "visitor";
 
       if (intent === "bind_admin") {
-        await requireAdmin();
+        await requireAdminSession();
       }
 
       const defaultReturn =

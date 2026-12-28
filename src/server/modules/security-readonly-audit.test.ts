@@ -491,4 +491,80 @@ describe("Security & read-only audit regressions", () => {
       sqlite.close();
     }
   });
+
+  it("enforces Cookie session on /api/admin/anime, blocks case-variant Private.* settings, and sets no-store on oauth status", async () => {
+    const { upsertSettingsInput } = await import(
+      "@/server/modules/settings/contracts"
+    );
+    expect(
+      upsertSettingsInput.safeParse({
+        settings: { "Private.secret": "nope" },
+      }).success,
+    ).toBe(false);
+    expect(
+      upsertSettingsInput.safeParse({
+        settings: { "PRIVATE.token": "nope" },
+      }).success,
+    ).toBe(false);
+
+    vi.resetModules();
+    vi.doMock("next/headers", () => ({
+      cookies: async () => ({ get: () => undefined }),
+      headers: async () =>
+        new Headers({ authorization: "Bearer some-bot-token-not-a-session" }),
+    }));
+    const { GET: getAnime, PUT: putAnime } = await import(
+      "@/app/api/admin/anime/route"
+    );
+    const rGet = await getAnime(
+      new Request("https://blog.example.com/api/admin/anime", {
+        headers: {
+          authorization: "Bearer some-bot-token-not-a-session",
+          "x-real-ip": "198.51.100.51",
+        },
+      }),
+    );
+    const rPut = await putAnime(
+      new Request("https://blog.example.com/api/admin/anime", {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://blog.example.com",
+          host: "blog.example.com",
+          authorization: "Bearer some-bot-token-not-a-session",
+          "x-real-ip": "198.51.100.52",
+        },
+        body: JSON.stringify({ accessToken: "stolen" }),
+      }),
+    );
+    expect(rGet.status).toBe(401);
+    expect(rPut.status).toBe(401);
+
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      vi.resetModules();
+      vi.doMock("@/server/db/client", async (importOriginal) => {
+        const actual =
+          await importOriginal<typeof import("@/server/db/client")>();
+        return { ...actual, getDb: () => db, getSqlite: () => sqlite };
+      });
+      vi.doMock("next/headers", () => ({
+        cookies: async () => ({ get: () => undefined }),
+        headers: async () => new Headers(),
+      }));
+      const { GET: getOAuthStatus } = await import(
+        "@/app/api/auth/oauth/status/route"
+      );
+      const statusRes = await getOAuthStatus(
+        new Request("https://blog.example.com/api/auth/oauth/status"),
+      );
+      expect(statusRes.status).toBe(200);
+      expect(statusRes.headers.get("cache-control")).toBe("private, no-store");
+      expect(statusRes.headers.get("vary")).toContain("Cookie");
+    } finally {
+      sqlite.close();
+    }
+  });
 });

@@ -92,7 +92,12 @@ export async function POST(request: Request) {
 
       return NextResponse.json(
         { unlocked: true },
-        { headers: { "Set-Cookie": cookieHeader } },
+        {
+          headers: {
+            "Set-Cookie": cookieHeader,
+            "Cache-Control": "no-store",
+          },
+        },
       );
     },
     { request },

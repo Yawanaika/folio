@@ -32,7 +32,7 @@ export async function GET(request: Request) {
       const { options, cookie } = getPasskeyService().beginAuthentication(rpId);
       return NextResponse.json(
         { options },
-        { headers: { "Set-Cookie": cookie } },
+        { headers: { "Set-Cookie": cookie, "Cache-Control": "no-store" } },
       );
     },
     { request },
@@ -61,7 +61,10 @@ export async function POST(request: Request) {
         allowedOrigins,
       });
 
-      const response = NextResponse.json({ ok: true, user: result.user });
+      const response = NextResponse.json(
+        { ok: true, user: result.user },
+        { headers: { "Cache-Control": "no-store" } },
+      );
       response.headers.append("Set-Cookie", buildAdminCookieHeader(result.token));
       response.headers.append("Set-Cookie", clearWebAuthnChallengeCookie());
       return response;

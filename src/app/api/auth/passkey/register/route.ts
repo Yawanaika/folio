@@ -43,7 +43,7 @@ export async function GET(request: Request) {
         });
         return NextResponse.json(
           { options },
-          { headers: { "Set-Cookie": cookie } },
+          { headers: { "Set-Cookie": cookie, "Cache-Control": "no-store" } },
         );
       }
       return { items: service.listForUser(admin.id) };
@@ -78,7 +78,10 @@ export async function POST(request: Request) {
       });
 
       return NextResponse.json(created, {
-        headers: { "Set-Cookie": clearWebAuthnChallengeCookie() },
+        headers: {
+          "Set-Cookie": clearWebAuthnChallengeCookie(),
+          "Cache-Control": "no-store",
+        },
       });
     },
     { request },

@@ -30,7 +30,12 @@ export async function GET(request: Request) {
             }
           : null,
       };
-      return body;
+      return Response.json(body, {
+        headers: {
+          "Cache-Control": "private, no-store",
+          Vary: "Cookie",
+        },
+      });
     },
     { request },
   );
