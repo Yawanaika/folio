@@ -8,6 +8,7 @@ import {
   gt,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -535,7 +536,7 @@ export function createPostsService(db: AppDatabase) {
         const earliest = db
           .select({ scheduledAt: post.scheduledAt })
           .from(post)
-          .where(eq(post.status, "scheduled"))
+          .where(and(eq(post.status, "scheduled"), isNotNull(post.scheduledAt)))
           .orderBy(asc(post.scheduledAt))
           .limit(1)
           .get();
@@ -551,14 +552,20 @@ export function createPostsService(db: AppDatabase) {
       const hasDue = db
         .select({ id: post.id })
         .from(post)
-        .where(and(eq(post.status, "scheduled"), lte(post.scheduledAt, now)))
+        .where(
+          and(
+            eq(post.status, "scheduled"),
+            isNotNull(post.scheduledAt),
+            lte(post.scheduledAt, now),
+          ),
+        )
         .limit(1)
         .get();
       if (!hasDue) {
         const nextRow = db
           .select({ scheduledAt: post.scheduledAt })
           .from(post)
-          .where(eq(post.status, "scheduled"))
+          .where(and(eq(post.status, "scheduled"), isNotNull(post.scheduledAt)))
           .orderBy(asc(post.scheduledAt))
           .limit(1)
           .get();
@@ -578,7 +585,11 @@ export function createPostsService(db: AppDatabase) {
             })
             .from(post)
             .where(
-              and(eq(post.status, "scheduled"), lte(post.scheduledAt, now)),
+              and(
+                eq(post.status, "scheduled"),
+                isNotNull(post.scheduledAt),
+                lte(post.scheduledAt, now),
+              ),
             )
             .all();
           if (due.length === 0) return 0;
@@ -625,7 +636,7 @@ export function createPostsService(db: AppDatabase) {
       const nextRow = db
         .select({ scheduledAt: post.scheduledAt })
         .from(post)
-        .where(eq(post.status, "scheduled"))
+        .where(and(eq(post.status, "scheduled"), isNotNull(post.scheduledAt)))
         .orderBy(asc(post.scheduledAt))
         .limit(1)
         .get();
@@ -1262,6 +1273,9 @@ export function createPostsService(db: AppDatabase) {
               nextScheduledAt = input.scheduledAt
                 ? new Date(input.scheduledAt)
                 : null;
+            }
+            if (!nextScheduledAt || Number.isNaN(nextScheduledAt.getTime())) {
+              throw errors.validation("定时发布必须指定有效的发布时间");
             }
           } else {
             nextScheduledAt = null;

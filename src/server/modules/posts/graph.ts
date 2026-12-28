@@ -10,6 +10,7 @@ import {
   type PostKind,
   type PostMaturity,
 } from "@/server/db/schema";
+import { createPostsService } from "./service";
 
 export interface PostHoverPreviewDto {
   id: number;
@@ -72,6 +73,7 @@ export function getPublicPostPreview(
 ): PostHoverPreviewDto | null {
   const slug = rawSlug.trim().toLowerCase();
   if (!slug) return null;
+  createPostsService(db).publishDueScheduledPosts();
   return getDbCache(db).getOrCompute(
     ["posts", "taxonomy"],
     `posts:preview:${slug}`,
@@ -129,6 +131,7 @@ export function getPublicKnowledgeGraph(
   centerSlug?: string,
 ): KnowledgeGraphData {
   const normCenter = centerSlug?.trim().toLowerCase() || "";
+  createPostsService(db).publishDueScheduledPosts();
   return getDbCache(db).getOrCompute(
     ["posts"],
     `posts:graph:${normCenter}`,

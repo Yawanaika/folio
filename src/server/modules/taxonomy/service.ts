@@ -5,6 +5,7 @@ import type { AppDatabase } from "@/server/db/client";
 import { isSqliteUniqueError } from "@/server/db/errors";
 import { category, tag } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
+import { createPostsService } from "@/server/modules/posts/service";
 import type {
   CategoryDto,
   CreateCategoryInput,
@@ -39,6 +40,7 @@ function toTagDto(row: typeof tag.$inferSelect): TagDto {
 export function createTaxonomyService(db: AppDatabase) {
   return {
     listCategories(): CategoryDto[] {
+      createPostsService(db).publishDueScheduledPosts();
       return getDbCache(db).getOrCompute(
         ["taxonomy", "posts"],
         "taxonomy:categories",
@@ -53,6 +55,7 @@ export function createTaxonomyService(db: AppDatabase) {
     },
 
     getCategoryBySlug(slug: string): CategoryDto | null {
+      createPostsService(db).publishDueScheduledPosts();
       return getDbCache(db).getOrCompute(
         ["taxonomy", "posts"],
         `taxonomy:cat:${slug}`,
@@ -134,6 +137,7 @@ export function createTaxonomyService(db: AppDatabase) {
     },
 
     listTags(): TagDto[] {
+      createPostsService(db).publishDueScheduledPosts();
       return getDbCache(db).getOrCompute(
         ["taxonomy", "posts"],
         "taxonomy:tags",
@@ -148,6 +152,7 @@ export function createTaxonomyService(db: AppDatabase) {
     },
 
     getTagBySlug(slug: string): TagDto | null {
+      createPostsService(db).publishDueScheduledPosts();
       return getDbCache(db).getOrCompute(
         ["taxonomy", "posts"],
         `taxonomy:tag:${slug}`,

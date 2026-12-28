@@ -8,6 +8,7 @@ import { post, series } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import { createSiteMediaRewriter } from "@/server/modules/media/blur";
+import { createPostsService } from "@/server/modules/posts/service";
 import type {
   CreateSeriesInput,
   PostSeriesContextDto,
@@ -116,6 +117,7 @@ export function createSeriesService(db: AppDatabase) {
 
   return {
     listPublic(): SeriesDto[] {
+      createPostsService(db).publishDueScheduledPosts();
       return getDbCache(db).getOrCompute(
         ["series", "posts", "media"],
         "series:public",
@@ -136,6 +138,7 @@ export function createSeriesService(db: AppDatabase) {
     getPublicBySlug(slug: string): SeriesDetailDto | null {
       const clean = slug.trim().toLowerCase();
       if (!clean) return null;
+      createPostsService(db).publishDueScheduledPosts();
       return getDbCache(db).getOrCompute(
         ["series", "posts", "media"],
         `series:public:${clean}`,

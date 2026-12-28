@@ -11,6 +11,7 @@ function setup() {
   const db = createDb(sqlite);
   return {
     sqlite,
+    db,
     posts: createPostsService(db),
     taxonomy: createTaxonomyService(db),
   };
@@ -222,6 +223,51 @@ describe("posts domain service", () => {
       expect(firstDetail?.next?.slug).toBe(second.slug);
       expect(secondDetail?.prev?.slug).toBe(first.slug);
       expect(secondDetail?.next).toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("rejects clearing scheduledAt on scheduled posts and ignores NULL scheduled_at rows when promoting", async () => {
+    const { sqlite, db, posts } = setup();
+    try {
+      const dueTime = new Date(Date.now() - 60_000).toISOString();
+      const futureTime = new Date(Date.now() + 3_600_000).toISOString();
+
+      const duePost = posts.create({
+        kind: "post",
+        maturity: null,
+        title: "Due Scheduled",
+        slug: "due-scheduled",
+        summary: "",
+        content: "due body",
+        cover: "",
+        tags: [],
+        status: "scheduled",
+        isPinned: false,
+        scheduledAt: futureTime,
+      });
+
+      // Clearing scheduledAt while keeping status='scheduled' must be rejected
+      expect(() =>
+        posts.update(duePost.id, { scheduledAt: null }),
+      ).toThrow(/定时发布/);
+
+      // Even if a corrupt NULL scheduled_at row exists in DB, due scheduled posts still promote
+      sqlite
+        .prepare(
+          `INSERT INTO "post" ("kind","title","slug","summary","content","cover","status","scheduled_at","created_at","updated_at")
+           VALUES ('post','Corrupt','corrupt-null-sched','','x','','scheduled',NULL,1000,1000)`,
+        )
+        .run();
+      sqlite
+        .prepare(`UPDATE "post" SET "scheduled_at" = ? WHERE "id" = ?`)
+        .run(new Date(dueTime).getTime(), duePost.id);
+
+      const { getPublicKnowledgeGraph } = await import("./graph");
+      const graph = getPublicKnowledgeGraph(db);
+      expect(graph.nodes.some((n) => n.slug === "due-scheduled")).toBe(true);
+      expect(posts.getAdminById(duePost.id)?.status).toBe("published");
     } finally {
       sqlite.close();
     }
