@@ -1,3 +1,7 @@
+import {
+  getRequestContentAccessContext,
+  hasContentAccess,
+} from "@/server/auth/content-unlock";
 import { getDb } from "@/server/db/client";
 import { getAdminSession } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
@@ -36,13 +40,50 @@ export async function GET(request: Request) {
         throw errors.badRequest("评论目标 ID 无效");
       }
       const commentsService = getCommentsService();
-      const result = commentsService.listPublic(parsedType.data, rawTargetId);
+      const targetType = parsedType.data;
+      const targetMeta = commentsService.getTargetAccessMeta(
+        targetType,
+        rawTargetId,
+      );
+      const isRestrictedTarget =
+        (targetType === "post" || targetType === "memo") &&
+        targetMeta.exists &&
+        targetMeta.visibility !== "public";
+
+      if (
+        (targetType === "post" || targetType === "memo") &&
+        targetMeta.exists &&
+        targetMeta.visibility !== "public"
+      ) {
+        const accessCtx = await getRequestContentAccessContext(request);
+        const allowed = hasContentAccess({
+          targetType,
+          id: rawTargetId,
+          visibility: targetMeta.visibility,
+          accessPasswordHash: targetMeta.accessPasswordHash,
+          context: accessCtx,
+        });
+        if (!allowed) {
+          throw errors.forbidden("请先解锁内容后查看评论");
+        }
+      }
+
+      const result = commentsService.listPublic(targetType, rawTargetId);
       const moderation = commentsService.getModerationSettings();
       const turnstileSiteKey =
         moderation.turnstileEnabled && moderation.turnstileSiteKey.trim()
           ? moderation.turnstileSiteKey.trim()
           : undefined;
-      return turnstileSiteKey ? { ...result, turnstileSiteKey } : result;
+      const body = turnstileSiteKey ? { ...result, turnstileSiteKey } : result;
+      if (isRestrictedTarget) {
+        return Response.json(body, {
+          headers: {
+            "Cache-Control": "private, no-store",
+            Vary: "Cookie",
+          },
+        });
+      }
+      return body;
     },
     { request },
   );
@@ -58,9 +99,10 @@ export async function POST(request: Request) {
       const input = await parseJsonBody(request, createCommentInput);
       const oauth = getOAuthService();
       const commentsService = getCommentsService();
-      const [oauthUser, admin] = await Promise.all([
+      const [oauthUser, admin, contentAccess] = await Promise.all([
         oauth.userFromRequest(request),
         getAdminSession(),
+        getRequestContentAccessContext(request),
       ]);
       const moderation = commentsService.getModerationSettings();
       const hasEnabledOAuth = oauth.listEnabledProviders().length > 0;
@@ -85,6 +127,7 @@ export async function POST(request: Request) {
         adminName: admin ? admin.displayName || admin.username : undefined,
         oauthUser,
         requireOAuthAuth,
+        contentAccess,
       });
       revalidateComments();
       notifyCommentCreatedAsync(result.comment.id);

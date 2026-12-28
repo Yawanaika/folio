@@ -10,7 +10,10 @@ import type { AppDatabase } from "@/server/db/client";
 import { comment, likeRecord, memo } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
-import { createSiteMediaRewriter } from "@/server/modules/media/blur";
+import {
+  createSiteMediaRewriter,
+  redactBlurredUrlsInText,
+} from "@/server/modules/media/blur";
 import type {
   CreateMemoInput,
   MemoDto,
@@ -33,14 +36,18 @@ export function createMemosService(db: AppDatabase) {
   function toDto(
     row: typeof memo.$inferSelect,
     rw = createPublicMediaRewriter(db),
+    options?: { redactBlurredText?: boolean },
   ): MemoDto {
     const images = (Array.isArray(row.imagesJson) ? row.imagesJson : []).map(
       (url) => rw(url),
     );
     const tagList = parseMemoTags(row.tags, row.content);
+    const content = options?.redactBlurredText
+      ? redactBlurredUrlsInText(row.content, db)
+      : row.content;
     return {
       id: row.id,
-      content: row.content,
+      content,
       images,
       tags: row.tags,
       tagList,
@@ -143,7 +150,7 @@ export function createMemosService(db: AppDatabase) {
             const total = matchedRows.length;
             const sliced = matchedRows
               .slice((page - 1) * size, page * size)
-              .map((row) => toDto(row, rw));
+              .map((row) => toDto(row, rw, { redactBlurredText: true }));
             return {
               items: sliced,
               total,
@@ -169,7 +176,7 @@ export function createMemosService(db: AppDatabase) {
             .limit(size)
             .offset((page - 1) * size)
             .all()
-            .map((row) => toDto(row, rw));
+            .map((row) => toDto(row, rw, { redactBlurredText: true }));
 
           return {
             items,
@@ -197,7 +204,7 @@ export function createMemosService(db: AppDatabase) {
             .orderBy(desc(memo.createdAt), desc(memo.id))
             .limit(safeLimit)
             .all()
-            .map((row) => toDto(row, rw));
+            .map((row) => toDto(row, rw, { redactBlurredText: true }));
         },
       );
     },
@@ -334,7 +341,9 @@ export function createMemosService(db: AppDatabase) {
           ...item,
           content: "",
           images: [],
+          tags: "",
           tagList: [],
+          mood: "",
           locked: true,
         };
       });

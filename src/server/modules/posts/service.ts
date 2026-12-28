@@ -479,18 +479,35 @@ export function createPostsService(db: AppDatabase) {
       direction === "outbound" ? postLink.targetPostId : postLink.sourcePostId;
     const filterCol =
       direction === "outbound" ? postLink.sourcePostId : postLink.targetPostId;
-    return db
+    const rows = db
       .select({
         id: post.id,
         kind: post.kind,
         title: post.title,
         slug: post.slug,
         summary: post.summary,
+        visibility: post.visibility,
       })
       .from(postLink)
       .innerJoin(post, eq(joinCol, post.id))
-      .where(and(eq(filterCol, postId), eq(post.status, "published")))
+      .where(
+        direction === "backlink"
+          ? and(
+              eq(filterCol, postId),
+              eq(post.status, "published"),
+              eq(post.visibility, "public"),
+            )
+          : and(eq(filterCol, postId), eq(post.status, "published")),
+      )
       .all();
+
+    return rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      title: row.title,
+      slug: row.slug,
+      summary: row.visibility === "public" ? row.summary : "",
+    }));
   }
 
   return {
@@ -715,6 +732,7 @@ export function createPostsService(db: AppDatabase) {
               .where(
                 and(
                   eq(post.status, "published"),
+                  eq(post.visibility, "public"),
                   eq(post.kind, row.kind),
                   or(
                     lt(post.publishedAt, row.publishedAt),
@@ -742,6 +760,7 @@ export function createPostsService(db: AppDatabase) {
               .where(
                 and(
                   eq(post.status, "published"),
+                  eq(post.visibility, "public"),
                   eq(post.kind, row.kind),
                   or(
                     gt(post.publishedAt, row.publishedAt),
@@ -782,6 +801,7 @@ export function createPostsService(db: AppDatabase) {
                   and(
                     inArray(postTag.tagId, currentTagIds),
                     eq(post.status, "published"),
+                    eq(post.visibility, "public"),
                     inArray(post.kind, ["post", "note"]),
                     ne(post.id, row.id),
                   ),
@@ -800,6 +820,7 @@ export function createPostsService(db: AppDatabase) {
                 .where(
                   and(
                     eq(post.status, "published"),
+                    eq(post.visibility, "public"),
                     eq(post.categoryId, row.categoryId),
                     inArray(post.kind, ["post", "note"]),
                     ne(post.id, row.id),
@@ -833,6 +854,7 @@ export function createPostsService(db: AppDatabase) {
                   and(
                     inArray(post.id, candidateIds),
                     eq(post.status, "published"),
+                    eq(post.visibility, "public"),
                     inArray(post.kind, ["post", "note"]),
                   ),
                 )
@@ -1658,6 +1680,7 @@ export function createPostsService(db: AppDatabase) {
           .where(
             and(
               eq(post.status, "published"),
+              eq(post.visibility, "public"),
               inArray(post.kind, ["post", "note"]),
             ),
           )

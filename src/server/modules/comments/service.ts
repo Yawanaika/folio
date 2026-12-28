@@ -1,6 +1,10 @@
 import "server-only";
 import crypto from "node:crypto";
 import { and, asc, count, desc, eq, gt, inArray, isNull, ne } from "drizzle-orm";
+import {
+  hasContentAccess,
+  type ContentAccessContext,
+} from "@/server/auth/content-unlock";
 import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import {
@@ -13,6 +17,7 @@ import {
   siteSetting,
   type CommentStatus,
   type CommentTargetType,
+  type ContentVisibility,
   type OAuthProviderKey,
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
@@ -169,7 +174,77 @@ export function createCommentsService(db: AppDatabase) {
     }
   }
 
+  function getTargetAccessMeta(
+    targetType: CommentTargetType,
+    targetId: number,
+  ): {
+    exists: boolean;
+    visibility: ContentVisibility;
+    accessPasswordHash: string;
+  } {
+    if (targetType === "guestbook") {
+      return { exists: true, visibility: "public", accessPasswordHash: "" };
+    }
+    if (targetId <= 0) {
+      return { exists: false, visibility: "public", accessPasswordHash: "" };
+    }
+    if (targetType === "post") {
+      const found = db
+        .select({
+          id: post.id,
+          visibility: post.visibility,
+          accessPasswordHash: post.accessPasswordHash,
+        })
+        .from(post)
+        .where(and(eq(post.id, targetId), eq(post.status, "published")))
+        .get();
+      if (!found) {
+        return { exists: false, visibility: "public", accessPasswordHash: "" };
+      }
+      return {
+        exists: true,
+        visibility: found.visibility,
+        accessPasswordHash: found.accessPasswordHash,
+      };
+    }
+    if (targetType === "memo") {
+      const found = db
+        .select({
+          id: memo.id,
+          visibility: memo.visibility,
+          accessPasswordHash: memo.accessPasswordHash,
+        })
+        .from(memo)
+        .where(and(eq(memo.id, targetId), eq(memo.isPublic, true)))
+        .get();
+      if (!found) {
+        return { exists: false, visibility: "public", accessPasswordHash: "" };
+      }
+      return {
+        exists: true,
+        visibility: found.visibility,
+        accessPasswordHash: found.accessPasswordHash,
+      };
+    }
+    if (targetType === "photo") {
+      const found = db
+        .select({ id: photo.id })
+        .from(photo)
+        .innerJoin(album, eq(photo.albumId, album.id))
+        .where(and(eq(photo.id, targetId), eq(album.isPublic, true)))
+        .get();
+      return {
+        exists: Boolean(found),
+        visibility: "public",
+        accessPasswordHash: "",
+      };
+    }
+    return { exists: false, visibility: "public", accessPasswordHash: "" };
+  }
+
   return {
+    getTargetAccessMeta,
+
     getModerationSettings(): CommentModerationSettings {
       const row = db
         .select()
@@ -364,11 +439,36 @@ export function createCommentsService(db: AppDatabase) {
         adminName?: string;
         oauthUser?: OAuthPublicUser | null;
         requireOAuthAuth?: boolean;
+        contentAccess?: ContentAccessContext;
       },
     ): { comment: PublicCommentDto; status: CommentStatus } {
       const normalizedTargetId =
         input.targetType === "guestbook" ? 0 : input.targetId;
       assertTargetExists(input.targetType, normalizedTargetId);
+
+      if (input.targetType === "post" || input.targetType === "memo") {
+        const accessMeta = getTargetAccessMeta(
+          input.targetType,
+          normalizedTargetId,
+        );
+        if (accessMeta.exists && accessMeta.visibility !== "public") {
+          const accessCtx: ContentAccessContext = context.contentAccess ?? {
+            isAdmin: Boolean(context.isAdmin),
+            isVisitorAuthenticated: Boolean(context.oauthUser),
+            unlockGrants: new Set<string>(),
+          };
+          const allowed = hasContentAccess({
+            targetType: input.targetType,
+            id: normalizedTargetId,
+            visibility: accessMeta.visibility,
+            accessPasswordHash: accessMeta.accessPasswordHash,
+            context: accessCtx,
+          });
+          if (!allowed) {
+            throw errors.forbidden("请先解锁内容后再发表评论");
+          }
+        }
+      }
 
       // Resolve commenter identity: Unified OAuth user > Admin > Guest
       let authorName = "";

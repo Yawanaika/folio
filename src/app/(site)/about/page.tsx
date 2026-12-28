@@ -1,10 +1,16 @@
 import type { Metadata } from "next";
+import {
+  getServerContentAccessContext,
+  hasContentAccess,
+} from "@/server/auth/content-unlock";
 import { getRequestPublicPostBySlug } from "@/server/loaders";
+import { getPostsService } from "@/server/modules/posts";
 import {
   buildPageMetadata,
   extractPlainExcerpt,
   loadSafePublicSettings,
 } from "@/server/modules/settings";
+import { ContentLockGate } from "../_components/ContentLockGate";
 import { StandalonePageView } from "../_components/StandalonePageView";
 
 export const dynamic = "force-dynamic";
@@ -12,13 +18,17 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata(): Promise<Metadata> {
   const aboutPost = getRequestPublicPostBySlug("about");
   if (aboutPost && aboutPost.kind === "page") {
+    const isRestricted =
+      Boolean(aboutPost.visibility) && aboutPost.visibility !== "public";
     return buildPageMetadata({
       title: aboutPost.title || "关于",
-      description:
-        aboutPost.summary || extractPlainExcerpt(aboutPost.content) || undefined,
+      description: isRestricted
+        ? "此页面已设置访问权限"
+        : aboutPost.summary || extractPlainExcerpt(aboutPost.content) || undefined,
       path: "/about",
-      image: aboutPost.cover,
+      image: isRestricted ? undefined : aboutPost.cover,
       imageAlt: aboutPost.title || "关于",
+      robots: isRestricted ? { index: false, follow: false } : undefined,
     });
   }
   return buildPageMetadata({
@@ -32,6 +42,33 @@ export default async function AboutPage() {
   const aboutPost = getRequestPublicPostBySlug("about");
 
   if (aboutPost && aboutPost.kind === "page") {
+    const accessMeta = getPostsService().getAccessMetaById(aboutPost.id);
+    const accessCtx = await getServerContentAccessContext();
+    const allowed = hasContentAccess({
+      targetType: "post",
+      id: aboutPost.id,
+      visibility: accessMeta?.visibility ?? aboutPost.visibility,
+      accessPasswordHash: accessMeta?.accessPasswordHash,
+      context: accessCtx,
+    });
+
+    if (!allowed) {
+      return (
+        <section className="sheet-enter standalone-page">
+          <header className="page-head">
+            <h1 className="page-title">{aboutPost.title || "关于"}</h1>
+          </header>
+          <ContentLockGate
+            key={aboutPost.id}
+            targetType="post"
+            targetId={aboutPost.id}
+            visibility={accessMeta?.visibility ?? "password"}
+            hint={accessMeta?.accessHint || aboutPost.accessHint}
+          />
+        </section>
+      );
+    }
+
     return <StandalonePageView page={aboutPost} />;
   }
 

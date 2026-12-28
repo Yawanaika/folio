@@ -37,7 +37,19 @@ export async function GET(request: Request) {
         result.items.map((m) => m.id),
         visitorKey,
       );
-      return { ...result, likedIds };
+      const hasRestricted = raw.items.some(
+        (item) => item.visibility && item.visibility !== "public",
+      );
+      const payload = { ...result, likedIds };
+      if (hasRestricted) {
+        return Response.json(payload, {
+          headers: {
+            "Cache-Control": "private, no-store",
+            Vary: "Cookie",
+          },
+        });
+      }
+      return payload;
     },
     { request },
   );

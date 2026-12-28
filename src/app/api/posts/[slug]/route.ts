@@ -24,23 +24,42 @@ export async function GET(
 
       const accessMeta = posts.getAccessMetaById(post.id);
       const accessCtx = await getRequestContentAccessContext(request);
+      const visibility = accessMeta?.visibility ?? post.visibility;
+      const isRestricted = visibility !== "public";
       const allowed = hasContentAccess({
         targetType: "post",
         id: post.id,
-        visibility: accessMeta?.visibility ?? post.visibility,
+        visibility,
         accessPasswordHash: accessMeta?.accessPasswordHash,
         context: accessCtx,
       });
 
       if (!allowed) {
-        return {
-          ...post,
-          summary: "",
-          content: "",
-          html: "",
-          toc: [],
-          locked: true,
-        };
+        return Response.json(
+          {
+            ...post,
+            cover: "",
+            summary: "",
+            content: "",
+            html: "",
+            toc: [],
+            tags: [],
+            wordCount: 0,
+            readingTime: 0,
+            outboundLinks: [],
+            backlinks: [],
+            related: [],
+            prev: null,
+            next: null,
+            locked: true,
+          },
+          {
+            headers: {
+              "Cache-Control": "private, no-store",
+              Vary: "Cookie",
+            },
+          },
+        );
       }
 
       const linkKindMap = new Map(
@@ -60,12 +79,21 @@ export async function GET(
         },
       );
 
-      return {
+      const payload = {
         ...post,
         content: redactBlurredUrlsInText(post.content, getDb()),
         html: rendered.html,
         toc: rendered.toc,
       };
+      if (isRestricted) {
+        return Response.json(payload, {
+          headers: {
+            "Cache-Control": "private, no-store",
+            Vary: "Cookie",
+          },
+        });
+      }
+      return payload;
     },
     { request },
   );

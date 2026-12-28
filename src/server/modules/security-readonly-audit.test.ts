@@ -284,4 +284,211 @@ describe("Security & read-only audit regressions", () => {
       sqlite.close();
     }
   });
+
+  it("isolates password/auth-locked posts, memos, comments, graph, wander pool, and blurred memo text", async () => {
+    const sqlite = openDatabase(":memory:");
+    runMigrations(sqlite);
+    const db = createDb(sqlite);
+
+    try {
+      const { createPostsService } = await import("@/server/modules/posts/service");
+      const { getPublicKnowledgeGraph } = await import(
+        "@/server/modules/posts/graph"
+      );
+      const { createMemosService } = await import("@/server/modules/memos/service");
+      const { createCommentsService } = await import(
+        "@/server/modules/comments/service"
+      );
+      const { media } = await import("@/server/db/schema");
+      const { createImagebedService } = await import(
+        "@/server/modules/imagebed/service"
+      );
+
+      const posts = createPostsService(db);
+      const memos = createMemosService(db);
+      const comments = createCommentsService(db);
+      const imagebed = createImagebedService(db);
+      imagebed.saveSettings({
+        enabled: true,
+        baseUrl: "https://img.example.com",
+        publicBaseUrl: "/m",
+        apiSecret: "test-secret-token",
+      });
+
+      const pub1 = posts.create({
+        kind: "post",
+        title: "Public Alpha",
+        slug: "public-alpha",
+        summary: "Public alpha summary",
+        content: "Public alpha body",
+        cover: "",
+        isPinned: false,
+        status: "published",
+        tags: ["shared-tag"],
+      });
+
+      const locked = posts.create({
+        kind: "post",
+        title: "Secret Note",
+        slug: "secret-note",
+        summary: "TOP SECRET SUMMARY",
+        content: "Links to [[public-alpha]] secretly",
+        cover: "",
+        isPinned: false,
+        status: "published",
+        visibility: "password",
+        accessPassword: "open-sesame",
+        tags: ["shared-tag"],
+      });
+
+      const pub2 = posts.create({
+        kind: "post",
+        title: "Public Beta",
+        slug: "public-beta",
+        summary: "Public beta summary",
+        content: "Public beta body",
+        cover: "",
+        isPinned: false,
+        status: "published",
+        tags: ["shared-tag"],
+      });
+
+      // Public post navigation/related/backlinks must not leak locked post
+      const fetchedPub1 = posts.getPublicBySlug(pub1.slug)!;
+      expect(fetchedPub1.backlinks.some((b) => b.id === locked.id)).toBe(false);
+      expect((fetchedPub1.related ?? []).some((r) => r.id === locked.id)).toBe(false);
+      expect(fetchedPub1.next?.id).toBe(pub2.id);
+
+      // Knowledge graph & wander pool exclude locked posts
+      const graph = getPublicKnowledgeGraph(db);
+      expect(graph.nodes.some((n) => n.id === locked.id)).toBe(false);
+      const wander = posts.listPublicWanderPool();
+      expect(wander.some((w) => w.slug === locked.slug)).toBe(false);
+
+      const { invalidateDbCache } = await import(
+        "@/server/cache/runtime-cache"
+      );
+
+      // Locked memo masks tags & mood; public memo redacts blurred media URLs in content
+      db.insert(media)
+        .values({
+          storage: "imagebed",
+          remotePath: "secret/pic.png",
+          url: "https://img.example.com/file/secret/pic.png",
+          mime: "image/png",
+          width: 100,
+          height: 100,
+          sizeBytes: 1024,
+          isBlurred: true,
+        })
+        .run();
+      invalidateDbCache(db, ["media"]);
+
+      const pubMemo = memos.create({
+        content: "看看这张受保护图 https://img.example.com/file/secret/pic.png",
+        images: [],
+        tags: "日常",
+        mood: "",
+        isPinned: false,
+        isPublic: true,
+      });
+      const lockedMemo = memos.create({
+        content: "暗号动态 #内部代号",
+        images: [],
+        tags: "秘密标签",
+        mood: "神秘",
+        isPinned: false,
+        isPublic: true,
+        visibility: "password",
+        accessPassword: "memo-pass",
+      });
+
+      const publicList = memos.listPublic({ page: 1, size: 10 });
+      const foundPubMemo = publicList.items.find((m) => m.id === pubMemo.id)!;
+      expect(foundPubMemo.content).not.toContain("secret/pic.png");
+
+      const masked = memos.maskLockedItems(publicList.items, {
+        isAdmin: false,
+        isVisitorAuthenticated: false,
+        unlockGrants: new Set(),
+      });
+      const maskedLocked = masked.find((m) => m.id === lockedMemo.id)!;
+      expect(maskedLocked.locked).toBe(true);
+      expect(maskedLocked.content).toBe("");
+      expect(maskedLocked.tags).toBe("");
+      expect(maskedLocked.tagList).toEqual([]);
+      expect(maskedLocked.mood).toBe("");
+
+      // Comments service blocks unauthorized comments on locked post/memo
+      expect(() =>
+        comments.createPublic(
+          {
+            targetType: "post",
+            targetId: locked.id,
+            authorName: "Guest",
+            authorEmail: "",
+            authorUrl: "",
+            honeypot: "",
+            content: "Trying to comment on locked post",
+          },
+          { visitorKey: "v-1" },
+        ),
+      ).toThrow(/解锁/);
+
+      expect(() =>
+        comments.createPublic(
+          {
+            targetType: "memo",
+            targetId: lockedMemo.id,
+            authorName: "Guest",
+            authorEmail: "",
+            authorUrl: "",
+            honeypot: "",
+            content: "Trying to comment on locked memo",
+          },
+          { visitorKey: "v-1" },
+        ),
+      ).toThrow(/解锁/);
+
+      // Route-level checks for GET /api/posts/[slug] and GET /api/comments
+      vi.resetModules();
+      vi.doMock("@/server/db/client", async (importOriginal) => {
+        const actual =
+          await importOriginal<typeof import("@/server/db/client")>();
+        return { ...actual, getDb: () => db, getSqlite: () => sqlite };
+      });
+      vi.doMock("next/headers", () => ({
+        cookies: async () => ({ get: () => undefined }),
+        headers: async () => new Headers(),
+      }));
+
+      const { GET: getPostRoute } = await import(
+        "@/app/api/posts/[slug]/route"
+      );
+      const lockedRes = await getPostRoute(
+        new Request("https://blog.example.com/api/posts/secret-note"),
+        { params: Promise.resolve({ slug: "secret-note" }) },
+      );
+      expect(lockedRes.status).toBe(200);
+      expect(lockedRes.headers.get("cache-control")).toBe("private, no-store");
+      expect(lockedRes.headers.get("vary")).toContain("Cookie");
+      const lockedBody = (await lockedRes.json()) as Record<string, unknown>;
+      expect(lockedBody.locked).toBe(true);
+      expect(lockedBody.summary).toBe("");
+      expect(lockedBody.outboundLinks).toEqual([]);
+      expect(lockedBody.tags).toEqual([]);
+
+      const { GET: getCommentsRoute } = await import(
+        "@/app/api/comments/route"
+      );
+      const lockedCommentsRes = await getCommentsRoute(
+        new Request(
+          `https://blog.example.com/api/comments?targetType=post&targetId=${locked.id}`,
+        ),
+      );
+      expect(lockedCommentsRes.status).toBe(403);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

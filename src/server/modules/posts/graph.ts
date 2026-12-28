@@ -146,6 +146,7 @@ export function getPublicKnowledgeGraph(
         .where(
           and(
             eq(post.status, "published"),
+            eq(post.visibility, "public"),
             inArray(post.kind, ["post", "note"]),
           ),
         )
