@@ -53,6 +53,7 @@ export function AlbumDetailClient({
   }
 
   async function uploadFiles(files: FileList | File[]) {
+    if (uploading) return;
     const list = Array.from(files).filter((f) => f.size > 0);
     if (list.length === 0) return;
 

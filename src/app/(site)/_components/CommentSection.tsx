@@ -97,6 +97,7 @@ export function CommentSection({
   );
   const [total, setTotal] = useState<number>(initialData?.total ?? 0);
   const [loading, setLoading] = useState(!initialData);
+  const [loadError, setLoadError] = useState(false);
 
   // Shared unified OAuth & Admin auth status across all comment instances
   const {
@@ -109,6 +110,7 @@ export function CommentSection({
     ensureLoaded: ensureAuthLoaded,
     refresh: refreshAuthStatus,
     logout: logoutOAuth,
+    openLoginModal,
   } = useVisitorAuth();
 
   // Guest form fields (hydrated from localStorage without setState in effect)
@@ -177,16 +179,20 @@ export function CommentSection({
       const res = await fetch(`/api/comments?${qs.toString()}`, {
         credentials: "same-origin",
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        setLoadError(true);
+        return;
+      }
       const data = (await res.json()) as CommentListResult;
       setItems(data.items ?? []);
       setTotal(data.total ?? 0);
+      setLoadError(false);
       if (data.turnstileSiteKey !== undefined) {
         setTurnstileSiteKey(data.turnstileSiteKey);
       }
       onCountChangeRef.current?.(data.total ?? 0);
     } catch {
-      // Preserve currently rendered comments on transient refresh failure
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -202,21 +208,23 @@ export function CommentSection({
     void fetch(`/api/comments?${qs.toString()}`, {
       credentials: "same-origin",
     })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: CommentListResult | null) => {
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("load failed"))))
+      .then((data: CommentListResult) => {
         if (cancelled) return;
-        if (data) {
-          setItems(data.items ?? []);
-          setTotal(data.total ?? 0);
-          if (data.turnstileSiteKey !== undefined) {
-            setTurnstileSiteKey(data.turnstileSiteKey);
-          }
-          onCountChangeRef.current?.(data.total ?? 0);
+        setItems(data.items ?? []);
+        setTotal(data.total ?? 0);
+        setLoadError(false);
+        if (data.turnstileSiteKey !== undefined) {
+          setTurnstileSiteKey(data.turnstileSiteKey);
         }
+        onCountChangeRef.current?.(data.total ?? 0);
         setLoading(false);
       })
       .catch(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoadError(true);
+          setLoading(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -351,6 +359,7 @@ export function CommentSection({
             el: HTMLElement,
             opts: {
               sitekey: string;
+              theme?: "light" | "dark" | "auto";
               callback: (token: string) => void;
               "expired-callback": () => void;
             },
@@ -363,10 +372,13 @@ export function CommentSection({
         win.turnstile.remove?.(turnstileWidgetIdRef.current);
         turnstileWidgetIdRef.current = null;
       }
+      const currentTheme =
+        document.documentElement.dataset.theme === "dark" ? "dark" : "light";
       turnstileWidgetIdRef.current = win.turnstile.render(
         turnstileBoxRef.current,
         {
           sitekey: turnstileSiteKey,
+          theme: currentTheme,
           callback: (token: string) => setTurnstileToken(token),
           "expired-callback": () => setTurnstileToken(""),
         },
@@ -519,7 +531,16 @@ export function CommentSection({
               className="comment-reply-trigger"
               onClick={() => {
                 setReplyTo({ id: item.id, name: item.authorName });
-                window.setTimeout(() => textareaRef.current?.focus(), 60);
+                if (mustLoginToComment) {
+                  openLoginModal({
+                    kicker: "COMMENTS",
+                    title: "登录后回复评论",
+                    reason: `请先登录访客账号，再回复 @${item.authorName}。`,
+                    successText: "登录成功，现在可以发表回复",
+                  });
+                } else {
+                  window.setTimeout(() => textareaRef.current?.focus(), 60);
+                }
               }}
             >
               回复
@@ -759,6 +780,21 @@ export function CommentSection({
 
       {loading ? (
         <div className="comment-empty">正在加载评论…</div>
+      ) : loadError && items.length === 0 ? (
+        <div className="comment-empty">
+          <span>评论加载失败，请稍后重试。</span>{" "}
+          <button
+            type="button"
+            className="comment-reply-trigger"
+            onClick={() => {
+              setLoading(true);
+              setLoadError(false);
+              void fetchComments();
+            }}
+          >
+            重新加载
+          </button>
+        </div>
       ) : items.length === 0 ? (
         <div className="comment-empty">
           {targetType === "guestbook"

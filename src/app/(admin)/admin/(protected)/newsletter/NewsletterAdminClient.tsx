@@ -74,7 +74,7 @@ export function NewsletterAdminClient({
       setIntroNote("");
       await reload();
       setNotice({
-        type: "ok",
+        type: res.failedCount > 0 ? "error" : "ok",
         text: `推送完成：目标 ${res.recipientCount} 人，成功 ${res.sentCount}，失败 ${res.failedCount}。`,
       });
     } catch (err) {
@@ -87,8 +87,12 @@ export function NewsletterAdminClient({
     }
   }
 
+  const [deletingSubId, setDeletingSubId] = useState<number | null>(null);
+
   async function onDeleteSub(id: number, email: string) {
+    if (deletingSubId === id) return;
     if (!window.confirm(`确认删除订阅者 ${email}？`)) return;
+    setDeletingSubId(id);
     setNotice(null);
     try {
       await adminApi.delete(`/api/admin/newsletter/${id}`);
@@ -96,6 +100,8 @@ export function NewsletterAdminClient({
       setNotice({ type: "ok", text: "订阅记录已删除" });
     } catch (err) {
       setNotice({ type: "error", text: getApiErrorMessage(err, "删除失败") });
+    } finally {
+      setDeletingSubId(null);
     }
   }
 
@@ -279,6 +285,7 @@ export function NewsletterAdminClient({
                             className="admin-btn admin-btn-sm admin-btn-danger"
                             aria-label={`移除订阅者 ${sub.email}`}
                             title="移除订阅者"
+                            disabled={deletingSubId === sub.id}
                             onClick={() => void onDeleteSub(sub.id, sub.email)}
                           >
                             <Trash2 size={13} />

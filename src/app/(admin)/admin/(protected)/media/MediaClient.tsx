@@ -107,15 +107,24 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
           "/api/admin/media/orphans",
         );
         if (reqId === pageReqIdRef.current) {
+          const keyword = nextQuery.trim().toLowerCase();
+          const filtered = keyword
+            ? res.items.filter(
+                (item) =>
+                  item.remotePath.toLowerCase().includes(keyword) ||
+                  item.uploadFolder.toLowerCase().includes(keyword),
+              )
+            : res.items;
           setData({
-            items: res.items,
-            total: res.total,
+            items: filtered,
+            total: filtered.length,
             page: 1,
-            size: Math.max(24, res.total),
+            size: Math.max(24, filtered.length),
             totalPages: 1,
           });
           setPage(1);
           setFilterKey("orphans");
+          setActiveQuery(nextQuery);
           setSelectedIds(new Set());
           setPreviewId(null);
         }
@@ -167,6 +176,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
   }
 
   async function uploadFiles(files: FileList | File[]) {
+    if (uploading) return;
     const list = Array.from(files).filter((f) => f.size > 0);
     if (list.length === 0) return;
 
