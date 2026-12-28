@@ -32,15 +32,15 @@ export default function SiteError({
         <button
           type="button"
           onClick={reset}
-          className="filter-pill active"
+          className="filter-tab filter-tab-btn active"
           style={{ cursor: "pointer" }}
         >
           重试加载
         </button>
-        <Link href="/" className="filter-pill">
+        <Link href="/" className="filter-tab">
           返回首页
         </Link>
-        <Link href="/search" className="filter-pill">
+        <Link href="/search" className="filter-tab">
           全站搜索
         </Link>
       </div>

@@ -195,8 +195,8 @@ export function SecurityTwoFactorCard({
                 style={{
                   padding: "6px 8px",
                   borderRadius: 6,
-                  background: "var(--admin-surface)",
-                  border: "1px solid var(--admin-border)",
+                  background: "var(--surface)",
+                  border: "1px solid var(--border)",
                   textAlign: "center",
                 }}
               >
@@ -220,8 +220,8 @@ export function SecurityTwoFactorCard({
                   style={{
                     padding: "8px 10px",
                     borderRadius: 6,
-                    background: "var(--admin-bg)",
-                    border: "1px solid var(--admin-border)",
+                    background: "var(--paper)",
+                    border: "1px solid var(--border)",
                     fontFamily: "monospace",
                     fontSize: 13,
                     letterSpacing: "0.08em",

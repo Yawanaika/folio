@@ -599,6 +599,12 @@ a.admin-btn-primary:hover:not(:disabled) {
   color: var(--brand);
 }
 
+.admin-badge-muted {
+  background: var(--surface-muted);
+  border-color: var(--border);
+  color: var(--ink-muted);
+}
+
 /* Banners */
 .admin-banner {
   padding: 11px 16px;
@@ -687,7 +693,8 @@ a.admin-btn-primary:hover:not(:disabled) {
   white-space: nowrap;
 }
 
-.admin-form-grid-2 {
+.admin-form-grid-2,
+.admin-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
@@ -2136,6 +2143,7 @@ a.admin-btn-primary:hover:not(:disabled) {
 
 @media (max-width: 680px) {
   .admin-form-grid-2,
+  .admin-grid-2,
   .admin-sig-controls {
     grid-template-columns: 1fr;
   }
@@ -2169,9 +2177,9 @@ a.admin-btn-primary:hover:not(:disabled) {
   border-radius: 6px;
   background: linear-gradient(
     90deg,
-    var(--admin-border) 25%,
-    var(--admin-bg) 50%,
-    var(--admin-border) 75%
+    var(--border) 25%,
+    var(--surface-muted) 50%,
+    var(--border) 75%
   );
   background-size: 200% 100%;
   animation: admin-shimmer 1.4s infinite linear;

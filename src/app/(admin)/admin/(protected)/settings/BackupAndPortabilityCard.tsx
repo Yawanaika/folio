@@ -309,8 +309,8 @@ export function BackupAndPortabilityCard({
           style={{
             padding: 14,
             borderRadius: 8,
-            border: "1px solid var(--admin-border)",
-            background: "var(--admin-bg)",
+            border: "1px solid var(--border)",
+            background: "var(--paper)",
           }}
         >
           <div style={{ fontWeight: 600, marginBottom: 6 }}>SQLite 在线热备</div>
@@ -339,8 +339,8 @@ export function BackupAndPortabilityCard({
           style={{
             padding: 14,
             borderRadius: 8,
-            border: "1px solid var(--admin-border)",
-            background: "var(--admin-bg)",
+            border: "1px solid var(--border)",
+            background: "var(--paper)",
           }}
         >
           <div style={{ fontWeight: 600, marginBottom: 6 }}>
@@ -405,8 +405,8 @@ export function BackupAndPortabilityCard({
           style={{
             padding: 14,
             borderRadius: 8,
-            border: "1px solid var(--admin-border)",
-            background: "var(--admin-bg)",
+            border: "1px solid var(--border)",
+            background: "var(--paper)",
           }}
         >
           <div style={{ fontWeight: 600, marginBottom: 6 }}>书签导入导出</div>
@@ -471,7 +471,7 @@ export function BackupAndPortabilityCard({
           flexDirection: "column",
           gap: 12,
           paddingTop: 16,
-          borderTop: "1px solid var(--admin-border)",
+          borderTop: "1px solid var(--border)",
         }}
       >
         <div

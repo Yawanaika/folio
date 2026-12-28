@@ -580,7 +580,7 @@ export function CommentsAdminClient({
               </div>
             </div>
 
-            <div style={{ borderTop: "1px solid var(--admin-border)", paddingTop: 12 }}>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
               <label className="admin-checkbox" style={{ marginBottom: 10 }}>
                 <input
                   type="checkbox"
@@ -782,7 +782,7 @@ export function CommentsAdminClient({
 
             <div
               style={{
-                borderTop: "1px dashed var(--admin-border)",
+                borderTop: "1px dashed var(--border)",
                 paddingTop: 12,
                 display: "flex",
                 flexDirection: "column",
