@@ -13,6 +13,7 @@ import type { PostHoverPreviewDto } from "@/server/modules/posts/graph";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { maturityText } from "./format";
 import { useProseBlurEnhancer } from "./ProseBlurEnhancer";
+import { QuoteCardDialog } from "./QuoteCardDialog";
 import { useVisitorAuth } from "./VisitorAuthContext";
 
 const previewCache = new Map<string, PostHoverPreviewDto | null>();
@@ -32,9 +33,71 @@ function useIsClient(): boolean {
   );
 }
 
+type ReaderFontSize = "sm" | "md" | "lg" | "xl";
+type ReaderFontFamily = "serif" | "sans";
+
+const READER_PREFS_KEY = "folio-reader-prefs";
+const READER_SIZES: readonly ReaderFontSize[] = ["sm", "md", "lg", "xl"];
+
+interface ReaderPrefs {
+  size: ReaderFontSize;
+  font: ReaderFontFamily;
+}
+
+const DEFAULT_READER_PREFS: ReaderPrefs = { size: "md", font: "serif" };
+let cachedPrefsRaw: string | null = null;
+let cachedPrefsObj: ReaderPrefs = DEFAULT_READER_PREFS;
+const readerPrefListeners = new Set<() => void>();
+
+function subscribeReaderPrefs(cb: () => void) {
+  readerPrefListeners.add(cb);
+  return () => {
+    readerPrefListeners.delete(cb);
+  };
+}
+
+function getReaderPrefsSnapshot(): ReaderPrefs {
+  if (typeof window === "undefined") return DEFAULT_READER_PREFS;
+  try {
+    const raw = window.localStorage.getItem(READER_PREFS_KEY);
+    if (raw === cachedPrefsRaw) return cachedPrefsObj;
+    cachedPrefsRaw = raw;
+    if (!raw) {
+      cachedPrefsObj = DEFAULT_READER_PREFS;
+      return cachedPrefsObj;
+    }
+    const parsed = JSON.parse(raw) as Partial<ReaderPrefs>;
+    cachedPrefsObj = {
+      size:
+        parsed.size && READER_SIZES.includes(parsed.size) ? parsed.size : "md",
+      font: parsed.font === "sans" ? "sans" : "serif",
+    };
+    return cachedPrefsObj;
+  } catch {
+    return DEFAULT_READER_PREFS;
+  }
+}
+
+function updateReaderPrefs(patch: Partial<ReaderPrefs>) {
+  const next: ReaderPrefs = { ...getReaderPrefsSnapshot(), ...patch };
+  try {
+    const serialized = JSON.stringify(next);
+    window.localStorage.setItem(READER_PREFS_KEY, serialized);
+    cachedPrefsRaw = serialized;
+    cachedPrefsObj = next;
+  } catch {
+    cachedPrefsObj = next;
+  }
+  readerPrefListeners.forEach((cb) => cb());
+}
+
 interface ArticleEnhancerProps {
   toc: TocEntry[];
   containerId: string;
+  postSlug?: string;
+  postTitle?: string;
+  postSummary?: string;
+  wordCount?: number;
 }
 
 interface LightboxImage {
@@ -42,7 +105,14 @@ interface LightboxImage {
   alt: string;
 }
 
-export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
+export function ArticleEnhancer({
+  toc,
+  containerId,
+  postSlug = "",
+  postTitle = "",
+  postSummary = "",
+  wordCount = 0,
+}: ArticleEnhancerProps) {
   const isClient = useIsClient();
   const hasToc = toc.length > 0;
   const tocListRef = useRef<HTMLUListElement | null>(null);
@@ -55,9 +125,40 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
   const [focusMode, setFocusMode] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
   const [wikiPopover, setWikiPopover] = useState<WikiPopoverState | null>(null);
+  const [quoteCardState, setQuoteCardState] = useState<{
+    open: boolean;
+    seed: number;
+    text: string;
+  }>({ open: false, seed: 0, text: "" });
+  const [resumeDismissed, setResumeDismissed] = useState(false);
+  const readerPrefs = useSyncExternalStore(
+    subscribeReaderPrefs,
+    getReaderPrefsSnapshot,
+    () => DEFAULT_READER_PREFS,
+  );
+  const [savedResumeRatio] = useState<number | null>(() => {
+    if (typeof window === "undefined" || !postSlug || wordCount < 350) {
+      return null;
+    }
+    try {
+      const raw = window.localStorage.getItem(`folio-read-pos:${postSlug}`);
+      const val = raw ? Number.parseFloat(raw) : Number.NaN;
+      return Number.isFinite(val) && val >= 0.12 && val <= 0.94 ? val : null;
+    } catch {
+      return null;
+    }
+  });
   const { isSignedIn } = useVisitorAuth();
 
   useProseBlurEnhancer(containerId);
+
+  // Sync reader comfort typography preferences onto article container
+  useEffect(() => {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    el.dataset.readerSize = readerPrefs.size;
+    el.dataset.readerFont = readerPrefs.font;
+  }, [containerId, readerPrefs.font, readerPrefs.size]);
 
   // Invalidate hover-preview cache whenever visitor auth state changes
   useEffect(() => {
@@ -122,6 +223,20 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
             label.textContent = `${String(pct).padStart(2, "0")}%`;
             label.setAttribute("aria-label", `已阅读 ${pct}%`);
           }
+          if (postSlug && wordCount >= 350) {
+            try {
+              if (ratio >= 0.96 || ratio < 0.05) {
+                window.localStorage.removeItem(`folio-read-pos:${postSlug}`);
+              } else if (ratio >= 0.12) {
+                window.localStorage.setItem(
+                  `folio-read-pos:${postSlug}`,
+                  ratio.toFixed(3),
+                );
+              }
+            } catch {
+              // ignore storage quota errors
+            }
+          }
         }
       }
 
@@ -176,7 +291,7 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
       window.removeEventListener("resize", onResize);
       ro?.disconnect();
     };
-  }, [containerId, toc]);
+  }, [containerId, postSlug, toc, wordCount]);
 
   // Update sliding vermilion indicator position directly on DOM ref (zero extra re-render)
   useEffect(() => {
@@ -602,8 +717,110 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
         )
       : null;
 
+  const sizeIndex = READER_SIZES.indexOf(readerPrefs.size);
+  const showResumeBanner =
+    isClient && savedResumeRatio !== null && !resumeDismissed;
+
+  function openQuoteCard() {
+    const selected =
+      typeof window !== "undefined"
+        ? window.getSelection()?.toString().trim() ?? ""
+        : "";
+    const text = (selected || postSummary || postTitle).slice(0, 260);
+    setQuoteCardState((prev) => ({
+      open: true,
+      seed: prev.seed + 1,
+      text,
+    }));
+  }
+
+  function resumeLastPosition() {
+    if (savedResumeRatio === null) return;
+    const articleEl = document.getElementById(containerId);
+    if (!articleEl) return;
+    const rect = articleEl.getBoundingClientRect();
+    const articleTop = rect.top + window.scrollY;
+    const totalScrollable = Math.max(
+      1,
+      articleEl.offsetHeight - window.innerHeight * 0.65,
+    );
+    const targetY = Math.max(
+      0,
+      Math.round(articleTop + savedResumeRatio * totalScrollable - 88),
+    );
+    window.scrollTo({ top: targetY, behavior: "smooth" });
+    setResumeDismissed(true);
+  }
+
+  const resumeToastPortal =
+    showResumeBanner && portalTarget
+      ? createPortal(
+          <div className="reader-resume-toast" role="status">
+            <span>上次读到 {Math.round(savedResumeRatio * 100)}%</span>
+            <button
+              type="button"
+              className="reader-resume-btn"
+              onClick={resumeLastPosition}
+            >
+              继续阅读
+            </button>
+            <button
+              type="button"
+              className="reader-resume-dismiss"
+              aria-label="忽略阅读进度提示"
+              onClick={() => setResumeDismissed(true)}
+            >
+              ×
+            </button>
+          </div>,
+          portalTarget,
+        )
+      : null;
+
   const readingToolButtons = (
     <>
+      <div className="reader-comfort-row" role="group" aria-label="阅读舒适度设置">
+        <button
+          type="button"
+          className="toc-tool-btn"
+          disabled={sizeIndex <= 0}
+          aria-label="缩小正文字号"
+          title="缩小字号"
+          onClick={() => {
+            const next = READER_SIZES[Math.max(0, sizeIndex - 1)];
+            if (next) updateReaderPrefs({ size: next });
+          }}
+        >
+          A-
+        </button>
+        <button
+          type="button"
+          className="toc-tool-btn"
+          disabled={sizeIndex >= READER_SIZES.length - 1}
+          aria-label="放大正文字号"
+          title="放大字号"
+          onClick={() => {
+            const next =
+              READER_SIZES[Math.min(READER_SIZES.length - 1, sizeIndex + 1)];
+            if (next) updateReaderPrefs({ size: next });
+          }}
+        >
+          A+
+        </button>
+        <button
+          type="button"
+          className={`toc-tool-btn${readerPrefs.font === "sans" ? " is-active" : ""}`}
+          aria-pressed={readerPrefs.font === "sans"}
+          title="切换衬线 / 无衬线字体"
+          onClick={() =>
+            updateReaderPrefs({
+              font: readerPrefs.font === "serif" ? "sans" : "serif",
+            })
+          }
+        >
+          {readerPrefs.font === "serif" ? "衬线" : "无衬线"}
+        </button>
+      </div>
       <button
         type="button"
         className={`toc-tool-btn${focusMode ? " is-active" : ""}`}
@@ -612,6 +829,16 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
       >
         {focusMode ? "退出专注" : "专注阅读"}
       </button>
+      {postTitle ? (
+        <button
+          type="button"
+          className="toc-tool-btn"
+          onClick={openQuoteCard}
+          title="划选正文或直接生成精美引用卡片 PNG"
+        >
+          引用卡片
+        </button>
+      ) : null}
       {showBackTop ? (
         <button
           type="button"
@@ -630,6 +857,18 @@ export function ArticleEnhancer({ toc, containerId }: ArticleEnhancerProps) {
       {progressPortal}
       {lightboxPortal}
       {wikiPopoverPortal}
+      {resumeToastPortal}
+      {postTitle ? (
+        <QuoteCardDialog
+          key={quoteCardState.seed}
+          open={quoteCardState.open}
+          initialQuote={quoteCardState.text}
+          postTitle={postTitle}
+          onClose={() =>
+            setQuoteCardState((prev) => ({ ...prev, open: false }))
+          }
+        />
+      ) : null}
 
       {hasToc ? (
         <aside className="toc-aside" aria-label="文章目录与伴读工具">

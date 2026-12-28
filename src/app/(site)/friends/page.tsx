@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getPublicSiteUrl } from "@/server/env";
+import { getCommentsService } from "@/server/modules/comments";
 import { getFriendsService, type FriendLinkDto } from "@/server/modules/friends";
 import {
   buildPageMetadata,
@@ -7,6 +8,7 @@ import {
   toAbsoluteSiteUrl,
 } from "@/server/modules/settings";
 import { formatEditorialDate, hostnameOf } from "../_components/format";
+import { FriendApplyForm } from "./FriendApplyForm";
 import { FriendExchangeCard } from "./FriendExchangeCard";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +25,12 @@ export default function FriendsPage() {
   const friendsService = getFriendsService();
   const items = friendsService.listPublic();
   const feedItems = friendsService.listPublicFeed(24);
+  const moderation = getCommentsService().getModerationSettings();
+  const turnstileSiteKey =
+    moderation.turnstileEnabled && moderation.turnstileSiteKey.trim()
+      ? moderation.turnstileSiteKey.trim()
+      : "";
+  const opmlCount = items.filter((f) => f.rssUrl.trim().length > 0).length;
   const settings = loadSafePublicSettings();
   const siteUrl = getPublicSiteUrl();
 
@@ -62,9 +70,21 @@ export default function FriendsPage() {
               同在互联网一隅认真写作的朋友与独立站点，共收录 {items.length} 位邻里。
             </p>
           </div>
-          <a href="#site-card" className="friends-exchange-jump">
-            互换友链 · 复制本站信息 ↓
-          </a>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            {opmlCount > 0 ? (
+              <a
+                href="/friends/opml"
+                download="folio-friends.opml"
+                className="friends-exchange-jump"
+                title="一键导出全部友链 RSS 源的 OPML 文件"
+              >
+                OPML 订阅 ({opmlCount})
+              </a>
+            ) : null}
+            <a href="#site-card" className="friends-exchange-jump">
+              互换友链 · 申请加入 ↓
+            </a>
+          </div>
         </div>
       </header>
 
@@ -181,6 +201,8 @@ export default function FriendsPage() {
           contactEmail,
         }}
       />
+
+      <FriendApplyForm turnstileSiteKey={turnstileSiteKey} />
     </div>
   );
 }

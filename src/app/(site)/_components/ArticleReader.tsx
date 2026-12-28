@@ -397,7 +397,15 @@ export function ArticleReader({
           </footer>
         </div>
 
-        <ArticleEnhancer key={post.id} toc={toc} containerId={articleBodyId} />
+        <ArticleEnhancer
+          key={post.id}
+          toc={toc}
+          containerId={articleBodyId}
+          postSlug={post.slug}
+          postTitle={post.title}
+          postSummary={post.summary}
+          wordCount={post.wordCount}
+        />
       </div>
     </article>
   );

@@ -1,13 +1,24 @@
 "use client";
 
 import { useRef, useState, type SubmitEvent } from "react";
-import { Activity, ImagePlus, Plus, Rss, Trash2 } from "lucide-react";
+import {
+  Activity,
+  Check,
+  Download,
+  ImagePlus,
+  Plus,
+  Rss,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
 import { IMAGE_ACCEPT_ATTR } from "@/lib/media-type";
 import type {
   FriendFeedSyncSummary,
   FriendHealthCheckSummary,
   FriendLinkDto,
+  FriendOpmlImportSummary,
 } from "@/server/modules/friends/contracts";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import {
@@ -21,7 +32,12 @@ export function FriendsAdminClient({
   initialItems: FriendLinkDto[];
 }) {
   const avatarRef = useRef<HTMLInputElement | null>(null);
+  const opmlInputRef = useRef<HTMLInputElement | null>(null);
   const [items, setItems] = useState<FriendLinkDto[]>(initialItems);
+  const [statusTab, setStatusTab] = useState<
+    "all" | "approved" | "pending" | "rejected"
+  >("all");
+  const [importingOpml, setImportingOpml] = useState(false);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [avatar, setAvatar] = useState("");
@@ -171,6 +187,61 @@ export function FriendsAdminClient({
     }
   }
 
+  async function onReview(
+    item: FriendLinkDto,
+    nextStatus: "approved" | "rejected",
+  ) {
+    setNotice(null);
+    try {
+      await adminApi.patch(`/api/admin/friends/${item.id}`, {
+        status: nextStatus,
+        isVisible: nextStatus === "approved",
+      });
+      await refresh();
+      setNotice({
+        type: "ok",
+        text:
+          nextStatus === "approved"
+            ? `已通过友链申请「${item.name}」并在前台展示`
+            : `已拒绝友链申请「${item.name}」`,
+      });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "审核操作失败"),
+      });
+    }
+  }
+
+  async function onImportOpmlFile(file: File) {
+    if (importingOpml) return;
+    setImportingOpml(true);
+    setNotice(null);
+    try {
+      const xml = await file.text();
+      const summary = await adminApi.post<FriendOpmlImportSummary>(
+        "/api/admin/friends/import-opml",
+        { xml },
+      );
+      await refresh();
+      setNotice({
+        type: "ok",
+        text: `OPML 导入完成：新增 ${summary.imported} 条，跳过重复 ${summary.skipped} 条，无效 ${summary.failed} 条。`,
+      });
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "导入 OPML 失败"),
+      });
+    } finally {
+      setImportingOpml(false);
+    }
+  }
+
+  const pendingCount = items.filter((i) => i.status === "pending").length;
+  const filteredItems =
+    statusTab === "all" ? items : items.filter((i) => i.status === statusTab);
+
   return (
     <div>
       <header className="admin-header">
@@ -287,8 +358,36 @@ export function FriendsAdminClient({
 
       <section className="admin-card">
         <h2 className="admin-card-title">
-          <span>友链名录 ({items.length})</span>
-          <div style={{ display: "inline-flex", gap: 6 }}>
+          <span>友链名录 ({filteredItems.length})</span>
+          <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+            <a
+              href="/friends/opml"
+              download="folio-friends.opml"
+              className="admin-btn admin-btn-sm"
+            >
+              <Download size={13} />
+              <span>导出 OPML</span>
+            </a>
+            <button
+              type="button"
+              className="admin-btn admin-btn-sm"
+              disabled={importingOpml}
+              onClick={() => opmlInputRef.current?.click()}
+            >
+              <Upload size={13} />
+              <span>{importingOpml ? "导入中…" : "导入 OPML"}</span>
+            </button>
+            <input
+              ref={opmlInputRef}
+              type="file"
+              accept=".opml,.xml,text/xml,application/xml"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void onImportOpmlFile(f);
+                e.target.value = "";
+              }}
+            />
             <button
               type="button"
               className="admin-btn admin-btn-sm"
@@ -309,8 +408,38 @@ export function FriendsAdminClient({
             </button>
           </div>
         </h2>
-        {items.length === 0 ? (
-          <div className="admin-empty">暂无友链。</div>
+
+        <div className="admin-toolbar" style={{ marginBottom: 14 }}>
+          {(
+            [
+              { key: "all", label: `全部 (${items.length})` },
+              {
+                key: "pending",
+                label: `待审核 (${pendingCount})`,
+              },
+              {
+                key: "approved",
+                label: `已通过 (${items.filter((i) => i.status === "approved").length})`,
+              },
+              {
+                key: "rejected",
+                label: `已拒绝 (${items.filter((i) => i.status === "rejected").length})`,
+              },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className={`admin-btn admin-btn-sm${statusTab === tab.key ? " admin-btn-primary" : ""}`}
+              onClick={() => setStatusTab(tab.key)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {filteredItems.length === 0 ? (
+          <div className="admin-empty">当前筛选下暂无友链记录。</div>
         ) : (
           <div className="admin-table-wrap">
             <table className="admin-table">
@@ -325,16 +454,30 @@ export function FriendsAdminClient({
                 </tr>
               </thead>
               <tbody>
-                {items.map((item) => (
+                {filteredItems.map((item) => (
                   <tr key={item.id}>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{item.name}</div>
+                      <div style={{ fontWeight: 600 }}>
+                        {item.name}{" "}
+                        {item.status === "pending" ? (
+                          <span className="admin-badge admin-badge-warn">
+                            待审核
+                          </span>
+                        ) : item.status === "rejected" ? (
+                          <span className="admin-badge">已拒绝</span>
+                        ) : null}
+                      </div>
                       <div
                         className="admin-mono"
                         style={{ fontSize: 11, color: "var(--ink-muted)" }}
                       >
                         {item.url}
                       </div>
+                      {item.applicantEmail ? (
+                        <div className="admin-help" style={{ fontSize: 11 }}>
+                          申请邮箱：{item.applicantEmail}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="admin-nowrap">{item.category}</td>
                     <td>
@@ -379,16 +522,40 @@ export function FriendsAdminClient({
                       )}
                     </td>
                     <td className="admin-num">{item.sortOrder}</td>
-                    <td style={{ textAlign: "right" }}>
-                      <button
-                        type="button"
-                        className="admin-btn admin-btn-sm admin-btn-danger"
-                        aria-label={`删除友链 ${item.name}`}
-                        title="删除友链"
-                        onClick={() => void onDelete(item)}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      <div style={{ display: "inline-flex", gap: 4 }}>
+                        {item.status !== "approved" ? (
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm admin-btn-primary"
+                            aria-label={`通过友链 ${item.name}`}
+                            title="审核通过并展示"
+                            onClick={() => void onReview(item, "approved")}
+                          >
+                            <Check size={13} />
+                          </button>
+                        ) : null}
+                        {item.status === "pending" ? (
+                          <button
+                            type="button"
+                            className="admin-btn admin-btn-sm"
+                            aria-label={`拒绝友链 ${item.name}`}
+                            title="拒绝申请"
+                            onClick={() => void onReview(item, "rejected")}
+                          >
+                            <X size={13} />
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-danger"
+                          aria-label={`删除友链 ${item.name}`}
+                          title="删除友链"
+                          onClick={() => void onDelete(item)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

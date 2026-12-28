@@ -15,14 +15,67 @@ import {
 } from "@/server/storage/friend-feed";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
 import { createSiteMediaRewriter } from "@/server/modules/media/blur";
-import type {
-  CreateFriendInput,
-  FriendFeedItemDto,
-  FriendFeedSyncSummary,
-  FriendHealthCheckSummary,
-  FriendLinkDto,
-  UpdateFriendInput,
+import {
+  applyFriendInput,
+  importOpmlInput,
+  type ApplyFriendInput,
+  type CreateFriendInput,
+  type FriendFeedItemDto,
+  type FriendFeedSyncSummary,
+  type FriendHealthCheckSummary,
+  type FriendLinkDto,
+  type FriendOpmlImportSummary,
+  type ImportOpmlInput,
+  type UpdateFriendInput,
 } from "./contracts";
+
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function isSafePublicHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      return false;
+    }
+    if (isIP(host) && !isPublicIp(host)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeFriendKey(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl.trim());
+    return `${u.hostname.toLowerCase()}${u.pathname.replace(/\/+$/, "").toLowerCase()}`;
+  } catch {
+    return rawUrl.trim().toLowerCase().replace(/\/+$/, "");
+  }
+}
 
 const CHECK_TIMEOUT_MS = 8_000;
 
@@ -177,6 +230,9 @@ export function createFriendsService(db: AppDatabase) {
       rssLastError: row.rssLastError ?? "",
       sortOrder: row.sortOrder,
       isVisible: row.isVisible,
+      status: row.status ?? "approved",
+      applicantEmail: row.applicantEmail ?? "",
+      reviewNote: row.reviewNote ?? "",
       lastCheckedAt: row.lastCheckedAt ? row.lastCheckedAt.toISOString() : null,
       lastStatusCode: row.lastStatusCode ?? null,
       lastCheckOk: row.lastCheckOk ?? null,
@@ -196,7 +252,12 @@ export function createFriendsService(db: AppDatabase) {
           return db
             .select()
             .from(friendLink)
-            .where(eq(friendLink.isVisible, true))
+            .where(
+              and(
+                eq(friendLink.isVisible, true),
+                eq(friendLink.status, "approved"),
+              ),
+            )
             .orderBy(asc(friendLink.sortOrder), asc(friendLink.id))
             .all()
             .map((row) => toDto(row, rw));
@@ -227,6 +288,7 @@ export function createFriendsService(db: AppDatabase) {
           rssUrl: input.rssUrl ?? "",
           sortOrder: input.sortOrder,
           isVisible: input.isVisible,
+          status: "approved",
           createdAt: now,
           updatedAt: now,
         })
@@ -235,6 +297,210 @@ export function createFriendsService(db: AppDatabase) {
       if (!created) throw errors.internal("创建友链失败");
       invalidateDbCache(db, ["friends"]);
       return toDto(created);
+    },
+
+    submitApplication(rawInput: ApplyFriendInput): FriendLinkDto {
+      const input = applyFriendInput.parse(rawInput);
+      if (input.honeypot.trim()) {
+        throw errors.badRequest("无效提交");
+      }
+      if (!isSafePublicHttpUrl(input.url)) {
+        throw errors.validation("站点 URL 必须为合法的公网 HTTP(S) 地址");
+      }
+      if (input.avatar && !isSafePublicHttpUrl(input.avatar)) {
+        throw errors.validation("头像 URL 必须为合法的公网 HTTP(S) 地址");
+      }
+      if (input.rssUrl && !isSafePublicHttpUrl(input.rssUrl)) {
+        throw errors.validation("RSS 地址必须为合法的公网 HTTP(S) 地址");
+      }
+
+      const incomingKey = normalizeFriendKey(input.url);
+      const existingAll = db
+        .select({ id: friendLink.id, url: friendLink.url, status: friendLink.status })
+        .from(friendLink)
+        .all();
+      const dup = existingAll.find(
+        (row) => normalizeFriendKey(row.url) === incomingKey,
+      );
+      if (dup) {
+        if (dup.status === "pending") {
+          throw errors.conflict("该站点已在待审核队列中，请耐心等待站长审核。");
+        }
+        if (dup.status === "approved") {
+          throw errors.conflict("该站点已收录在友链名录中，无需重复申请。");
+        }
+      }
+
+      const now = new Date();
+      const created = db
+        .insert(friendLink)
+        .values({
+          name: input.name,
+          url: input.url,
+          avatar: input.avatar,
+          description: input.description,
+          category: "友邻",
+          rssUrl: input.rssUrl,
+          sortOrder: 100,
+          isVisible: false,
+          status: "pending",
+          applicantEmail: input.applicantEmail,
+          reviewNote: "",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning()
+        .get();
+      if (!created) throw errors.internal("提交友链申请失败");
+      invalidateDbCache(db, ["friends"]);
+      return toDto(created);
+    },
+
+    exportOpml(siteTitle: string, siteUrl: string): string {
+      const friends = this.listPublic().filter((f) => f.rssUrl.trim().length > 0);
+      const grouped = new Map<string, FriendLinkDto[]>();
+      for (const f of friends) {
+        const key = f.category || "友邻";
+        const list = grouped.get(key) ?? [];
+        list.push(f);
+        grouped.set(key, list);
+      }
+
+      const lines: string[] = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<opml version="2.0">',
+        "  <head>",
+        `    <title>${escapeXmlAttr(`${siteTitle} · 友链 RSS 订阅合集`)}</title>`,
+        `    <dateCreated>${new Date().toUTCString()}</dateCreated>`,
+        `    <docs>${escapeXmlAttr(`${siteUrl.replace(/\/+$/, "")}/friends`)}</docs>`,
+        "  </head>",
+        "  <body>",
+      ];
+
+      for (const [groupName, list] of grouped.entries()) {
+        lines.push(
+          `    <outline text="${escapeXmlAttr(groupName)}" title="${escapeXmlAttr(groupName)}">`,
+        );
+        for (const item of list) {
+          lines.push(
+            `      <outline type="rss" text="${escapeXmlAttr(item.name)}" title="${escapeXmlAttr(item.name)}" xmlUrl="${escapeXmlAttr(item.rssUrl)}" htmlUrl="${escapeXmlAttr(item.url)}"${item.description ? ` description="${escapeXmlAttr(item.description)}"` : ""} />`,
+          );
+        }
+        lines.push("    </outline>");
+      }
+
+      lines.push("  </body>", "</opml>", "");
+      return lines.join("\n");
+    },
+
+    importOpml(rawInput: ImportOpmlInput): FriendOpmlImportSummary {
+      const input = importOpmlInput.parse(rawInput);
+      const outlineRegex = /<outline\b([^>]*?)\/?>/gi;
+      const attrRegex = /([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
+      const parsedEntries: Array<{
+        name: string;
+        url: string;
+        rssUrl: string;
+        description: string;
+      }> = [];
+
+      let match: RegExpExecArray | null;
+      while ((match = outlineRegex.exec(input.xml)) !== null) {
+        const attrChunk = match[1] ?? "";
+        const attrs = new Map<string, string>();
+        let aMatch: RegExpExecArray | null;
+        attrRegex.lastIndex = 0;
+        while ((aMatch = attrRegex.exec(attrChunk)) !== null) {
+          const k = aMatch[1]!.toLowerCase();
+          const v = decodeXmlEntities((aMatch[2] ?? aMatch[3] ?? "").trim());
+          attrs.set(k, v);
+        }
+
+        const xmlUrl = attrs.get("xmlurl") ?? "";
+        const htmlUrl = attrs.get("htmlurl") ?? "";
+        const rawTarget = htmlUrl || xmlUrl;
+        if (!rawTarget) continue;
+        const name = (
+          attrs.get("title") ||
+          attrs.get("text") ||
+          rawTarget
+        ).slice(0, 80);
+        const description = (attrs.get("description") ?? "").slice(0, 400);
+        parsedEntries.push({
+          name,
+          url: htmlUrl || xmlUrl,
+          rssUrl: xmlUrl,
+          description,
+        });
+      }
+
+      if (parsedEntries.length === 0) {
+        throw errors.validation("未在 OPML 文件中识别到任何有效的 <outline> 订阅项");
+      }
+
+      let imported = 0;
+      let skipped = 0;
+      let failed = 0;
+      const now = new Date();
+
+      db.transaction(
+        (tx) => {
+          const existingKeys = new Set(
+            tx
+              .select({ url: friendLink.url, rssUrl: friendLink.rssUrl })
+              .from(friendLink)
+              .all()
+              .flatMap((row) => [
+                normalizeFriendKey(row.url),
+                ...(row.rssUrl ? [normalizeFriendKey(row.rssUrl)] : []),
+              ]),
+          );
+
+          for (const entry of parsedEntries.slice(0, 300)) {
+            if (
+              !isSafePublicHttpUrl(entry.url) ||
+              (entry.rssUrl && !isSafePublicHttpUrl(entry.rssUrl))
+            ) {
+              failed += 1;
+              continue;
+            }
+            const urlKey = normalizeFriendKey(entry.url);
+            const rssKey = entry.rssUrl ? normalizeFriendKey(entry.rssUrl) : "";
+            if (existingKeys.has(urlKey) || (rssKey && existingKeys.has(rssKey))) {
+              skipped += 1;
+              continue;
+            }
+            tx.insert(friendLink)
+              .values({
+                name: entry.name,
+                url: entry.url,
+                avatar: "",
+                description: entry.description,
+                category: input.category,
+                rssUrl: entry.rssUrl,
+                sortOrder: 50,
+                isVisible: true,
+                status: "approved",
+                applicantEmail: "",
+                reviewNote: "",
+                createdAt: now,
+                updatedAt: now,
+              })
+              .run();
+            existingKeys.add(urlKey);
+            if (rssKey) existingKeys.add(rssKey);
+            imported += 1;
+          }
+        },
+        { behavior: "immediate" },
+      );
+
+      if (imported > 0) {
+        invalidateDbCache(db, ["friends"]);
+      }
+
+      return { imported, skipped, failed };
     },
 
     update(id: number, input: UpdateFriendInput): FriendLinkDto {
@@ -261,6 +527,10 @@ export function createFriendsService(db: AppDatabase) {
             : {}),
           ...(input.isVisible !== undefined
             ? { isVisible: input.isVisible }
+            : {}),
+          ...(input.status !== undefined ? { status: input.status } : {}),
+          ...(input.reviewNote !== undefined
+            ? { reviewNote: input.reviewNote }
             : {}),
           updatedAt: new Date(),
         })
@@ -348,7 +618,12 @@ export function createFriendsService(db: AppDatabase) {
             })
             .from(friendFeedItem)
             .innerJoin(friendLink, eq(friendFeedItem.friendId, friendLink.id))
-            .where(eq(friendLink.isVisible, true))
+            .where(
+              and(
+                eq(friendLink.isVisible, true),
+                eq(friendLink.status, "approved"),
+              ),
+            )
             .orderBy(desc(friendFeedItem.publishedAt), desc(friendFeedItem.id))
             .limit(capped)
             .all();
@@ -374,7 +649,12 @@ export function createFriendsService(db: AppDatabase) {
       const rows = db
         .select()
         .from(friendLink)
-        .where(eq(friendLink.isVisible, true))
+        .where(
+          and(
+            eq(friendLink.isVisible, true),
+            eq(friendLink.status, "approved"),
+          ),
+        )
         .all()
         .filter((f) => f.rssUrl.trim().length > 0);
 

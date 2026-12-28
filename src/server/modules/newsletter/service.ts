@@ -1,26 +1,48 @@
 import "server-only";
 import crypto from "node:crypto";
-import { count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import {
+  album,
+  book,
+  memo,
   newsletterBroadcast,
   newsletterSubscriber,
   post,
 } from "@/server/db/schema";
 import { getPublicSiteUrl } from "@/server/env";
 import { errors } from "@/server/http/errors";
+import { renderMarkdown } from "@/server/markdown";
 import {
   createCommentMailerStore,
   dispatchReplyEmail,
 } from "@/server/modules/comments/mailer";
 import { createSettingsService } from "@/server/modules/settings/service";
-import type {
-  BroadcastNewsletterInput,
-  NewsletterAdminOverview,
-  NewsletterBroadcastDto,
-  SubscribeNewsletterInput,
+import {
+  broadcastNewsletterInput,
+  sendTestNewsletterInput,
+  type BroadcastNewsletterInput,
+  type NewsletterAdminOverview,
+  type NewsletterBroadcastDto,
+  type NewsletterMonthlyDigest,
+  type NewsletterPreviewResult,
+  type SendTestNewsletterInput,
+  type SubscribeNewsletterInput,
 } from "./contracts";
+
+function csvCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function absolutizeEmailHtml(html: string, siteUrl: string): string {
+  const base = siteUrl.replace(/\/+$/, "");
+  return html.replace(
+    /\b(src|href)="(\/[^"]*)"/g,
+    (_m, attr: string, rel: string) => `${attr}="${base}${rel}"`,
+  );
+}
 
 function hashToken(raw: string): string {
   return crypto.createHash("sha256").update(raw).digest("hex");
@@ -259,72 +281,242 @@ export function createNewsletterService(db: AppDatabase) {
       invalidateDbCache(db, ["newsletter"]);
     },
 
-    async broadcastPost(
-      input: BroadcastNewsletterInput,
-      fetcher: typeof fetch = fetch,
-    ): Promise<NewsletterBroadcastDto> {
-      const mailConfig = mailerStore.getRuntimeMailConfig();
-      if (!mailConfig) {
-        throw errors.badRequest(
-          "请先在「评论留言 → 高级设置」中启用并配置邮件发送通道。",
-        );
-      }
-
-      const targetPost = db
-        .select()
-        .from(post)
-        .where(eq(post.id, input.postId))
-        .get();
-      if (!targetPost || targetPost.status !== "published") {
-        throw errors.notFound("仅支持推送已发布的文章或笔记");
-      }
-      if (targetPost.visibility !== "public") {
-        throw errors.validation("加密或仅登录可见的文章不可直接群发邮件");
-      }
-
-      const recipients = db
+    exportSubscribersCsv(): { filename: string; csv: string; count: number } {
+      const rows = db
         .select()
         .from(newsletterSubscriber)
-        .where(eq(newsletterSubscriber.status, "active"))
+        .orderBy(desc(newsletterSubscriber.createdAt))
+        .all();
+      const header = [
+        "email",
+        "status",
+        "confirmedAt",
+        "unsubscribedAt",
+        "createdAt",
+      ]
+        .map(csvCell)
+        .join(",");
+      const bodyLines = rows.map((r) =>
+        [
+          r.email,
+          r.status,
+          r.confirmedAt?.toISOString() ?? "",
+          r.unsubscribedAt?.toISOString() ?? "",
+          r.createdAt.toISOString(),
+        ]
+          .map(csvCell)
+          .join(","),
+      );
+      const stamp = new Date().toISOString().slice(0, 10);
+      return {
+        filename: `folio-subscribers-${stamp}.csv`,
+        csv: `\uFEFF${[header, ...bodyLines].join("\n")}\n`,
+        count: rows.length,
+      };
+    },
+
+    generateMonthlyDigest(days = 30): NewsletterMonthlyDigest {
+      const safeDays = Math.min(365, Math.max(1, Math.floor(days)));
+      const since = new Date(Date.now() - safeDays * 86_400_000);
+      const siteUrl = getPublicSiteUrl().replace(/\/+$/, "");
+      const siteTitle = settingsService.getPublic().title || "Folio";
+      const now = new Date();
+      const monthLabel = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月`;
+
+      const recentPosts = db
+        .select({
+          title: post.title,
+          slug: post.slug,
+          kind: post.kind,
+          summary: post.summary,
+          publishedAt: post.publishedAt,
+        })
+        .from(post)
+        .where(
+          and(
+            eq(post.status, "published"),
+            eq(post.visibility, "public"),
+            inArray(post.kind, ["post", "note"]),
+            gte(post.publishedAt, since),
+          ),
+        )
+        .orderBy(desc(post.publishedAt))
+        .limit(20)
         .all();
 
-      if (recipients.length === 0) {
-        throw errors.badRequest("当前尚无已确认的有效订阅者");
+      const recentMemos = db
+        .select({
+          id: memo.id,
+          content: memo.content,
+          createdAt: memo.createdAt,
+        })
+        .from(memo)
+        .where(
+          and(
+            eq(memo.isPublic, true),
+            eq(memo.visibility, "public"),
+            gte(memo.createdAt, since),
+          ),
+        )
+        .orderBy(desc(memo.createdAt))
+        .limit(8)
+        .all();
+
+      const recentBooks = db
+        .select({
+          title: book.title,
+          author: book.author,
+          status: book.status,
+          review: book.review,
+        })
+        .from(book)
+        .where(and(eq(book.isVisible, true), gte(book.updatedAt, since)))
+        .orderBy(desc(book.updatedAt))
+        .limit(6)
+        .all();
+
+      const recentAlbums = db
+        .select({
+          title: album.title,
+          slug: album.slug,
+          photoCount: album.photoCount,
+        })
+        .from(album)
+        .where(
+          and(
+            eq(album.isPublic, true),
+            eq(album.visibility, "public"),
+            gte(album.updatedAt, since),
+          ),
+        )
+        .orderBy(desc(album.updatedAt))
+        .limit(6)
+        .all();
+
+      const sections: string[] = [
+        `各位朋友好，这是 **${siteTitle}** 近 ${safeDays} 天的书房更新合集：`,
+        "",
+      ];
+
+      if (recentPosts.length > 0) {
+        sections.push("## 新发布文章与笔记", "");
+        for (const p of recentPosts) {
+          const path =
+            p.kind === "note"
+              ? `/notes/${encodeURIComponent(p.slug)}`
+              : `/posts/${encodeURIComponent(p.slug)}`;
+          const tag = p.kind === "note" ? "笔记" : "长文";
+          sections.push(
+            `- [${tag}] [${p.title}](${siteUrl}${path})${p.summary ? ` — ${p.summary}` : ""}`,
+          );
+        }
+        sections.push("");
       }
 
-      const siteUrl = getPublicSiteUrl();
+      if (recentBooks.length > 0) {
+        sections.push("## 书架动态", "");
+        for (const b of recentBooks) {
+          const st =
+            b.status === "read"
+              ? "已读"
+              : b.status === "reading"
+                ? "在读"
+                : "书单";
+          sections.push(
+            `- 《${b.title}》${b.author ? `（${b.author}）` : ""} · ${st}${b.review ? `：${b.review.slice(0, 80)}` : ""}`,
+          );
+        }
+        sections.push("");
+      }
+
+      if (recentAlbums.length > 0) {
+        sections.push("## 近期影集", "");
+        for (const a of recentAlbums) {
+          sections.push(
+            `- [${a.title}](${siteUrl}/photos/${encodeURIComponent(a.slug)})（共 ${a.photoCount} 张）`,
+          );
+        }
+        sections.push("");
+      }
+
+      if (recentMemos.length > 0) {
+        sections.push("## 碎碎念精选", "");
+        for (const m of recentMemos.slice(0, 5)) {
+          const snippet = m.content.replace(/\s+/g, " ").trim().slice(0, 90);
+          sections.push(`- ${snippet}（[查看](${siteUrl}/memos/${m.id})）`);
+        }
+        sections.push("");
+      }
+
+      if (
+        recentPosts.length === 0 &&
+        recentBooks.length === 0 &&
+        recentAlbums.length === 0 &&
+        recentMemos.length === 0
+      ) {
+        sections.push("最近一段时间暂无公开更新，欢迎在此补充你的本期正文与近况分享。", "");
+      }
+
+      return {
+        subject: `[${siteTitle}] ${monthLabel}更新月报`,
+        markdown: sections.join("\n").trim(),
+        counts: {
+          posts: recentPosts.length,
+          memos: recentMemos.length,
+          books: recentBooks.length,
+          albums: recentAlbums.length,
+        },
+      };
+    },
+
+    async composeIssue(
+      rawInput: BroadcastNewsletterInput,
+      unsubscribePlaceholder = "__UNSUBSCRIBE_URL__",
+    ): Promise<{
+      postId: number | null;
+      subject: string;
+      htmlTemplate: string;
+      textTemplate: string;
+    }> {
+      const input = broadcastNewsletterInput.parse(rawInput);
+      const resolvedMode = input.mode ?? (input.postId ? "post" : "custom");
+      const siteUrl = getPublicSiteUrl().replace(/\/+$/, "");
       const siteTitle = settingsService.getPublic().title || "Folio";
-      const postPath =
-        targetPost.kind === "note"
-          ? `/notes/${targetPost.slug}`
-          : targetPost.kind === "page"
-            ? `/${targetPost.slug}`
-            : `/posts/${targetPost.slug}`;
-      const articleUrl = `${siteUrl}${postPath}`;
-      const subject =
-        input.customSubject.trim() || `[${siteTitle}] 新文发布：${targetPost.title}`;
-      const summary =
-        targetPost.summary.trim() ||
-        targetPost.content
-          .replace(/[#>*`[\]()!]/g, " ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 220);
 
-      let sentCount = 0;
-      let failedCount = 0;
-      let cursor = 0;
-      const CONCURRENCY = 4;
+      if (resolvedMode === "post") {
+        const targetPost = db
+          .select()
+          .from(post)
+          .where(eq(post.id, input.postId!))
+          .get();
+        if (!targetPost || targetPost.status !== "published") {
+          throw errors.notFound("仅支持推送已发布的文章或笔记");
+        }
+        if (targetPost.visibility !== "public") {
+          throw errors.validation("加密或仅登录可见的文章不可直接群发邮件");
+        }
+        const postPath =
+          targetPost.kind === "note"
+            ? `/notes/${targetPost.slug}`
+            : targetPost.kind === "page"
+              ? `/${targetPost.slug}`
+              : `/posts/${targetPost.slug}`;
+        const articleUrl = `${siteUrl}${postPath}`;
+        const subject =
+          input.customSubject.trim() ||
+          `[${siteTitle}] 新文发布：${targetPost.title}`;
+        const summary =
+          targetPost.summary.trim() ||
+          targetPost.content
+            .replace(/[#>*`[\]()!]/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 220);
 
-      const worker = async () => {
-        while (cursor < recipients.length) {
-          const sub = recipients[cursor]!;
-          cursor += 1;
-          const unsubUrl = `${siteUrl}/api/newsletter/unsubscribe?token=${encodeURIComponent(sub.unsubscribeToken)}`;
-          const introBlock = input.introNote.trim()
-            ? `<p style="margin:0 0 14px;font-size:14px;color:#4e4a44;white-space:pre-wrap;">${escapeHtml(input.introNote.trim())}</p>`
-            : "";
-          const html = `<!doctype html>
+        const introBlock = input.introNote.trim()
+          ? `<p style="margin:0 0 14px;font-size:14px;color:#4e4a44;white-space:pre-wrap;">${escapeHtml(input.introNote.trim())}</p>`
+          : "";
+        const htmlTemplate = `<!doctype html>
 <html lang="zh-CN">
 <body style="margin:0;padding:24px;background:#f7f5f0;color:#1f1d1a;font-family:system-ui,-apple-system,sans-serif;line-height:1.75;">
   <div style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e6dfd4;border-radius:10px;padding:26px;">
@@ -337,23 +529,160 @@ export function createNewsletterService(db: AppDatabase) {
     </p>
     <hr style="border:none;border-top:1px solid #eee8de;margin:20px 0 12px;" />
     <p style="margin:0;font-size:12px;color:#8a8278;">
-      你收到这封邮件是因为曾订阅「${escapeHtml(siteTitle)}」。随时可点击 <a href="${escapeHtml(unsubUrl)}" style="color:#8b3a2b;">一键退订</a>。
+      你收到这封邮件是因为曾订阅「${escapeHtml(siteTitle)}」。随时可点击 <a href="${unsubscribePlaceholder}" style="color:#8b3a2b;">一键退订</a>。
     </p>
   </div>
 </body>
 </html>`;
-          const text = [
-            `【${siteTitle}】${targetPost.title}`,
-            ...(input.introNote.trim() ? ["", input.introNote.trim()] : []),
-            ...(summary ? ["", summary] : []),
-            "",
-            `阅读全文：${articleUrl}`,
-            "",
-            `一键退订：${unsubUrl}`,
-          ].join("\n");
+        const textTemplate = [
+          `【${siteTitle}】${targetPost.title}`,
+          ...(input.introNote.trim() ? ["", input.introNote.trim()] : []),
+          ...(summary ? ["", summary] : []),
+          "",
+          `阅读全文：${articleUrl}`,
+          "",
+          `一键退订：${unsubscribePlaceholder}`,
+        ].join("\n");
+
+        return {
+          postId: targetPost.id,
+          subject,
+          htmlTemplate,
+          textTemplate,
+        };
+      }
+
+      // Custom editorial issue / monthly digest
+      const subject = input.customSubject.trim();
+      const renderedBody = absolutizeEmailHtml(
+        await renderMarkdown(input.markdownBody),
+        siteUrl,
+      );
+      const introBlock = input.introNote.trim()
+        ? `<p style="margin:0 0 16px;padding:12px 14px;background:#faf8f4;border-left:3px solid #8b3a2b;font-size:14px;color:#4e4a44;white-space:pre-wrap;">${escapeHtml(input.introNote.trim())}</p>`
+        : "";
+      const htmlTemplate = `<!doctype html>
+<html lang="zh-CN">
+<body style="margin:0;padding:24px;background:#f7f5f0;color:#1f1d1a;font-family:system-ui,-apple-system,sans-serif;line-height:1.75;">
+  <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e6dfd4;border-radius:10px;padding:28px;">
+    <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.12em;color:#8b3a2b;text-transform:uppercase;">${escapeHtml(siteTitle)} · 期刊来信</p>
+    <h1 style="margin:0 0 16px;font-size:22px;line-height:1.35;">${escapeHtml(subject)}</h1>
+    ${introBlock}
+    <div style="font-size:14.5px;color:#2b2824;line-height:1.8;">${renderedBody}</div>
+    <hr style="border:none;border-top:1px solid #eee8de;margin:24px 0 12px;" />
+    <p style="margin:0;font-size:12px;color:#8a8278;">
+      访问站点：<a href="${escapeHtml(siteUrl)}" style="color:#8b3a2b;">${escapeHtml(siteUrl)}</a> · 随时可点击 <a href="${unsubscribePlaceholder}" style="color:#8b3a2b;">一键退订</a>。
+    </p>
+  </div>
+</body>
+</html>`;
+      const textTemplate = [
+        subject,
+        ...(input.introNote.trim() ? ["", input.introNote.trim()] : []),
+        "",
+        input.markdownBody,
+        "",
+        `访问站点：${siteUrl}`,
+        `一键退订：${unsubscribePlaceholder}`,
+      ].join("\n");
+
+      return {
+        postId: null,
+        subject,
+        htmlTemplate,
+        textTemplate,
+      };
+    },
+
+    async previewIssue(
+      rawInput: BroadcastNewsletterInput,
+    ): Promise<NewsletterPreviewResult> {
+      const siteUrl = getPublicSiteUrl().replace(/\/+$/, "");
+      const composed = await this.composeIssue(
+        rawInput,
+        `${siteUrl}/api/newsletter/unsubscribe?token=preview`,
+      );
+      return {
+        subject: composed.subject,
+        html: composed.htmlTemplate,
+        text: composed.textTemplate,
+      };
+    },
+
+    async sendTestIssue(
+      rawInput: SendTestNewsletterInput,
+      fetcher: typeof fetch = fetch,
+    ): Promise<{ ok: boolean; email: string; subject: string }> {
+      const mailConfig = mailerStore.getRuntimeMailConfig();
+      if (!mailConfig) {
+        throw errors.badRequest(
+          "请先在「评论留言 → 高级设置」中启用并配置邮件发送通道。",
+        );
+      }
+      const parsed = sendTestNewsletterInput.parse(rawInput);
+      const preview = await this.previewIssue(parsed);
+      const subject = `[测试] ${preview.subject}`;
+      const ok = await dispatchReplyEmail(
+        {
+          to: parsed.testEmail,
+          subject,
+          html: preview.html,
+          text: preview.text,
+        },
+        mailConfig,
+        fetcher,
+      );
+      if (!ok) {
+        throw errors.upstream("测试邮件发送失败，请检查邮件通道配置");
+      }
+      return { ok: true, email: parsed.testEmail, subject };
+    },
+
+    async broadcastPost(
+      rawInput: BroadcastNewsletterInput,
+      fetcher: typeof fetch = fetch,
+    ): Promise<NewsletterBroadcastDto> {
+      const mailConfig = mailerStore.getRuntimeMailConfig();
+      if (!mailConfig) {
+        throw errors.badRequest(
+          "请先在「评论留言 → 高级设置」中启用并配置邮件发送通道。",
+        );
+      }
+
+      const composed = await this.composeIssue(rawInput);
+
+      const recipients = db
+        .select()
+        .from(newsletterSubscriber)
+        .where(eq(newsletterSubscriber.status, "active"))
+        .all();
+
+      if (recipients.length === 0) {
+        throw errors.badRequest("当前尚无已确认的有效订阅者");
+      }
+
+      const siteUrl = getPublicSiteUrl().replace(/\/+$/, "");
+      let sentCount = 0;
+      let failedCount = 0;
+      let cursor = 0;
+      const CONCURRENCY = 4;
+
+      const worker = async () => {
+        while (cursor < recipients.length) {
+          const sub = recipients[cursor]!;
+          cursor += 1;
+          const unsubUrl = `${siteUrl}/api/newsletter/unsubscribe?token=${encodeURIComponent(sub.unsubscribeToken)}`;
+          const html = composed.htmlTemplate.replaceAll(
+            "__UNSUBSCRIBE_URL__",
+            escapeHtml(unsubUrl),
+          );
+          const text = composed.textTemplate.replaceAll(
+            "__UNSUBSCRIBE_URL__",
+            unsubUrl,
+          );
 
           const ok = await dispatchReplyEmail(
-            { to: sub.email, subject, html, text },
+            { to: sub.email, subject: composed.subject, html, text },
             mailConfig,
             fetcher,
           ).catch(() => false);
@@ -372,8 +701,8 @@ export function createNewsletterService(db: AppDatabase) {
       const record = db
         .insert(newsletterBroadcast)
         .values({
-          postId: targetPost.id,
-          subject,
+          postId: composed.postId,
+          subject: composed.subject,
           recipientCount: recipients.length,
           sentCount,
           failedCount,
