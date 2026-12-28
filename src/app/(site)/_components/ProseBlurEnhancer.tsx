@@ -17,12 +17,18 @@ export function useProseBlurEnhancer(containerId: string) {
     useVisitorAuth();
 
   const authStateRef = useRef({ authLoaded, isSignedIn });
+  const restoreCallbacksRef = useRef<Set<() => void>>(new Set());
   useEffect(() => {
     authStateRef.current = { authLoaded, isSignedIn };
   }, [authLoaded, isSignedIn]);
 
-  // Keep overlay label text synchronized whenever auth status resolves or changes
+  // Keep overlay label text synchronized and re-blur revealed prose images on logout
   useEffect(() => {
+    if (authLoaded && !isSignedIn) {
+      for (const restore of restoreCallbacksRef.current) {
+        restore();
+      }
+    }
     const root = document.getElementById(containerId);
     if (!root) return;
     const frames = root.querySelectorAll<HTMLElement>(".folio-blur-frame[data-prose-blur='1']");
@@ -46,7 +52,7 @@ export function useProseBlurEnhancer(containerId: string) {
         );
       }
     });
-  }, [containerId, isSignedIn]);
+  }, [containerId, authLoaded, isSignedIn]);
 
   useEffect(() => {
     const root = document.getElementById(containerId);
@@ -229,9 +235,12 @@ export function useProseBlurEnhancer(containerId: string) {
       overlay.addEventListener("click", onOverlayClick);
       img.addEventListener("click", onImgClick);
       rehideBtn.addEventListener("click", restoreBlur);
+      const restoreSet = restoreCallbacksRef.current;
+      restoreSet.add(restoreBlur);
 
       cleanups.push(() => {
         disposed = true;
+        restoreSet.delete(restoreBlur);
         activeController?.abort();
         activeController = null;
         overlay.removeEventListener("click", onOverlayClick);

@@ -19,6 +19,8 @@ interface ProtectedImageProps {
   initialRevealedSrc?: string | null;
   /** Called only when clicking an image that is already sharp/unblurred. */
   onClickRevealed?: (resolvedSrc: string) => void;
+  /** Called when the user re-blurs this image or a borrowed URL becomes invalid. */
+  onReblur?: () => void;
   /** Compact badge styling for grid thumbnails (e.g. memos/photos). */
   compact?: boolean;
 }
@@ -63,12 +65,19 @@ function BlurredProtectedImage({
   height,
   initialRevealedSrc = null,
   onClickRevealed,
+  onReblur,
   compact = false,
   parsed,
 }: ProtectedImageProps & { parsed: ParsedBlurredMediaUrl }) {
   const parsedMediaId = parsed.mediaId;
-  const { authLoaded, isSignedIn, ensureLoaded, refresh, openLoginModal } =
-    useVisitorAuth();
+  const {
+    authLoaded,
+    isSignedIn,
+    authGeneration,
+    ensureLoaded,
+    refresh,
+    openLoginModal,
+  } = useVisitorAuth();
 
   const [loadingFull, setLoadingFull] = useState(false);
   const mountedRef = useRef(true);
@@ -91,9 +100,15 @@ function BlurredProtectedImage({
     forSrc: string;
     objectUrl: string;
     owned: boolean;
+    authGen: number;
   } | null>(() =>
     initialRevealedSrc
-      ? { forSrc: src, objectUrl: initialRevealedSrc, owned: false }
+      ? {
+          forSrc: src,
+          objectUrl: initialRevealedSrc,
+          owned: false,
+          authGen: authGeneration,
+        }
       : null,
   );
   const [errorState, setErrorState] = useState<{
@@ -101,7 +116,12 @@ function BlurredProtectedImage({
     text: string;
   } | null>(null);
 
-  const revealed = Boolean(resolved && resolved.forSrc === src);
+  const revealed = Boolean(
+    resolved &&
+      resolved.forSrc === src &&
+      resolved.authGen === authGeneration &&
+      (!authLoaded || isSignedIn),
+  );
   const resolvedObjectUrl = revealed ? resolved?.objectUrl ?? null : null;
   const errorMsg =
     errorState && errorState.forSrc === src ? errorState.text : null;
@@ -111,14 +131,21 @@ function BlurredProtectedImage({
     void ensureLoaded();
   }, [parsedMediaId, ensureLoaded]);
 
-  // Revoke only blob URLs created by this instance (never external borrowed URLs)
+  // Revoke owned blob URLs when unmounted, replaced, or invalidated by logout
   useEffect(() => {
     if (!resolved?.owned || !resolved.objectUrl) return;
     const objectUrl = resolved.objectUrl;
+    if (
+      resolved.authGen !== authGeneration ||
+      (authLoaded && !isSignedIn)
+    ) {
+      URL.revokeObjectURL(objectUrl);
+      return;
+    }
     return () => {
       URL.revokeObjectURL(objectUrl);
     };
-  }, [resolved?.objectUrl, resolved?.owned]);
+  }, [resolved, authGeneration, authLoaded, isSignedIn]);
 
   async function handleRevealClick(e: React.MouseEvent) {
     e.preventDefault();
@@ -165,7 +192,12 @@ function BlurredProtectedImage({
         return;
       }
       const objUrl = URL.createObjectURL(blob);
-      setResolved({ forSrc: requestedSrc, objectUrl: objUrl, owned: true });
+      setResolved({
+        forSrc: requestedSrc,
+        objectUrl: objUrl,
+        owned: true,
+        authGen: authGeneration,
+      });
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (mountedRef.current) {
@@ -186,6 +218,7 @@ function BlurredProtectedImage({
     e.stopPropagation();
     setResolved(null);
     setErrorState(null);
+    onReblur?.();
   }
 
   const displaySrc =
@@ -213,6 +246,12 @@ function BlurredProtectedImage({
           if (onClickRevealed) {
             e.stopPropagation();
             onClickRevealed(displaySrc);
+          }
+        }}
+        onError={() => {
+          if (revealed && resolved && !resolved.owned) {
+            setResolved(null);
+            onReblur?.();
           }
         }}
       />

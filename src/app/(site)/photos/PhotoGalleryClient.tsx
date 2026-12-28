@@ -74,6 +74,7 @@ export function PhotoGalleryClient({
             onClick={() => {
               setActiveSlug("");
               setLightboxIndex(null);
+              setRevealedMap({});
             }}
           >
             全部影像 ({photos.length})
@@ -86,6 +87,7 @@ export function PhotoGalleryClient({
               onClick={() => {
                 setActiveSlug(alb.slug);
                 setLightboxIndex(null);
+                setRevealedMap({});
               }}
             >
               {alb.title} ({alb.photoCount})
@@ -142,6 +144,14 @@ export function PhotoGalleryClient({
                         );
                         setLightboxIndex(idx);
                       }}
+                      onReblur={() =>
+                        setRevealedMap((prev) => {
+                          if (!(item.id in prev)) return prev;
+                          const next = { ...prev };
+                          delete next[item.id];
+                          return next;
+                        })
+                      }
                     />
                   ) : (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -204,6 +214,14 @@ export function PhotoGalleryClient({
                       key={activePhoto.id}
                       src={activePhoto.url}
                       initialRevealedSrc={revealedMap[activePhoto.id] ?? null}
+                      onReblur={() =>
+                        setRevealedMap((prev) => {
+                          if (!(activePhoto.id in prev)) return prev;
+                          const next = { ...prev };
+                          delete next[activePhoto.id];
+                          return next;
+                        })
+                      }
                       alt={
                         activePhoto.title || activePhoto.caption || "摄影作品"
                       }

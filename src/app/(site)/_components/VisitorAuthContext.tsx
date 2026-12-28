@@ -43,6 +43,7 @@ export interface LoginModalOptions {
 interface VisitorAuthContextValue {
   authLoaded: boolean;
   isSignedIn: boolean;
+  authGeneration: number;
   providers: OAuthPublicProviderInfo[];
   allowGuestComments: boolean;
   oauthUser: OAuthPublicUser | null;
@@ -68,6 +69,7 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
   const [allowGuestComments, setAllowGuestComments] = useState(true);
   const [oauthUser, setOauthUser] = useState<OAuthPublicUser | null>(null);
   const [adminUser, setAdminUser] = useState<VisitorAdminInfo | null>(null);
+  const [authGeneration, setAuthGeneration] = useState(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [authError, setAuthError] = useState(false);
 
@@ -105,14 +107,19 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
           const data = (await res.json()) as OAuthStatusResponse;
           const nextOauth = data.user ?? null;
           const nextAdmin = data.adminUser ?? null;
+          const prevSignedIn = snapshotRef.current.isSignedIn;
+          const nextSignedIn = Boolean(nextOauth || nextAdmin);
           setProviders(data.providers ?? []);
           setAllowGuestComments(data.allowGuestComments);
           setOauthUser(nextOauth);
           setAdminUser(nextAdmin);
+          if (prevSignedIn && !nextSignedIn) {
+            setAuthGeneration((g) => g + 1);
+          }
           setAuthError(false);
           loadedRef.current = true;
           snapshotRef.current = {
-            isSignedIn: Boolean(nextOauth || nextAdmin),
+            isSignedIn: nextSignedIn,
             oauthUser: nextOauth,
             adminUser: nextAdmin,
           };
@@ -144,9 +151,13 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
         credentials: "same-origin",
       });
       if (res.ok) {
+        const nextSignedIn = Boolean(snapshotRef.current.adminUser);
         setOauthUser(null);
+        if (!nextSignedIn) {
+          setAuthGeneration((g) => g + 1);
+        }
         snapshotRef.current = {
-          isSignedIn: Boolean(snapshotRef.current.adminUser),
+          isSignedIn: nextSignedIn,
           oauthUser: null,
           adminUser: snapshotRef.current.adminUser,
         };
@@ -205,6 +216,7 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
     () => ({
       authLoaded,
       isSignedIn,
+      authGeneration,
       providers,
       allowGuestComments,
       oauthUser,
@@ -219,6 +231,7 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
     [
       adminUser,
       allowGuestComments,
+      authGeneration,
       authLoaded,
       closeLoginModal,
       ensureLoaded,
