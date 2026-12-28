@@ -93,4 +93,49 @@ describe("Markdown pipeline", () => {
     expect(html).toContain('<h2 id="english-version-privacy-policy">');
     expect(html).toContain('<h2 id="english-version-terms-of-service">');
   });
+
+  it("compiles LaTeX math into genuine XSS-safe MathML and renders Mermaid SVG diagrams", async () => {
+    const md = [
+      "行内公式 $E = mc^2$ 与分式 $\\frac{\\alpha + 1}{\\sqrt{x}}$，价格 $100 和 $200 保持原样。",
+      "",
+      "$$\\sum_{i=1}^{n} x_i = \\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}$$",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  A[用户输入] --> B{校验}",
+      "  B -->|通过| C((SQLite))",
+      "```",
+      "",
+      "```mermaid",
+      "sequenceDiagram",
+      "  Browser->>Server: GET /llms.txt",
+      "  Server-->>Browser: 200 text/markdown",
+      "```",
+      "",
+      "```mermaid",
+      "pie",
+      "  title 内容分布",
+      '  "长文" : 60',
+      '  "笔记" : 40',
+      "```",
+    ].join("\n");
+
+    const html = await renderMarkdown(md);
+    // Genuine MathML Core elements
+    expect(html).toContain('<math xmlns="http://www.w3.org/1998/Math/MathML"');
+    expect(html).toContain("<mfrac>");
+    expect(html).toContain("<msqrt>");
+    expect(html).toContain("<msup>");
+    expect(html).toContain("<munderover>");
+    expect(html).toContain("<mtable>");
+    // Plain prices untouched
+    expect(html).toContain("$100");
+    expect(html).toContain("$200");
+    // Mermaid SVG diagrams
+    expect(html).toContain('class="prose-mermaid"');
+    expect(html).toContain('aria-label="Mermaid 流程图"');
+    expect(html).toContain('aria-label="Mermaid 时序图"');
+    expect(html).toContain('aria-label="内容分布"');
+    expect(html).toContain("<svg");
+  });
 });

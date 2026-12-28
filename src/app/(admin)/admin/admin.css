@@ -2703,3 +2703,73 @@ a.admin-media-ref-pill:hover {
   color: var(--ink-muted);
   min-width: 24px;
 }
+
+/* Digital Garden Health Audit & Preview Mermaid/Math */
+.admin-garden-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 960px) {
+  .admin-garden-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.admin-garden-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  background: var(--surface-muted);
+}
+
+.admin-garden-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+.admin-garden-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-garden-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.admin-garden-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.admin-md-preview .prose-mermaid {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.admin-md-preview .prose-math-block {
+  margin: 12px 0;
+  padding: 10px;
+  overflow-x: auto;
+  text-align: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}

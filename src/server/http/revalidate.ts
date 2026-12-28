@@ -20,6 +20,7 @@ export function revalidateContent(slug?: string): void {
   safeRevalidatePath("/search");
   safeRevalidatePath("/rss.xml");
   safeRevalidatePath("/feed.json");
+  safeRevalidatePath("/llms.txt");
   safeRevalidatePath("/sitemap.xml");
   if (slug) {
     safeRevalidatePath(`/posts/${slug}`);

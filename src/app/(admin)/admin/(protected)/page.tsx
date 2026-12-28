@@ -6,7 +6,7 @@ import { getCommentsService } from "@/server/modules/comments";
 import { getImagebedService } from "@/server/modules/imagebed";
 import { getMediaService } from "@/server/modules/media";
 import { getMemosService } from "@/server/modules/memos";
-import { getPostsService } from "@/server/modules/posts";
+import { getDigitalGardenHealth, getPostsService } from "@/server/modules/posts";
 import { getReactionsService } from "@/server/modules/reactions";
 import { POST_KIND_LABELS, POST_STATUS_META } from "../_lib/constants";
 
@@ -22,6 +22,7 @@ export default function AdminDashboardPage() {
   const mediaTotal = getMediaService().countAll();
   const imagebed = getImagebedService().getSettings();
   const recentAudits = getAuditService().list({ page: 1, size: 8 });
+  const gardenHealth = getDigitalGardenHealth();
 
   return (
     <div>
@@ -199,6 +200,104 @@ export default function AdminDashboardPage() {
           )}
         </section>
       </div>
+
+      {/* Digital Garden Health Audit */}
+      <section className="admin-card" style={{ marginTop: 20 }}>
+        <h2 className="admin-card-title">
+          <span>数字花园健康体检</span>
+          <span className="admin-help admin-num">
+            共 {gardenHealth.summary.totalNotes} 篇笔记 · 萌芽{" "}
+            {gardenHealth.summary.seedlingCount} / 成长{" "}
+            {gardenHealth.summary.buddingCount} / 常青{" "}
+            {gardenHealth.summary.evergreenCount}
+          </span>
+        </h2>
+
+        <div className="admin-garden-grid">
+          <div className="admin-garden-box">
+            <div className="admin-garden-box-head">
+              <strong>悬空死链 [[slug]]</strong>
+              <span
+                className={
+                  gardenHealth.summary.danglingLinkCount > 0
+                    ? "admin-badge admin-badge-warn"
+                    : "admin-badge admin-badge-ok"
+                }
+              >
+                {gardenHealth.summary.danglingLinkCount}
+              </span>
+            </div>
+            {gardenHealth.danglingLinks.length === 0 ? (
+              <p className="admin-help">所有双向链接均有对应文章或笔记。</p>
+            ) : (
+              <ul className="admin-garden-list">
+                {gardenHealth.danglingLinks.slice(0, 8).map((item) => (
+                  <li key={item.slug} className="admin-garden-item">
+                    <div style={{ minWidth: 0 }}>
+                      <code className="admin-mono">[[{item.slug}]]</code>
+                      <div className="admin-help">
+                        引用自：{item.sources.map((s) => s.title).join("、")}
+                      </div>
+                    </div>
+                    <Link
+                      href={`/admin/posts/new?kind=note&slug=${encodeURIComponent(item.slug)}&title=${encodeURIComponent(item.slug)}`}
+                      className="admin-btn admin-btn-sm"
+                    >
+                      新建笔记
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="admin-garden-box">
+            <div className="admin-garden-box-head">
+              <strong>零入链孤儿笔记</strong>
+              <span className="admin-badge">
+                {gardenHealth.summary.orphanNoteCount}
+              </span>
+            </div>
+            {gardenHealth.orphanNotes.length === 0 ? (
+              <p className="admin-help">每篇笔记都已融入知识网络。</p>
+            ) : (
+              <ul className="admin-garden-list">
+                {gardenHealth.orphanNotes.slice(0, 8).map((item) => (
+                  <li key={item.id} className="admin-garden-item">
+                    <Link href={`/admin/posts/${item.id}`}>{item.title}</Link>
+                    <span className="admin-help admin-num">
+                      出链 {item.outboundCount}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="admin-garden-box">
+            <div className="admin-garden-box-head">
+              <strong>长期萌芽笔记（≥30 天未打磨）</strong>
+              <span className="admin-badge">
+                {gardenHealth.summary.staleSeedlingCount}
+              </span>
+            </div>
+            {gardenHealth.staleSeedlings.length === 0 ? (
+              <p className="admin-help">暂无长期停滞的萌芽笔记。</p>
+            ) : (
+              <ul className="admin-garden-list">
+                {gardenHealth.staleSeedlings.slice(0, 8).map((item) => (
+                  <li key={item.id} className="admin-garden-item">
+                    <Link href={`/admin/posts/${item.id}`}>{item.title}</Link>
+                    <span className="admin-help admin-num">
+                      {item.daysStale} 天前
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

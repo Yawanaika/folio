@@ -10922,3 +10922,58 @@ html[data-reading-focus="true"] .site-footer:hover {
 .memo-detail-wrap {
   max-width: 720px;
 }
+
+/* Native MathML & Server-Rendered Mermaid Diagrams */
+.prose-math-inline math {
+  font-size: 1.02em;
+}
+
+.prose-math-block {
+  margin: 1.4em 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  text-align: center;
+  border-radius: 6px;
+  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+}
+
+.prose-math-block math {
+  font-size: 1.12em;
+}
+
+.prose-mermaid {
+  margin: 1.5em 0;
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-elevated);
+}
+
+.prose-mermaid-canvas {
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  color: var(--ink);
+}
+
+.prose-mermaid-svg {
+  display: block;
+}
+
+.prose-mermaid-source {
+  margin-top: 10px;
+  border-top: 1px solid var(--rule);
+  padding-top: 8px;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.prose-mermaid-source summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.prose-mermaid-source pre {
+  margin-top: 8px;
+}

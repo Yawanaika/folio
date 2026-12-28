@@ -69,6 +69,11 @@ interface PostEditorClientProps {
   initialDraft?: PostDraftDto | null;
   categories: CategoryDto[];
   seriesList?: SeriesDto[];
+  initialDefaults?: {
+    kind?: PostKind;
+    slug?: string;
+    title?: string;
+  };
 }
 
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -96,18 +101,28 @@ export function PostEditorClient({
   initialDraft,
   categories,
   seriesList = [],
+  initialDefaults,
 }: PostEditorClientProps) {
   const router = useRouter();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [title, setTitle] = useState(initialPost?.title ?? "");
-  const [slug, setSlug] = useState(initialPost?.slug ?? "");
-  const [slugTouched, setSlugTouched] = useState(mode === "edit");
-  const [kind, setKind] = useState<PostKind>(initialPost?.kind ?? "post");
+  const [title, setTitle] = useState(
+    initialPost?.title ?? initialDefaults?.title ?? "",
+  );
+  const [slug, setSlug] = useState(
+    initialPost?.slug ?? initialDefaults?.slug ?? "",
+  );
+  const [slugTouched, setSlugTouched] = useState(
+    mode === "edit" || Boolean(initialDefaults?.slug),
+  );
+  const [kind, setKind] = useState<PostKind>(
+    initialPost?.kind ?? initialDefaults?.kind ?? "post",
+  );
   const [maturity, setMaturity] = useState<PostMaturity | "">(
-    initialPost?.maturity ?? "",
+    initialPost?.maturity ??
+      (initialDefaults?.kind === "note" ? "seedling" : ""),
   );
   const [status, setStatus] = useState<PostStatus>(
     initialPost?.status ?? "draft",

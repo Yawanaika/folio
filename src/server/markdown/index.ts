@@ -17,6 +17,8 @@ import {
   getCachedMarkdown,
   setCachedMarkdown,
 } from "./cache";
+import { compileLatexToMathMlHast } from "./mathml";
+import { renderMermaidToSvgHast } from "./mermaid";
 
 export interface TocEntry {
   level: 2 | 3;
@@ -614,56 +616,9 @@ function rehypeTufteSidenotes() {
   };
 }
 
-const LATEX_SYMBOLS: Array<[RegExp, string]> = [
-  [/\\alpha(?![A-Za-z])/g, "α"],
-  [/\\beta(?![A-Za-z])/g, "β"],
-  [/\\gamma(?![A-Za-z])/g, "γ"],
-  [/\\delta(?![A-Za-z])/g, "δ"],
-  [/\\epsilon(?![A-Za-z])|\\varepsilon(?![A-Za-z])/g, "ε"],
-  [/\\theta(?![A-Za-z])/g, "θ"],
-  [/\\lambda(?![A-Za-z])/g, "λ"],
-  [/\\mu(?![A-Za-z])/g, "μ"],
-  [/\\pi(?![A-Za-z])/g, "π"],
-  [/\\sigma(?![A-Za-z])/g, "σ"],
-  [/\\omega(?![A-Za-z])/g, "ω"],
-  [/\\Omega(?![A-Za-z])/g, "Ω"],
-  [/\\Delta(?![A-Za-z])/g, "Δ"],
-  [/\\Sigma(?![A-Za-z])|\\sum(?![A-Za-z])/g, "∑"],
-  [/\\prod(?![A-Za-z])/g, "∏"],
-  [/\\int(?![A-Za-z])/g, "∫"],
-  [/\\infty(?![A-Za-z])/g, "∞"],
-  [/\\le(?![A-Za-z])|\\leq(?![A-Za-z])/g, "≤"],
-  [/\\ge(?![A-Za-z])|\\geq(?![A-Za-z])/g, "≥"],
-  [/\\neq(?![A-Za-z])|\\ne(?![A-Za-z])/g, "≠"],
-  [/\\approx(?![A-Za-z])/g, "≈"],
-  [/\\times(?![A-Za-z])/g, "×"],
-  [/\\cdot(?![A-Za-z])/g, "·"],
-  [/\\pm(?![A-Za-z])/g, "±"],
-  [/\\to(?![A-Za-z])|\\rightarrow(?![A-Za-z])/g, "→"],
-  [/\\leftarrow(?![A-Za-z])/g, "←"],
-  [/\\Rightarrow(?![A-Za-z])/g, "⇒"],
-  [/\\in(?![A-Za-z])/g, "∈"],
-  [/\\subset(?![A-Za-z])/g, "⊂"],
-  [/\\forall(?![A-Za-z])/g, "∀"],
-  [/\\exists(?![A-Za-z])/g, "∃"],
-  [/\\partial(?![A-Za-z])/g, "∂"],
-  [/\\nabla(?![A-Za-z])/g, "∇"],
-];
-
-function formatSimpleLatex(expr: string): string {
-  let out = expr.trim();
-  out = out.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1) / ($2)");
-  out = out.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
-  for (const [pattern, glyph] of LATEX_SYMBOLS) {
-    out = out.replace(pattern, glyph);
-  }
-  out = out.replace(/\\(?:text|mathrm|mathbf)\{([^{}]+)\}/g, "$1");
-  return out;
-}
-
 /**
- * Lightweight, XSS-safe server-side math formatter for `$$...$$` and inline `$...$`
- * expressions inside sanitized prose text nodes (skips `<code>` / `<pre>`).
+ * Server-side LaTeX → MathML Core compiler for `$$...$$` display equations and
+ * inline `$...$` expressions inside sanitized prose text nodes (skips `<code>` / `<pre>`).
  */
 function rehypeMathExpressions() {
   return (tree: HastNode) => {
@@ -674,9 +629,39 @@ function rehypeMathExpressions() {
           (node.tagName === "code" || node.tagName === "pre"));
       if (nextCode || !node.children) return;
 
+      // Handle standalone display math paragraph: <p>$$...$$</p>
+      if (
+        node.type === "element" &&
+        node.tagName === "p" &&
+        node.children.length === 1 &&
+        node.children[0]?.type === "text" &&
+        typeof node.children[0].value === "string"
+      ) {
+        const trimmed = node.children[0].value.trim();
+        if (
+          trimmed.startsWith("$$") &&
+          trimmed.endsWith("$$") &&
+          trimmed.length > 4
+        ) {
+          const inner = trimmed.slice(2, -2).trim();
+          node.tagName = "div";
+          node.properties = {
+            className: ["prose-math-block"],
+            role: "math",
+            "aria-label": inner,
+          };
+          node.children = [compileLatexToMathMlHast(inner, true) as HastNode];
+          return;
+        }
+      }
+
       const updated: HastNode[] = [];
       for (const child of node.children) {
-        if (child.type === "text" && typeof child.value === "string" && child.value.includes("$")) {
+        if (
+          child.type === "text" &&
+          typeof child.value === "string" &&
+          child.value.includes("$")
+        ) {
           const text = child.value;
           const regex = /(\$\$[\s\S]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$)/g;
           let lastIdx = 0;
@@ -705,7 +690,9 @@ function rehypeMathExpressions() {
                 role: "math",
                 "aria-label": inner.trim(),
               },
-              children: [{ type: "text", value: formatSimpleLatex(inner) }],
+              children: [
+                compileLatexToMathMlHast(inner, isBlock) as HastNode,
+              ],
             });
             lastIdx = m.index + token.length;
           }
@@ -722,6 +709,89 @@ function rehypeMathExpressions() {
       node.children = updated;
     };
     walk(tree, false);
+  };
+}
+
+/**
+ * Converts fenced `mermaid` code blocks into XSS-safe server-rendered SVG diagrams
+ * with a collapsible source fallback. Runs after `rehypeSanitize` and before highlight.
+ */
+function rehypeMermaidDiagrams() {
+  return (tree: HastNode) => {
+    const walk = (node: HastNode) => {
+      if (!node.children) return;
+      for (let i = 0; i < node.children.length; i += 1) {
+        const child = node.children[i]!;
+        if (
+          child.type === "element" &&
+          child.tagName === "pre" &&
+          child.children?.length === 1 &&
+          child.children[0]?.type === "element" &&
+          child.children[0].tagName === "code"
+        ) {
+          const codeNode = child.children[0];
+          const cls = codeNode.properties?.className;
+          const isMermaid =
+            Array.isArray(cls) &&
+            cls.some(
+              (c) =>
+                typeof c === "string" &&
+                (c === "language-mermaid" || c === "lang-mermaid"),
+            );
+          if (isMermaid) {
+            const rawSource = collectText(codeNode).trim();
+            const svg = renderMermaidToSvgHast(rawSource);
+            if (svg) {
+              node.children[i] = {
+                type: "element",
+                tagName: "figure",
+                properties: {
+                  className: ["prose-mermaid"],
+                  "data-mermaid": "1",
+                },
+                children: [
+                  {
+                    type: "element",
+                    tagName: "div",
+                    properties: { className: ["prose-mermaid-canvas"] },
+                    children: [svg as HastNode],
+                  },
+                  {
+                    type: "element",
+                    tagName: "details",
+                    properties: { className: ["prose-mermaid-source"] },
+                    children: [
+                      {
+                        type: "element",
+                        tagName: "summary",
+                        properties: {},
+                        children: [{ type: "text", value: "查看 Mermaid 源码" }],
+                      },
+                      {
+                        type: "element",
+                        tagName: "pre",
+                        properties: {},
+                        children: [
+                          {
+                            type: "element",
+                            tagName: "code",
+                            properties: {},
+                            children: [{ type: "text", value: rawSource }],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              };
+              continue;
+            }
+          }
+        }
+        walk(child);
+      }
+    };
+    walk(tree);
   };
 }
 
@@ -762,6 +832,7 @@ const parseAndSanitizeProcessor = unified()
   .use(rehypeExternalLinks)
   .use(rehypeTufteSidenotes)
   .use(rehypeMathExpressions)
+  .use(rehypeMermaidDiagrams)
   .use(rehypeVideoEmbeds)
   .freeze();
 
