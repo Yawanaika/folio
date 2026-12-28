@@ -550,8 +550,12 @@ export function PostEditorClient({
     content: string;
     cover: string;
     categoryId: number | null;
+    seriesId?: number | null;
+    seriesOrder?: number;
     tags: string[];
     status: PostStatus;
+    visibility?: ContentVisibility;
+    accessHint?: string;
     isPinned: boolean;
     publishedAt?: string | null;
     scheduledAt: string | null;
@@ -564,8 +568,20 @@ export function PostEditorClient({
     setContent(fields.content);
     setCover(fields.cover);
     setCategoryId(fields.categoryId ? String(fields.categoryId) : "");
+    if (fields.seriesId !== undefined) {
+      setSeriesId(fields.seriesId ? String(fields.seriesId) : "");
+    }
+    if (fields.seriesOrder !== undefined) {
+      setSeriesOrder(String(fields.seriesOrder));
+    }
     setTagsText(fields.tags.join(", "));
     setStatus(fields.status);
+    if (fields.visibility !== undefined) {
+      setVisibility(fields.visibility);
+    }
+    if (fields.accessHint !== undefined) {
+      setAccessHint(fields.accessHint);
+    }
     setIsPinned(fields.isPinned);
     if (fields.publishedAt !== undefined) {
       setPublishedAt(fields.publishedAt);
@@ -599,6 +615,7 @@ export function PostEditorClient({
 
   function handleRevisionRestored(restored: PostDetailDto) {
     const restoredTags = restored.tags.map((t) => t.name);
+    const restoredSeriesId = restored.series ? restored.series.id : null;
     applyFormFields({
       kind: restored.kind,
       maturity: restored.maturity,
@@ -608,8 +625,12 @@ export function PostEditorClient({
       content: restored.content,
       cover: restored.cover,
       categoryId: restored.category ? restored.category.id : null,
+      seriesId: restoredSeriesId,
+      seriesOrder: restored.seriesOrder,
       tags: restoredTags,
       status: restored.status,
+      visibility: restored.visibility,
+      accessHint: restored.accessHint,
       isPinned: restored.isPinned,
       publishedAt: restored.publishedAt,
       scheduledAt: restored.scheduledAt,
@@ -623,11 +644,16 @@ export function PostEditorClient({
       content: restored.content,
       cover: restored.cover,
       categoryId: restored.category ? restored.category.id : null,
+      seriesId: restoredSeriesId,
+      seriesOrder: restored.seriesOrder,
       tags: restoredTags,
       status: restored.status,
+      visibility: restored.visibility,
+      accessHint: restored.accessHint,
       isPinned: restored.isPinned,
       publishedAt: restored.publishedAt,
-      scheduledAt: restored.scheduledAt,
+      scheduledAt:
+        restored.status === "scheduled" ? restored.scheduledAt : null,
     });
     setRevisionsOpen(false);
     setNotice({ type: "ok", text: "已回滚至所选历史版本" });

@@ -1535,6 +1535,16 @@ export function createPostsService(db: AppDatabase) {
       if (!rev) throw errors.notFound("历史版本不存在");
 
       const snapshot = postSnapshotSchema.parse(rev.snapshotJson);
+      const existingPost = db
+        .select({
+          id: post.id,
+          accessPasswordHash: post.accessPasswordHash,
+        })
+        .from(post)
+        .where(eq(post.id, postId))
+        .get();
+      if (!existingPost) throw errors.notFound("文章不存在");
+
       let resolvedCategoryId = snapshot.categoryId;
       if (resolvedCategoryId !== null) {
         const catExists = db
@@ -1546,6 +1556,29 @@ export function createPostsService(db: AppDatabase) {
           resolvedCategoryId = null;
         }
       }
+
+      let resolvedSeriesId = snapshot.seriesId ?? null;
+      if (resolvedSeriesId !== null) {
+        const serExists = db
+          .select({ id: series.id })
+          .from(series)
+          .where(eq(series.id, resolvedSeriesId))
+          .get();
+        if (!serExists) {
+          resolvedSeriesId = null;
+        }
+      }
+
+      const snapshotVisibility = snapshot.visibility ?? "public";
+      const resolvedVisibility =
+        snapshotVisibility === "password" && !existingPost.accessPasswordHash
+          ? "auth"
+          : snapshotVisibility;
+      const resolvedStatus =
+        snapshot.status === "scheduled" && !snapshot.scheduledAt
+          ? "draft"
+          : snapshot.status;
+
       return this.update(postId, {
         kind: snapshot.kind,
         maturity: snapshot.maturity,
@@ -1555,11 +1588,15 @@ export function createPostsService(db: AppDatabase) {
         content: snapshot.content,
         cover: snapshot.cover,
         categoryId: resolvedCategoryId,
+        seriesId: resolvedSeriesId,
+        seriesOrder: snapshot.seriesOrder ?? 0,
         tags: snapshot.tags,
-        status: snapshot.status,
+        status: resolvedStatus,
+        visibility: resolvedVisibility,
+        accessHint: snapshot.accessHint ?? "",
         isPinned: snapshot.isPinned,
         publishedAt: snapshot.publishedAt,
-        scheduledAt: snapshot.scheduledAt,
+        scheduledAt: resolvedStatus === "scheduled" ? snapshot.scheduledAt : null,
       });
     },
 

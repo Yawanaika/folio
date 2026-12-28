@@ -272,4 +272,69 @@ describe("posts domain service", () => {
       sqlite.close();
     }
   });
+
+  it("preserves seriesId, seriesOrder, visibility, and accessHint on restoreRevision", async () => {
+    const { sqlite, db, posts } = setup();
+    try {
+      const { createSeriesService } = await import("@/server/modules/series/service");
+      const seriesService = createSeriesService(db);
+      const createdSeries = seriesService.create({
+        title: "SQLite 深入",
+        slug: "sqlite-deep-dive",
+        description: "",
+        cover: "",
+        sortOrder: 0,
+        isVisible: true,
+      });
+
+      const created = posts.create({
+        kind: "post",
+        maturity: null,
+        title: "V1",
+        slug: "rev-series-vis",
+        summary: "",
+        content: "v1 body",
+        cover: "",
+        seriesId: createdSeries.id,
+        seriesOrder: 3,
+        visibility: "password",
+        accessPassword: "secret-code",
+        accessHint: "提示一",
+        tags: [],
+        status: "published",
+        isPinned: false,
+      });
+
+      // Update to V2 removing series & changing hint while keeping password hash
+      posts.update(created.id, {
+        title: "V2",
+        content: "v2 body",
+        seriesId: null,
+        seriesOrder: 0,
+        accessHint: "提示二",
+      });
+
+      const revisions = posts.listRevisions(created.id);
+      const v1Rev = revisions.find((r) => r.snapshot.title === "V1");
+      expect(v1Rev).toBeDefined();
+
+      const restored = posts.restoreRevision(created.id, v1Rev!.id);
+      expect(restored.title).toBe("V1");
+      expect(restored.series?.id).toBe(createdSeries.id);
+      expect(restored.seriesOrder).toBe(3);
+      expect(restored.visibility).toBe("password");
+      expect(restored.accessHint).toBe("提示一");
+
+      // If password was cleared before restoring a password-locked revision, safely fall back to auth
+      posts.update(created.id, {
+        visibility: "public",
+        clearAccessPassword: true,
+      });
+      const restoredFallback = posts.restoreRevision(created.id, v1Rev!.id);
+      expect(restoredFallback.visibility).toBe("auth");
+      expect(restoredFallback.series?.id).toBe(createdSeries.id);
+    } finally {
+      sqlite.close();
+    }
+  });
 });
