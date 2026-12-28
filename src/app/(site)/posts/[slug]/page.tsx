@@ -103,6 +103,7 @@ export default async function PostDetailPage({
           <h1 className="article-title">{post.title}</h1>
         </header>
         <ContentLockGate
+          key={post.id}
           targetType="post"
           targetId={post.id}
           visibility={accessMeta?.visibility ?? "password"}

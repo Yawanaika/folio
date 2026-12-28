@@ -99,6 +99,7 @@ export default async function NoteDetailPage({
           <h1 className="article-title">{note.title}</h1>
         </header>
         <ContentLockGate
+          key={note.id}
           targetType="post"
           targetId={note.id}
           visibility={accessMeta?.visibility ?? "password"}

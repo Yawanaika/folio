@@ -81,6 +81,7 @@ export default async function StandalonePage({
           <h1 className="page-title">{page.title}</h1>
         </header>
         <ContentLockGate
+          key={page.id}
           targetType="post"
           targetId={page.id}
           visibility={accessMeta?.visibility ?? "password"}

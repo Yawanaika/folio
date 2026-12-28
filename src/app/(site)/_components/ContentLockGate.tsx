@@ -97,7 +97,21 @@ export function ContentLockGate({
           <button
             type="button"
             className="content-lock-btn"
-            onClick={() => openLoginModal()}
+            onClick={() =>
+              openLoginModal({
+                kicker: "MEMBERS ONLY",
+                title: "登录后解锁阅读",
+                reason: "此篇内容仅对已登录访客开放，登录后即可自动解锁查看。",
+                successText: "登录成功，正在为你解锁内容…",
+                onSignedIn: () => {
+                  if (onUnlocked) {
+                    onUnlocked();
+                  } else {
+                    router.refresh();
+                  }
+                },
+              })
+            }
           >
             登录访客账号解锁阅读
           </button>

@@ -32,6 +32,14 @@ export interface VisitorAuthSnapshot {
   adminUser: VisitorAdminInfo | null;
 }
 
+export interface LoginModalOptions {
+  kicker?: string;
+  title?: string;
+  reason?: string;
+  successText?: string;
+  onSignedIn?: () => void;
+}
+
 interface VisitorAuthContextValue {
   authLoaded: boolean;
   isSignedIn: boolean;
@@ -43,7 +51,7 @@ interface VisitorAuthContextValue {
   ensureLoaded: () => Promise<VisitorAuthSnapshot>;
   refresh: () => Promise<VisitorAuthSnapshot>;
   logout: () => Promise<boolean>;
-  openLoginModal: (reason?: string) => void;
+  openLoginModal: (options?: string | LoginModalOptions) => void;
   closeLoginModal: () => void;
 }
 
@@ -64,7 +72,13 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
   const [authError, setAuthError] = useState(false);
 
   const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [loginModalKicker, setLoginModalKicker] = useState("PROTECTED MEDIA");
+  const [loginModalTitle, setLoginModalTitle] = useState("登录后查看受保护图片");
   const [loginModalReason, setLoginModalReason] = useState("");
+  const [loginModalSuccessText, setLoginModalSuccessText] = useState(
+    "登录成功，现在可以点击图片去除模糊",
+  );
+  const onSignedInRef = useRef<(() => void) | null>(null);
   const [loginModalFeedback, setLoginModalFeedback] = useState<{
     type: "ok" | "error";
     text: string;
@@ -147,11 +161,19 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const openLoginModal = useCallback(
-    (reason?: string) => {
+    (options?: string | LoginModalOptions) => {
+      const opts: LoginModalOptions =
+        typeof options === "string" ? { reason: options } : (options ?? {});
+      setLoginModalKicker(opts.kicker || "PROTECTED MEDIA");
+      setLoginModalTitle(opts.title || "登录后查看受保护图片");
       setLoginModalReason(
-        reason ||
+        opts.reason ||
           "该图片已开启隐私模糊保护，请登录后再手动点击去除模糊查看原图。",
       );
+      setLoginModalSuccessText(
+        opts.successText || "登录成功，现在可以点击图片去除模糊",
+      );
+      onSignedInRef.current = opts.onSignedIn ?? null;
       setLoginModalFeedback(null);
       setLoginModalOpen(true);
       void ensureLoaded();
@@ -160,6 +182,7 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
   );
 
   const closeLoginModal = useCallback(() => {
+    onSignedInRef.current = null;
     setLoginModalOpen(false);
     setLoginModalFeedback(null);
   }, []);
@@ -235,13 +258,13 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
                 <div className="folio-login-modal-head">
                   <div>
                     <div className="folio-login-modal-kicker">
-                      PROTECTED MEDIA
+                      {loginModalKicker}
                     </div>
                     <h2
                       id="folio-login-modal-title"
                       className="folio-login-modal-title"
                     >
-                      登录后查看受保护图片
+                      {loginModalTitle}
                     </h2>
                   </div>
                   <button
@@ -282,10 +305,13 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
                           onSuccess={() => {
                             setLoginModalFeedback({
                               type: "ok",
-                              text: "登录成功，现在可以点击图片去除模糊",
+                              text: loginModalSuccessText,
                             });
+                            const signedInCb = onSignedInRef.current;
+                            onSignedInRef.current = null;
                             void refresh().then(() => {
                               setLoginModalOpen(false);
+                              signedInCb?.();
                             });
                           }}
                           onError={(msg) =>

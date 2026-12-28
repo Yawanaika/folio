@@ -22,7 +22,19 @@ export function MemosTimelineClient({
   authorName: string;
   authorAvatar: string;
 }) {
-  const [items, setItems] = useState<MemoDto[]>(initialData.items);
+  const [likeOverrides, setLikeOverrides] = useState<Record<number, number>>({});
+  const [commentCountOverrides, setCommentCountOverrides] = useState<
+    Record<number, number>
+  >({});
+  const items = initialData.items.map((m) => {
+    const nextLikes = m.id in likeOverrides ? likeOverrides[m.id]! : m.likes;
+    const nextCommentCount =
+      m.id in commentCountOverrides
+        ? commentCountOverrides[m.id]!
+        : m.commentCount;
+    if (nextLikes === m.likes && nextCommentCount === m.commentCount) return m;
+    return { ...m, likes: nextLikes, commentCount: nextCommentCount };
+  });
   const [likedIds, setLikedIds] = useState<Set<number>>(new Set());
   const [likeBusyId, setLikeBusyId] = useState<number | null>(null);
   const [openCommentIds, setOpenCommentIds] = useState<Set<number>>(new Set());
@@ -73,11 +85,7 @@ export function MemosTimelineClient({
       });
       if (!res.ok) return;
       const data = (await res.json()) as { likes: number; liked: boolean };
-      setItems((prev) =>
-        prev.map((m) =>
-          m.id === memoItem.id ? { ...m, likes: data.likes } : m,
-        ),
-      );
+      setLikeOverrides((prev) => ({ ...prev, [memoItem.id]: data.likes }));
       setLikedIds((prev) => {
         const next = new Set(prev);
         if (data.liked) next.add(memoItem.id);
@@ -306,17 +314,11 @@ export function MemosTimelineClient({
                       compact
                       placeholder="回应这条碎碎念…"
                       onCountChange={(count) =>
-                        setItems((prev) => {
-                          const target = prev.find((m) => m.id === item.id);
-                          if (!target || target.commentCount === count) {
-                            return prev;
-                          }
-                          return prev.map((m) =>
-                            m.id === item.id
-                              ? { ...m, commentCount: count }
-                              : m,
-                          );
-                        })
+                        setCommentCountOverrides((prev) =>
+                          prev[item.id] === count
+                            ? prev
+                            : { ...prev, [item.id]: count },
+                        )
                       }
                     />
                   </div>
