@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type Database from "better-sqlite3";
 import { openDatabase } from "../src/server/db/open";
+import { extractInternalLinks } from "../src/server/storage/internal-links";
 
 export interface ReconcileSummary {
   categoriesFixed: number;
@@ -187,22 +188,18 @@ export function reconcileDatabase(
     }
 
     // Rebuild post_link backlinks from current post content & slugs
+    // (extracts both [[slug]] wiki-links and Markdown /posts/<slug>, /notes/<slug> links)
     const allPosts = db
       .prepare('SELECT "id", "slug", "content" FROM "post"')
       .all() as Array<{ id: number; slug: string; content: string }>;
     const idBySlug = new Map(allPosts.map((p) => [p.slug, p.id]));
-    const wikiPattern = /\[\[([a-z0-9][a-z0-9-]*)(\|[^\]]+)?\]\]/gi;
     db.prepare('DELETE FROM "post_link"').run();
     const insertLink = db.prepare(
       'INSERT OR IGNORE INTO "post_link" ("source_post_id", "target_post_id") VALUES (?, ?)',
     );
     let linksRebuilt = 0;
     for (const p of allPosts) {
-      const stripped = p.content.replace(/```[\s\S]*?```|`[^`\n]+`/g, "");
-      let match: RegExpExecArray | null;
-      wikiPattern.lastIndex = 0;
-      while ((match = wikiPattern.exec(stripped)) !== null) {
-        const targetSlug = match[1]!.toLowerCase();
+      for (const targetSlug of extractInternalLinks(p.content)) {
         const targetId = idBySlug.get(targetSlug);
         if (targetId && targetId !== p.id) {
           const res = insertLink.run(p.id, targetId);

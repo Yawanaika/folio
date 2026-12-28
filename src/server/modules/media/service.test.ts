@@ -4,7 +4,16 @@ import { parseBlurredMediaUrl } from "@/lib/media-blur";
 import { createDb } from "@/server/db/client";
 import { runMigrations } from "@/server/db/migrate";
 import { openDatabase } from "@/server/db/open";
-import { bookmark, media, musicPlaylist, post } from "@/server/db/schema";
+import {
+  book,
+  bookmark,
+  media,
+  musicPlaylist,
+  post,
+  postDraft,
+  series,
+  user,
+} from "@/server/db/schema";
 import { createImagebedService } from "@/server/modules/imagebed";
 import { createSiteMediaRewriter, generateBlurredPreview } from "./blur";
 import { createMediaService } from "./service";
@@ -384,15 +393,109 @@ describe("media service + sharp image validation", () => {
         })
         .returning()
         .get();
+      const mBook = db
+        .insert(media)
+        .values({
+          id: 13,
+          storage: "imagebed",
+          remotePath: "folio/book-cover.jpg",
+          url: "/m/folio/book-cover.jpg",
+          mime: "image/jpeg",
+          sizeBytes: 100,
+        })
+        .returning()
+        .get();
+      const mSeries = db
+        .insert(media)
+        .values({
+          id: 14,
+          storage: "imagebed",
+          remotePath: "folio/series-cover.jpg",
+          url: "/m/folio/series-cover.jpg",
+          mime: "image/jpeg",
+          sizeBytes: 100,
+        })
+        .returning()
+        .get();
+      const mAvatar = db
+        .insert(media)
+        .values({
+          id: 15,
+          storage: "imagebed",
+          remotePath: "folio/admin-avatar.png",
+          url: "/m/folio/admin-avatar.png",
+          mime: "image/png",
+          sizeBytes: 100,
+        })
+        .returning()
+        .get();
+      const mDraft = db
+        .insert(media)
+        .values({
+          id: 16,
+          storage: "imagebed",
+          remotePath: "folio/draft-only.png",
+          url: "/m/folio/draft-only.png",
+          mime: "image/png",
+          sizeBytes: 100,
+        })
+        .returning()
+        .get();
 
       // Post references /api/media/file/10 — must NOT falsely mark media id=1 as referenced!
-      db.insert(post)
+      const pRow = db
+        .insert(post)
         .values({
           kind: "post",
           title: "边界测试",
           slug: "boundary-test",
           content: "图：![ten](/api/media/file/10?variant=blur)",
           status: "published",
+        })
+        .returning()
+        .get();
+
+      db.insert(postDraft)
+        .values({
+          postId: pRow.id,
+          snapshotJson: {
+            kind: "post",
+            maturity: null,
+            title: "边界测试草稿",
+            slug: "boundary-test",
+            summary: "",
+            content: "draft ![img](/m/folio/draft-only.png)",
+            cover: "",
+            categoryId: null,
+            tags: [],
+            status: "published",
+            isPinned: false,
+            publishedAt: null,
+            scheduledAt: null,
+          },
+        })
+        .run();
+
+      db.insert(book)
+        .values({
+          title: "测试书籍",
+          cover: "/m/folio/book-cover.jpg",
+        })
+        .run();
+
+      db.insert(series)
+        .values({
+          title: "测试专栏",
+          slug: "test-series",
+          cover: "/m/folio/series-cover.jpg",
+        })
+        .run();
+
+      db.insert(user)
+        .values({
+          username: "admin-ref-test",
+          passwordHash: "hash",
+          avatar: "/m/folio/admin-avatar.png",
         })
         .run();
 
@@ -418,6 +521,10 @@ describe("media service + sharp image validation", () => {
       expect(orphans.some((item) => item.id === m10.id)).toBe(false);
       expect(orphans.some((item) => item.id === mBookmark.id)).toBe(false);
       expect(orphans.some((item) => item.id === mMusic.id)).toBe(false);
+      expect(orphans.some((item) => item.id === mBook.id)).toBe(false);
+      expect(orphans.some((item) => item.id === mSeries.id)).toBe(false);
+      expect(orphans.some((item) => item.id === mAvatar.id)).toBe(false);
+      expect(orphans.some((item) => item.id === mDraft.id)).toBe(false);
     } finally {
       sqlite.close();
     }

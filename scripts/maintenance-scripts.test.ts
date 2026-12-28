@@ -172,4 +172,34 @@ describe("Maintenance scripts (db-reconcile & sync-friend-feeds)", () => {
       db.close();
     }
   });
+
+  it("rebuilds both [[wiki]] and Markdown /posts|/notes internal links during reconcile", () => {
+    const db = openDatabase(":memory:");
+    try {
+      runMigrations(db);
+      const now = Date.now();
+
+      db.prepare(
+        `INSERT INTO "post" ("id","kind","title","slug","content","status","created_at","updated_at")
+         VALUES
+           (1, 'post', 'Source', 'source-post', 'See [[wiki-target]], [post](/posts/md-post#sec), and [note](https://blog.example.com/notes/md-note?x=1) but not \`/posts/ignored-code\`', 'published', ?, ?),
+           (2, 'note', 'Wiki Target', 'wiki-target', 'body', 'published', ?, ?),
+           (3, 'post', 'MD Post', 'md-post', 'body', 'published', ?, ?),
+           (4, 'note', 'MD Note', 'md-note', 'body', 'published', ?, ?),
+           (5, 'post', 'Ignored', 'ignored-code', 'body', 'published', ?, ?)`,
+      ).run(now, now, now, now, now, now, now, now, now, now);
+
+      const summary = reconcileDatabase(db, { nowMs: now });
+      expect(summary.linksRebuilt).toBe(3);
+
+      const rows = db
+        .prepare(
+          'SELECT "target_post_id" FROM "post_link" WHERE "source_post_id" = 1 ORDER BY "target_post_id"',
+        )
+        .all() as Array<{ target_post_id: number }>;
+      expect(rows.map((r) => r.target_post_id)).toEqual([2, 3, 4]);
+    } finally {
+      db.close();
+    }
+  });
 });

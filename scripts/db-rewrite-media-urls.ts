@@ -67,6 +67,8 @@ const TARGET_COLUMNS: Array<{
   { table: "album", pk: "id", columns: [{ name: "cover" }] },
   { table: "photo", pk: "id", columns: [{ name: "url" }] },
   { table: "project", pk: "id", columns: [{ name: "cover" }] },
+  { table: "series", pk: "id", columns: [{ name: "cover" }] },
+  { table: "book", pk: "id", columns: [{ name: "cover" }] },
   { table: "bookmark", pk: "id", columns: [{ name: "icon" }] },
   { table: "friend_link", pk: "id", columns: [{ name: "avatar" }] },
   { table: "music_playlist", pk: "id", columns: [{ name: "cover" }] },

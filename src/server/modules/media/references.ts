@@ -4,6 +4,7 @@ import type { AppDatabase } from "@/server/db/client";
 import {
   album,
   animeItem,
+  book,
   bookmark,
   friendLink,
   media,
@@ -12,12 +13,18 @@ import {
   musicTrack,
   photo,
   post,
+  postDraft,
   project,
+  series,
   siteSetting,
+  user,
 } from "@/server/db/schema";
 
 export type MediaReferenceSource =
   | "post"
+  | "draft"
+  | "series"
+  | "book"
   | "memo"
   | "album"
   | "photo"
@@ -26,6 +33,7 @@ export type MediaReferenceSource =
   | "anime"
   | "bookmark"
   | "music"
+  | "user"
   | "setting";
 
 export interface MediaReferenceDto {
@@ -75,6 +83,55 @@ function collectCorpus(db: AppDatabase): ScannedCorpusEntry[] {
         id: row.id,
         label: `${row.kind === "note" ? "笔记" : row.kind === "page" ? "独立页" : "文章"}《${row.title}》`,
         haystack,
+      });
+    }
+  }
+
+  for (const row of db
+    .select({
+      postId: postDraft.postId,
+      snapshotJson: postDraft.snapshotJson,
+    })
+    .from(postDraft)
+    .all()) {
+    const rawText =
+      typeof row.snapshotJson === "string"
+        ? row.snapshotJson
+        : JSON.stringify(row.snapshotJson ?? "");
+    if (rawText.trim()) {
+      corpus.push({
+        source: "draft",
+        id: row.postId,
+        label: `文章草稿 #${row.postId}`,
+        haystack: rawText,
+      });
+    }
+  }
+
+  for (const row of db
+    .select({ id: series.id, title: series.title, cover: series.cover })
+    .from(series)
+    .all()) {
+    if (row.cover.trim()) {
+      corpus.push({
+        source: "series",
+        id: row.id,
+        label: `专栏《${row.title}》封面`,
+        haystack: row.cover,
+      });
+    }
+  }
+
+  for (const row of db
+    .select({ id: book.id, title: book.title, cover: book.cover })
+    .from(book)
+    .all()) {
+    if (row.cover.trim()) {
+      corpus.push({
+        source: "book",
+        id: row.id,
+        label: `书籍《${row.title}》封面`,
+        haystack: row.cover,
       });
     }
   }
@@ -222,6 +279,20 @@ function collectCorpus(db: AppDatabase): ScannedCorpusEntry[] {
         id: `track-${row.id}`,
         label: `音乐《${row.title}》资源`,
         haystack,
+      });
+    }
+  }
+
+  for (const row of db
+    .select({ id: user.id, username: user.username, avatar: user.avatar })
+    .from(user)
+    .all()) {
+    if (row.avatar.trim()) {
+      corpus.push({
+        source: "user",
+        id: row.id,
+        label: `管理员 (${row.username}) 头像`,
+        haystack: row.avatar,
       });
     }
   }
