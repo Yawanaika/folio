@@ -11027,6 +11027,25 @@ html[data-reading-focus="true"] .site-footer:hover {
   color: var(--ink-secondary);
 }
 
+.friend-apply-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.friend-apply-input:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+
 .friend-apply-span-2 {
   grid-column: span 2;
 }

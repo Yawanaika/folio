@@ -168,7 +168,7 @@ export function FriendApplyForm({
             <label className="friend-apply-field">
               <span>站点名称 *</span>
               <input
-                className="newsletter-box-input"
+                className="friend-apply-input"
                 required
                 maxLength={80}
                 value={name}
@@ -180,7 +180,7 @@ export function FriendApplyForm({
               <span>站点链接 *</span>
               <input
                 type="url"
-                className="newsletter-box-input"
+                className="friend-apply-input"
                 required
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
@@ -191,7 +191,7 @@ export function FriendApplyForm({
               <span>头像 / 图标 URL（选填）</span>
               <input
                 type="url"
-                className="newsletter-box-input"
+                className="friend-apply-input"
                 value={avatar}
                 onChange={(e) => setAvatar(e.target.value)}
                 placeholder="https://example.com/avatar.png"
@@ -201,7 +201,7 @@ export function FriendApplyForm({
               <span>RSS / Atom 地址（选填，用于邻里朋友圈）</span>
               <input
                 type="url"
-                className="newsletter-box-input"
+                className="friend-apply-input"
                 value={rssUrl}
                 onChange={(e) => setRssUrl(e.target.value)}
                 placeholder="https://example.com/rss.xml"
@@ -210,7 +210,7 @@ export function FriendApplyForm({
             <label className="friend-apply-field friend-apply-span-2">
               <span>一句话简介 *</span>
               <input
-                className="newsletter-box-input"
+                className="friend-apply-input"
                 required
                 maxLength={300}
                 value={description}
@@ -222,7 +222,7 @@ export function FriendApplyForm({
               <span>联系邮箱（选填，仅站长可见）</span>
               <input
                 type="email"
-                className="newsletter-box-input"
+                className="friend-apply-input"
                 value={applicantEmail}
                 onChange={(e) => setApplicantEmail(e.target.value)}
                 placeholder="you@example.com"
