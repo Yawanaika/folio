@@ -161,4 +161,41 @@ describe("DbRuntimeCache & global singleton infrastructure", () => {
       sqlite.close();
     }
   });
+
+  it("isolates search queries from shared DbRuntimeCache and preserves warm cache after optOut writes", async () => {
+    const sqlite = openDatabase(":memory:");
+    try {
+      runMigrations(sqlite);
+      const db = createDb(sqlite);
+      const cache = getDbCache(db);
+      const { createSearchService } = await import(
+        "@/server/modules/search/service"
+      );
+      const { createCommentMailerStore } = await import(
+        "@/server/modules/comments/mailer"
+      );
+
+      let hotComputes = 0;
+      expect(
+        cache.getOrCompute(["settings"], "hot:settings", () => ++hotComputes),
+      ).toBe(1);
+
+      // Flooding >600 distinct search queries must NOT evict hot shared cache entries
+      const search = createSearchService(sqlite);
+      for (let i = 0; i < 650; i++) {
+        search.search({ q: `unique-query-${i}`, limit: 5 });
+      }
+      expect(
+        cache.getOrCompute(["settings"], "hot:settings", () => ++hotComputes),
+      ).toBe(1);
+
+      // Non-cached optOut write acknowledges total_changes() without flushing hot domains
+      createCommentMailerStore(db).optOut("reader@example.com");
+      expect(
+        cache.getOrCompute(["settings"], "hot:settings", () => ++hotComputes),
+      ).toBe(1);
+    } finally {
+      sqlite.close();
+    }
+  });
 });

@@ -12,6 +12,7 @@ import {
   verifyOAuthStateToken,
   verifyOAuthToken,
 } from "@/server/auth/session";
+import { acknowledgeDbWrite } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import {
   githubUser,
@@ -300,6 +301,7 @@ export function createOAuthService(
       .returning()
       .get();
     if (!upserted) throw errors.internal("保存第三方账号信息失败");
+    acknowledgeDbWrite(db);
     return upserted;
   }
 
@@ -418,6 +420,7 @@ export function createOAuthService(
           })
           .where(eq(adminUserTable.id, adminRow.id))
           .run();
+        acknowledgeDbWrite(db);
       }
 
       const adminToken = await signAdminToken({

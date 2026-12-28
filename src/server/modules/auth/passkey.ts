@@ -1,7 +1,10 @@
 import "server-only";
 import crypto from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
-import { getGlobalSingleton } from "@/server/cache/runtime-cache";
+import {
+  acknowledgeDbWrite,
+  getGlobalSingleton,
+} from "@/server/cache/runtime-cache";
 import { getDb, type AppDatabase } from "@/server/db/client";
 import { user, webauthnCredential } from "@/server/db/schema";
 import { env, getAuthSecret, getPublicSiteUrl } from "@/server/env";
@@ -333,6 +336,7 @@ export function createPasskeyService(db: AppDatabase) {
         .returning()
         .get();
       if (!created) throw errors.internal("保存 Passkey 失败");
+      acknowledgeDbWrite(db);
       return toDto(created);
     },
 
@@ -447,6 +451,7 @@ export function createPasskeyService(db: AppDatabase) {
           },
           { behavior: "immediate" },
         );
+        acknowledgeDbWrite(db);
       }
 
       const token = await signAdminToken({
@@ -476,6 +481,7 @@ export function createPasskeyService(db: AppDatabase) {
         )
         .run();
       if (res.changes === 0) throw errors.notFound("Passkey 不存在");
+      acknowledgeDbWrite(db);
     },
   };
 }

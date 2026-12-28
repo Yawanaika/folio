@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "node:crypto";
 import { eq } from "drizzle-orm";
+import { acknowledgeDbWrite } from "@/server/cache/runtime-cache";
 import { createSecretBox } from "@/server/crypto/secret-box";
 import { getDb, type AppDatabase } from "@/server/db/client";
 import { comment, commentEmailOptout, siteSetting } from "@/server/db/schema";
@@ -414,6 +415,7 @@ export function createCommentMailerStore(db: AppDatabase) {
         .values({ emailHash: hash, createdAt: new Date() })
         .onConflictDoNothing()
         .run();
+      acknowledgeDbWrite(db);
     },
   };
 }

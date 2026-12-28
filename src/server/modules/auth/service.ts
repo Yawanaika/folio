@@ -131,7 +131,7 @@ export function createAuthService(db: AppDatabase) {
     }
     // Atomically verify & consume one-time recovery code inside an immediate tx
     // so concurrent requests cannot double-spend the same recovery code.
-    return db.transaction(
+    const consumed = db.transaction(
       (tx) => {
         const fresh = tx
           .select({ totpRecoveryHashesJson: user.totpRecoveryHashesJson })
@@ -158,6 +158,10 @@ export function createAuthService(db: AppDatabase) {
       },
       { behavior: "immediate" },
     );
+    if (consumed && !env.SITE_READ_ONLY) {
+      acknowledgeDbWrite(db);
+    }
+    return consumed;
   }
 
   return {
@@ -417,6 +421,7 @@ export function createAuthService(db: AppDatabase) {
         })
         .where(eq(user.id, userId))
         .run();
+      acknowledgeDbWrite(db);
       return { recoveryCodes: recovery.plain };
     },
 

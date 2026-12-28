@@ -1,11 +1,38 @@
 import "server-only";
-import { getDbCacheForSqlite } from "@/server/cache/runtime-cache";
+import {
+  getDbCacheForSqlite,
+  type DbRuntimeCache,
+} from "@/server/cache/runtime-cache";
 import { createDb } from "@/server/db/client";
 import { escapeLikePattern } from "@/server/db/errors";
 import type { DatabaseConnection } from "@/server/db/open";
 import type { PostKind, PostMaturity } from "@/server/db/schema";
 import { createPostsService } from "@/server/modules/posts/service";
 import type { SearchHit, SearchQuery, SearchResult } from "./contracts";
+
+interface IsolatedSearchCacheEntry {
+  value: SearchResult;
+  versionTag: string;
+  expiresAt: number;
+}
+
+const SEARCH_CACHE_MAX_ENTRIES = 120;
+const SEARCH_CACHE_TTL_MS = 60_000;
+const isolatedSearchCaches = new WeakMap<
+  DbRuntimeCache,
+  Map<string, IsolatedSearchCacheEntry>
+>();
+
+function getIsolatedSearchCache(
+  cache: DbRuntimeCache,
+): Map<string, IsolatedSearchCacheEntry> {
+  let map = isolatedSearchCaches.get(cache);
+  if (!map) {
+    map = new Map<string, IsolatedSearchCacheEntry>();
+    isolatedSearchCaches.set(cache, map);
+  }
+  return map;
+}
 
 interface RawSearchRow {
   id: number;
@@ -708,7 +735,24 @@ export function createSearchService(sqlite: DatabaseConnection) {
                         ] as const);
 
       const cacheKey = `search:${params.kind ?? "all"}:${params.limit}:${cleanQ}`;
-      return cache.getOrCompute(domains, cacheKey, () => {
+      const now = Date.now();
+      const versionTag = cache.getVersionTag(domains);
+      const searchCache = getIsolatedSearchCache(cache);
+      const cached = searchCache.get(cacheKey);
+      if (
+        cached &&
+        cached.versionTag === versionTag &&
+        cached.expiresAt > now
+      ) {
+        searchCache.delete(cacheKey);
+        searchCache.set(cacheKey, cached);
+        return cached.value;
+      }
+      if (cached) {
+        searchCache.delete(cacheKey);
+      }
+
+      const computeSearch = (): SearchResult => {
         const ftsQuery = buildFtsMatchQuery(cleanQ);
         const strategy: "fts5" | "like" = ftsQuery ? "fts5" : "like";
 
@@ -795,7 +839,20 @@ export function createSearchService(sqlite: DatabaseConnection) {
           total: merged.length,
           items: merged,
         };
+      };
+
+      const computed = computeSearch();
+      while (searchCache.size >= SEARCH_CACHE_MAX_ENTRIES) {
+        const oldestKey = searchCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        searchCache.delete(oldestKey);
+      }
+      searchCache.set(cacheKey, {
+        value: computed,
+        versionTag,
+        expiresAt: now + SEARCH_CACHE_TTL_MS,
       });
+      return computed;
     },
   };
 }
