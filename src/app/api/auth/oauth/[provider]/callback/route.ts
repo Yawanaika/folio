@@ -121,10 +121,10 @@ export async function GET(
   };
 
   try {
-    assertWritable();
     enforceRateLimit(request, rateLimits.login);
 
     if (provider === "telegram") {
+      assertWritable();
       const intentParam = oauthLoginIntentSchema.safeParse(
         url.searchParams.get("intent") ?? "visitor",
       );
@@ -163,6 +163,9 @@ export async function GET(
     }
 
     if (provider === "steam") {
+      if (statePreview?.intent !== "admin") {
+        assertWritable();
+      }
       const admin = await getAdminSession();
       const outcome = await getOAuthService().completeSteamOpenIdCallback({
         queryParams: url.searchParams,
@@ -184,6 +187,9 @@ export async function GET(
       return redirectWithError("缺少授权回调参数，请重试");
     }
 
+    if (statePreview?.intent !== "admin") {
+      assertWritable();
+    }
     const admin = await getAdminSession();
     const outcome = await getOAuthService().completeOAuthCallback({
       provider,
@@ -210,7 +216,6 @@ export async function POST(
   return handle(
     async () => {
       assertSameOrigin(request);
-      assertWritable();
       enforceRateLimit(request, rateLimits.login);
 
       const { provider: rawProvider } = await context.params;
@@ -219,6 +224,9 @@ export async function POST(
       }
 
       const body = await parseJsonBody(request, telegramPostBodySchema);
+      if (body.intent !== "admin") {
+        assertWritable();
+      }
       const admin = await getAdminSession();
       if (body.intent === "bind_admin" && !admin) {
         throw errors.unauthorized("请先登录管理后台后再执行绑定");

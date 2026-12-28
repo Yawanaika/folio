@@ -411,22 +411,27 @@ export function createBackupService(db: AppDatabase) {
         );
         // Re-read stored settings right before writing status so concurrent
         // credential/bucket edits are never overwritten by a stale snapshot.
-        const latest = readStored();
-        if (latest) {
-          writeStored({
-            ...latest,
-            lastSyncedAt: new Date().toISOString(),
-            lastSyncKey: result.dataKey,
-            lastSyncBytes: result.uploadedBytes,
-            lastSyncError: null,
-          });
+        // Skip SQLite status writes under SITE_READ_ONLY=1 so emergency backups still work.
+        if (!env.SITE_READ_ONLY) {
+          const latest = readStored();
+          if (latest) {
+            writeStored({
+              ...latest,
+              lastSyncedAt: new Date().toISOString(),
+              lastSyncKey: result.dataKey,
+              lastSyncBytes: result.uploadedBytes,
+              lastSyncError: null,
+            });
+          }
         }
         return { ...result, sha256: snapshot.meta.sha256 };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        const latest = readStored();
-        if (latest) {
-          writeStored({ ...latest, lastSyncError: msg });
+        if (!env.SITE_READ_ONLY) {
+          const latest = readStored();
+          if (latest) {
+            writeStored({ ...latest, lastSyncError: msg });
+          }
         }
         throw errors.upstream(`上传备份到 R2 失败：${msg}`);
       } finally {

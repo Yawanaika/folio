@@ -303,6 +303,34 @@ export function createOAuthService(
     return upserted;
   }
 
+  function resolveAccountForIntent(
+    profile: NormalizedOAuthProfile,
+    intent: OAuthLoginIntent,
+  ): typeof oauthAccount.$inferSelect {
+    if (env.SITE_READ_ONLY) {
+      if (intent !== "admin") {
+        throw errors.readOnly();
+      }
+      const existing = db
+        .select()
+        .from(oauthAccount)
+        .where(
+          and(
+            eq(oauthAccount.provider, profile.provider),
+            eq(oauthAccount.providerUserId, profile.providerUserId),
+          ),
+        )
+        .get();
+      if (!existing) {
+        throw errors.forbidden(
+          "该第三方账号尚未绑定管理员，请在维护模式结束后登录后台绑定",
+        );
+      }
+      return existing;
+    }
+    return upsertAccount(profile);
+  }
+
   async function finalizeIdentity(params: {
     account: typeof oauthAccount.$inferSelect;
     intent: OAuthLoginIntent;
@@ -581,7 +609,7 @@ export function createOAuthService(
         fetchImpl,
       });
 
-      const account = upsertAccount(profile);
+      const account = resolveAccountForIntent(profile, stateClaims.intent);
       return finalizeIdentity({
         account,
         intent: stateClaims.intent,
@@ -607,7 +635,7 @@ export function createOAuthService(
         config.clientSecret,
         params.nowSeconds,
       );
-      const account = upsertAccount(profile);
+      const account = resolveAccountForIntent(profile, params.intent);
       return finalizeIdentity({
         account,
         intent: params.intent,
@@ -646,7 +674,7 @@ export function createOAuthService(
         fetchImpl,
         expectedState: stateParam,
       });
-      const account = upsertAccount(profile);
+      const account = resolveAccountForIntent(profile, stateClaims.intent);
       return finalizeIdentity({
         account,
         intent: stateClaims.intent,

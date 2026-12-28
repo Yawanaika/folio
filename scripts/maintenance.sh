@@ -65,8 +65,12 @@ fi
 echo "[folio-maintenance] starting backup (${BACKUP_ARGS[*]})..."
 DATABASE_PATH="$DATABASE_PATH" BACKUP_DIR="$BACKUP_DIR" pnpm db:backup "${BACKUP_ARGS[@]}"
 
-echo "[folio-maintenance] reconciling counters and FTS5 index..."
-DATABASE_PATH="$DATABASE_PATH" pnpm db:reconcile
+if [[ "${SITE_READ_ONLY:-0}" != "1" ]]; then
+  echo "[folio-maintenance] reconciling counters and FTS5 index..."
+  DATABASE_PATH="$DATABASE_PATH" pnpm db:reconcile
+else
+  echo "[folio-maintenance] SITE_READ_ONLY=1, skipping write-mode reconcile."
+fi
 
 if [[ "${SKIP_FRIEND_FEED_SYNC:-0}" != "1" && "${SITE_READ_ONLY:-0}" != "1" ]]; then
   echo "[folio-maintenance] syncing friend blogroll RSS feeds..."
