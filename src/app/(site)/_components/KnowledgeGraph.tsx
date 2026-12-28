@@ -194,7 +194,12 @@ export function KnowledgeGraph({
     [toSvgCoords],
   );
 
+  const suppressClickRef = useRef(false);
+
   const handlePointerUp = useCallback(() => {
+    if (dragRef.current?.moved) {
+      suppressClickRef.current = true;
+    }
     dragRef.current = null;
   }, []);
 
@@ -292,6 +297,7 @@ export function KnowledgeGraph({
                 onMouseLeave={() => setHoveredId((prev) => (prev === node.id ? null : prev))}
                 onPointerDown={(e) => {
                   e.stopPropagation();
+                  suppressClickRef.current = false;
                   dragRef.current = {
                     id: node.id,
                     moved: false,
@@ -300,7 +306,10 @@ export function KnowledgeGraph({
                   };
                 }}
                 onClick={() => {
-                  if (dragRef.current?.moved) return;
+                  if (suppressClickRef.current) {
+                    suppressClickRef.current = false;
+                    return;
+                  }
                   if (data.centerId === node.id) return;
                   router.push(node.href);
                 }}

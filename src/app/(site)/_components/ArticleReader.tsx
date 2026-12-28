@@ -252,7 +252,7 @@ export function ArticleReader({
                     查看全站图谱 →
                   </Link>
                 </div>
-                <KnowledgeGraph data={localGraph} mode="local" />
+                <KnowledgeGraph key={post.id} data={localGraph} mode="local" />
               </section>
             ) : null}
 
