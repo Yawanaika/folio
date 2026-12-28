@@ -331,6 +331,18 @@ function CommandPaletteDialog({
     [cleanedQuery, musicPlayer, onClose, onToggleTheme, pathname, router],
   );
 
+  // Global Escape handler so pressing Esc works even after moving focus off the input
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   // Scroll highlighted option into view
   useEffect(() => {
     if (!listRef.current) return;
@@ -402,6 +414,13 @@ function CommandPaletteDialog({
           <input
             ref={inputRef}
             type="search"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="folio-cmd-listbox"
+            aria-activedescendant={
+              options[activeIndex] ? `folio-cmd-opt-${activeIndex}` : undefined
+            }
+            aria-autocomplete="list"
             className="cmd-input"
             placeholder="检索文章、书签，或快速前往书房栏目…"
             value={query}
@@ -425,22 +444,29 @@ function CommandPaletteDialog({
           )}
         </div>
 
-        <div ref={listRef} className="cmd-list" role="listbox">
-          <div className="cmd-group-label">
-            {hasQuery
-              ? hits.length > 0
-                ? `检索结果 · 共 ${total} 条`
-                : loading
-                  ? "正在翻阅索引…"
-                  : "未找到直接匹配条目"
-              : "快捷导览与书房指令"}
-          </div>
+        <div id="folio-cmd-group-label" className="cmd-group-label">
+          {hasQuery
+            ? hits.length > 0
+              ? `检索结果 · 共 ${total} 条`
+              : loading
+                ? "正在翻阅索引…"
+                : "未找到直接匹配条目"
+            : "快捷导览与书房指令"}
+        </div>
 
+        <div
+          ref={listRef}
+          id="folio-cmd-listbox"
+          className="cmd-list"
+          role="listbox"
+          aria-labelledby="folio-cmd-group-label"
+        >
           {options.map((opt, idx) => {
             const isSelected = idx === activeIndex;
             return (
               <button
                 key={opt.id}
+                id={`folio-cmd-opt-${idx}`}
                 type="button"
                 role="option"
                 aria-selected={isSelected}

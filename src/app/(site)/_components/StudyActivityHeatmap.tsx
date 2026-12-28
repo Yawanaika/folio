@@ -68,7 +68,7 @@ export function StudyActivityHeatmap({ data }: { data: ActivityHeatmapData }) {
         <div
           className="heatmap-grid"
           style={{ "--hm-cols": data.weeks } as CSSProperties}
-          role="grid"
+          role="group"
           aria-label={`近 ${data.weeks} 周文章与动态记录`}
         >
           {data.cells.map((cell) => {

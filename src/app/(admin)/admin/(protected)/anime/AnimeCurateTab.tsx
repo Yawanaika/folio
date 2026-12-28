@@ -342,6 +342,11 @@ export function AnimeCurateTab({
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="anime-curate-modal-title"
+          tabIndex={-1}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setEditing(null);
+          }}
           style={{
             position: "fixed",
             inset: 0,
@@ -369,7 +374,7 @@ export function AnimeCurateTab({
                 marginBottom: 14,
               }}
             >
-              <h3 style={{ margin: 0, fontSize: 16 }}>
+              <h3 id="anime-curate-modal-title" style={{ margin: 0, fontSize: 16 }}>
                 编辑批注：{editing.displayTitle}
               </h3>
               <button

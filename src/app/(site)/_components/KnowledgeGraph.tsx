@@ -249,7 +249,7 @@ export function KnowledgeGraph({
         ref={svgRef}
         viewBox={`0 0 ${width} ${height}`}
         className="knowledge-graph-svg"
-        role="img"
+        role="group"
         aria-label={mode === "local" ? "本文局部知识图谱" : "数字花园全局知识图谱"}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

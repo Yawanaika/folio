@@ -48,9 +48,9 @@ export default async function SeriesDetailPage({
   return (
     <div className="sheet-enter">
       <header className="page-head">
-        <div className="page-kicker" aria-hidden="true">
+        <div className="page-kicker">
           <Link href="/series">SERIES</Link>
-          <span className="page-kicker-sep">/</span>
+          <span className="page-kicker-sep" aria-hidden="true">/</span>
           <span>共 {detail.posts.length} 篇连载</span>
         </div>
         <h1 className="page-title">{detail.title}</h1>

@@ -113,7 +113,24 @@ export function PhotoGalleryClient({
                 key={item.id}
                 className={`photo-frame stagger-item${isProtected ? " is-protected" : ""}`}
                 style={{ "--stagger-i": Math.min(idx, 10) } as CSSProperties}
+                role={isProtected ? undefined : "button"}
+                tabIndex={isProtected ? undefined : 0}
+                aria-label={
+                  isProtected
+                    ? undefined
+                    : `查看大图：${item.title || item.albumTitle || "摄影作品"}`
+                }
                 onClick={isProtected ? undefined : () => setLightboxIndex(idx)}
+                onKeyDown={
+                  isProtected
+                    ? undefined
+                    : (e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setLightboxIndex(idx);
+                        }
+                      }
+                }
               >
                 <div className="photo-img-box">
                   {isVideo ? (

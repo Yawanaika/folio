@@ -100,18 +100,24 @@ export function ArticleReader({
               <summary className="series-nav-summary">
                 <div className="series-nav-summary-left">
                   <span className="series-nav-kicker">专栏连载</span>
-                  <Link
-                    href={`/series/${encodeURIComponent(seriesContext.series.slug)}`}
-                    className="series-nav-title"
-                  >
+                  <span className="series-nav-title">
                     《{seriesContext.series.title}》
-                  </Link>
+                  </span>
                 </div>
                 <span className="series-nav-progress">
                   第 {seriesContext.index + 1} / {seriesContext.total} 篇 ▾
                 </span>
               </summary>
               <ol className="series-nav-list">
+                <li className="series-nav-item">
+                  <span className="series-nav-num" aria-hidden="true">↗</span>
+                  <Link
+                    href={`/series/${encodeURIComponent(seriesContext.series.slug)}`}
+                    className="series-nav-link"
+                  >
+                    查看《{seriesContext.series.title}》专栏目录
+                  </Link>
+                </li>
                 {seriesContext.items.map((item, idx) => {
                   const isCurrent = item.id === post.id;
                   return (

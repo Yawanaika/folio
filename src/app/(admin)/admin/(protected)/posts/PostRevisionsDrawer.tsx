@@ -73,8 +73,24 @@ function PostRevisionsDrawerContent({
     }
   }
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   return (
-    <div className="admin-drawer-backdrop" onClick={onClose}>
+    <div
+      className="admin-drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="revisions-drawer-title"
+      onClick={onClose}
+    >
       <div className="admin-drawer" onClick={(e) => e.stopPropagation()}>
         <div
           style={{
@@ -83,12 +99,17 @@ function PostRevisionsDrawerContent({
             justifyContent: "space-between",
           }}
         >
-          <h2 className="admin-title" style={{ fontSize: 17 }}>
+          <h2
+            id="revisions-drawer-title"
+            className="admin-title"
+            style={{ fontSize: 17 }}
+          >
             版本历史
           </h2>
           <button
             type="button"
             className="admin-btn admin-btn-sm admin-btn-ghost"
+            aria-label="关闭版本历史"
             onClick={onClose}
           >
             <X size={15} />
