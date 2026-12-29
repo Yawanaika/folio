@@ -12,20 +12,15 @@ export async function GET(request: Request) {
       const service = getAlbumsService();
       const accessCtx = await getRequestContentAccessContext(request);
 
-      if (albumSlug) {
-        const detail = service.getPublicAlbumBySlug(albumSlug, accessCtx);
-        if (!detail) {
-          return { albums: service.listPublicAlbums(accessCtx), photos: [] };
-        }
-        const isRestricted =
-          detail.album.visibility && detail.album.visibility !== "public";
-        const body = {
-          album: detail.album,
-          albums: service.listPublicAlbums(accessCtx),
-          photos: detail.photos,
-          locked: detail.locked,
-        };
-        if (isRestricted) {
+      const withCacheGuard = (
+        body: unknown,
+        albums: Array<{ visibility?: string }>,
+        extraRestricted = false,
+      ) => {
+        const hasRestricted =
+          extraRestricted ||
+          albums.some((a) => a.visibility && a.visibility !== "public");
+        if (hasRestricted) {
           return Response.json(body, {
             headers: {
               "Cache-Control": "private, no-store",
@@ -34,11 +29,29 @@ export async function GET(request: Request) {
           });
         }
         return body;
+      };
+
+      if (albumSlug) {
+        const detail = service.getPublicAlbumBySlug(albumSlug, accessCtx);
+        const albums = service.listPublicAlbums(accessCtx);
+        if (!detail) {
+          return withCacheGuard({ albums, photos: [] }, albums);
+        }
+        const isRestricted = Boolean(
+          detail.album.visibility && detail.album.visibility !== "public",
+        );
+        const body = {
+          album: detail.album,
+          albums,
+          photos: detail.photos,
+          locked: detail.locked,
+        };
+        return withCacheGuard(body, albums, isRestricted);
       }
 
       const albums = service.listPublicAlbums(accessCtx);
       const photos = service.listPublicPhotos();
-      return { albums, photos };
+      return withCacheGuard({ albums, photos }, albums);
     },
     { request },
   );

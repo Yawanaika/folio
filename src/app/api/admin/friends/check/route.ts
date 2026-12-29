@@ -1,4 +1,4 @@
-import { requireAdmin } from "@/server/auth/guard";
+import { requireAdminSession } from "@/server/auth/guard";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
 import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
@@ -13,7 +13,7 @@ export async function POST(request: Request) {
       assertSameOrigin(request);
       assertWritable();
       enforceRateLimit(request, rateLimits.adminTest);
-      await requireAdmin();
+      await requireAdminSession();
       return getFriendsService().checkAllHealth();
     },
     { request },

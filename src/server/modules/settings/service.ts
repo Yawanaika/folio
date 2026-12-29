@@ -1,5 +1,6 @@
 import "server-only";
 import { asc, notLike } from "drizzle-orm";
+import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 import { getDbCache, invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { siteSetting } from "@/server/db/schema";
@@ -200,12 +201,7 @@ export function createSettingsService(db: AppDatabase) {
             throw errors.validation(`${label}地址必须是字符串`);
           }
           const trimmed = value.trim();
-          if (
-            trimmed &&
-            !trimmed.startsWith("/") &&
-            !trimmed.startsWith("https://") &&
-            !trimmed.startsWith("http://")
-          ) {
+          if (trimmed && !isSafeInternalOrHttpUrl(trimmed)) {
             throw errors.validation(
               `${label}地址必须以 / 或 http(s):// 开头`,
             );

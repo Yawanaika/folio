@@ -1,4 +1,4 @@
-import { requireAdmin } from "@/server/auth/guard";
+import { requireAdminSession } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     async () => {
       assertSameOrigin(request);
       assertWritable();
-      await requireAdmin();
+      await requireAdminSession();
       enforceRateLimit(request, rateLimits.adminWrite);
 
       const input = await parseJsonBody(request, importOpmlInput, 1_100_000);

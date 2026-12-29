@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 
 const mediaUrlSchema = z
   .string()
@@ -6,8 +7,7 @@ const mediaUrlSchema = z
   .min(1, "音频地址不能为空")
   .max(2048)
   .refine(
-    (v) =>
-      v.startsWith("/") || v.startsWith("https://") || v.startsWith("http://"),
+    (v) => isSafeInternalOrHttpUrl(v),
     "音频地址必须以 / 或 http(s):// 开头",
   );
 
@@ -16,11 +16,7 @@ const optionalCoverSchema = z
   .trim()
   .max(2048)
   .refine(
-    (v) =>
-      v === "" ||
-      v.startsWith("/") ||
-      v.startsWith("https://") ||
-      v.startsWith("http://"),
+    (v) => v === "" || isSafeInternalOrHttpUrl(v),
     "封面地址必须以 / 或 http(s):// 开头",
   );
 

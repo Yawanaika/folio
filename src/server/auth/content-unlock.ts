@@ -83,7 +83,10 @@ function signGrantsPayload(encoded: string): string {
     .digest("base64url");
 }
 
-export function parseUnlockCookie(raw: string | null | undefined): Set<string> {
+export function parseUnlockCookie(
+  raw: string | null | undefined,
+  nowSec = Math.floor(Date.now() / 1000),
+): Set<string> {
   const grants = new Set<string>();
   if (!raw) return grants;
   const dot = raw.indexOf(".");
@@ -106,6 +109,22 @@ export function parseUnlockCookie(raw: string | null | undefined): Set<string> {
           grants.add(item);
         }
       }
+    } else if (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed)
+    ) {
+      const obj = parsed as { exp?: unknown; grants?: unknown };
+      if (typeof obj.exp !== "number" || !Number.isFinite(obj.exp) || obj.exp <= nowSec) {
+        return new Set();
+      }
+      if (Array.isArray(obj.grants)) {
+        for (const item of obj.grants) {
+          if (typeof item === "string" && item.length <= 40) {
+            grants.add(item);
+          }
+        }
+      }
     }
   } catch {
     return new Set();
@@ -113,9 +132,17 @@ export function parseUnlockCookie(raw: string | null | undefined): Set<string> {
   return grants;
 }
 
-export function serializeUnlockCookieValue(grants: Iterable<string>): string {
+export function serializeUnlockCookieValue(
+  grants: Iterable<string>,
+  nowSec = Math.floor(Date.now() / 1000),
+): string {
   const list = [...new Set(grants)].slice(-MAX_STORED_GRANTS);
-  const encoded = Buffer.from(JSON.stringify(list), "utf8").toString(
+  const payload = {
+    v: 2,
+    exp: nowSec + CONTENT_UNLOCK_TTL_SECONDS,
+    grants: list,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString(
     "base64url",
   );
   const sig = signGrantsPayload(encoded);
@@ -156,7 +183,7 @@ export function hasContentAccess(params: {
     return params.context.isVisitorAuthenticated;
   }
   if (vis === "password") {
-    if (!params.accessPasswordHash) return true;
+    if (!params.accessPasswordHash) return false;
     const key = makeUnlockGrantKey(
       params.targetType,
       params.id,

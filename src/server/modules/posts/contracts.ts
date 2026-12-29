@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 import type {
   ContentVisibility,
   PostKind,
@@ -28,7 +29,14 @@ export const postSlugSchema = z
 const postTitleSchema = z.string().trim().min(1, "标题不能为空").max(200);
 const postSummarySchema = z.string().trim().max(2000);
 const postContentSchema = z.string().max(2_000_000);
-const postCoverSchema = z.string().trim().max(2048);
+const postCoverSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .refine(
+    (v) => v === "" || isSafeInternalOrHttpUrl(v),
+    "封面地址必须以 / 或 http(s):// 开头",
+  );
 const postCategoryIdSchema = z.coerce.number().int().min(1).nullable();
 const postSeriesIdSchema = z.coerce.number().int().min(1).nullable();
 const postSeriesOrderSchema = z.coerce.number().int().min(-1000).max(10000);

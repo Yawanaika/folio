@@ -196,7 +196,19 @@ export async function handle(
           ? new Response(null, { status: 204 })
           : Response.json(result);
 
+    const pathname = request ? new URL(request.url).pathname : undefined;
     response.headers.set("x-request-id", requestId);
+    if (
+      pathname &&
+      (pathname.startsWith("/api/admin/") ||
+        pathname.startsWith("/api/auth/")) &&
+      !response.headers.has("cache-control")
+    ) {
+      response.headers.set("cache-control", "no-store");
+      if (!response.headers.has("vary")) {
+        response.headers.set("vary", "Cookie, Authorization");
+      }
+    }
 
     await recordAdminMutationAudit({
       request,
@@ -207,7 +219,7 @@ export async function handle(
     logRequest({
       requestId,
       method: request?.method,
-      path: request ? new URL(request.url).pathname : undefined,
+      path: pathname,
       status: response.status,
       durationMs: Math.round(performance.now() - startedAt),
       actor: auditContext.actor?.username ?? options.actor,

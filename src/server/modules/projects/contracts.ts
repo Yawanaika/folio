@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSafeHttpUrl, isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 
 export const PROJECT_STATUSES = [
   "active",
@@ -20,31 +21,20 @@ const optionalExternalUrl = z
   .string()
   .trim()
   .max(2048, "链接地址过长")
-  .refine((v) => {
-    if (!v) return true;
-    try {
-      const parsed = new URL(v);
-      return parsed.protocol === "http:" || parsed.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }, "链接地址必须为空或合法的 http:// / https:// 网址")
+  .refine(
+    (v) => !v || isSafeHttpUrl(v),
+    "链接地址必须为空或合法的 http:// / https:// 网址",
+  )
   .default("");
 
 const optionalCoverUrl = z
   .string()
   .trim()
   .max(2048, "封面地址过长")
-  .refine((v) => {
-    if (!v) return true;
-    if (v.startsWith("/")) return true;
-    try {
-      const parsed = new URL(v);
-      return parsed.protocol === "http:" || parsed.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }, "封面地址必须以 / 或 http(s):// 开头")
+  .refine(
+    (v) => !v || isSafeInternalOrHttpUrl(v),
+    "封面地址必须以 / 或 http(s):// 开头",
+  )
   .default("");
 
 const optionalSlug = z

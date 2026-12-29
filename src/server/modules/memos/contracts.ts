@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 import type { ContentVisibility } from "@/server/db/schema";
 
 const memoVisibilitySchema = z.enum(["public", "password", "auth"]);
@@ -9,8 +10,7 @@ const imageUrlSchema = z
   .min(1)
   .max(2048)
   .refine(
-    (v) =>
-      v.startsWith("/") || v.startsWith("https://") || v.startsWith("http://"),
+    (v) => isSafeInternalOrHttpUrl(v),
     "图片地址必须以 / 或 http(s):// 开头",
   );
 

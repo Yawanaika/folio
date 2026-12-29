@@ -1,29 +1,19 @@
 import { z } from "zod";
+import { isSafeHttpUrl, isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 
 const httpUrlSchema = z
   .string()
   .trim()
   .min(1, "书签链接不能为空")
   .max(2048)
-  .refine((v) => {
-    try {
-      const parsed = new URL(v);
-      return parsed.protocol === "http:" || parsed.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }, "书签链接必须是有效的 http(s):// 地址");
+  .refine((v) => isSafeHttpUrl(v), "书签链接必须是有效的 http(s):// 地址");
 
 const optionalIconSchema = z
   .string()
   .trim()
   .max(2048)
   .refine(
-    (v) =>
-      v === "" ||
-      v.startsWith("/") ||
-      v.startsWith("https://") ||
-      v.startsWith("http://"),
+    (v) => v === "" || isSafeInternalOrHttpUrl(v),
     "图标地址必须以 / 或 http(s):// 开头",
   );
 

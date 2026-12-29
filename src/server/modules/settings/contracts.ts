@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 
 export const NAV_TAB_ICONS = [
   "none",
@@ -42,10 +43,7 @@ export const navTabItemSchema = z.object({
     .min(1, "导航路径不能为空")
     .max(500)
     .refine(
-      (v) =>
-        (v.startsWith("/") && !v.startsWith("//")) ||
-        v.startsWith("https://") ||
-        v.startsWith("http://"),
+      (v) => isSafeInternalOrHttpUrl(v),
       "路径必须以 / 或 http(s):// 开头",
     ),
   icon: z.enum(NAV_TAB_ICONS).default("none"),
@@ -61,16 +59,7 @@ const optionalHeroUrlSchema = z
   .string()
   .trim()
   .max(2048)
-  .refine((v) => {
-    if (!v) return true;
-    if (v.startsWith("/")) return true;
-    try {
-      const parsed = new URL(v);
-      return parsed.protocol === "http:" || parsed.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }, "图片地址必须以 / 或 http(s):// 开头")
+  .refine((v) => !v || isSafeInternalOrHttpUrl(v), "图片地址必须以 / 或 http(s):// 开头")
   .default("");
 
 export const HERO_SOCIAL_PLATFORMS = [
@@ -118,17 +107,7 @@ export const heroSocialItemSchema = z
     if (item.platform === "wechat") {
       return;
     }
-    if (item.url.startsWith("/")) return;
-    try {
-      const parsed = new URL(item.url);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        ctx.addIssue({
-          code: "custom",
-          message: "社交链接必须以 / 或 http(s):// 开头",
-          path: ["url"],
-        });
-      }
-    } catch {
+    if (!isSafeInternalOrHttpUrl(item.url)) {
       ctx.addIssue({
         code: "custom",
         message: "社交链接必须以 / 或 http(s):// 开头",

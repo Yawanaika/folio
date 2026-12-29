@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 import type { ContentVisibility } from "@/server/db/schema";
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -9,11 +10,7 @@ const safeUrl = z
   .trim()
   .max(2048)
   .refine(
-    (v) =>
-      v === "" ||
-      v.startsWith("/") ||
-      v.startsWith("https://") ||
-      v.startsWith("http://"),
+    (v) => v === "" || isSafeInternalOrHttpUrl(v),
     "图片地址必须以 / 或 http(s):// 开头",
   );
 
@@ -59,8 +56,7 @@ export const createPhotoInput = z.object({
     .min(1, "照片地址不能为空")
     .max(2048)
     .refine(
-      (v) =>
-        v.startsWith("/") || v.startsWith("https://") || v.startsWith("http://"),
+      (v) => isSafeInternalOrHttpUrl(v),
       "照片地址必须以 / 或 http(s):// 开头",
     ),
   remotePath: z.string().trim().max(2048).default(""),

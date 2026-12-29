@@ -48,8 +48,11 @@ export async function POST(request: Request) {
         if (!row || row.status !== "published") {
           throw errors.notFound("目标内容不存在");
         }
-        if (row.visibility !== "password" || !row.accessPasswordHash) {
+        if (row.visibility !== "password") {
           return { unlocked: true };
+        }
+        if (!row.accessPasswordHash) {
+          throw errors.forbidden("该内容访问暗号配置异常，暂不可解锁");
         }
         passwordHash = row.accessPasswordHash;
       } else if (input.targetType === "memo") {
@@ -66,8 +69,11 @@ export async function POST(request: Request) {
         if (!row || !row.isPublic) {
           throw errors.notFound("目标动态不存在");
         }
-        if (row.visibility !== "password" || !row.accessPasswordHash) {
+        if (row.visibility !== "password") {
           return { unlocked: true };
+        }
+        if (!row.accessPasswordHash) {
+          throw errors.forbidden("该内容访问暗号配置异常，暂不可解锁");
         }
         passwordHash = row.accessPasswordHash;
       } else {
@@ -84,8 +90,11 @@ export async function POST(request: Request) {
         if (!row || !row.isPublic) {
           throw errors.notFound("目标相册不存在");
         }
-        if (row.visibility !== "password" || !row.accessPasswordHash) {
+        if (row.visibility !== "password") {
           return { unlocked: true };
+        }
+        if (!row.accessPasswordHash) {
+          throw errors.forbidden("该内容访问暗号配置异常，暂不可解锁");
         }
         passwordHash = row.accessPasswordHash;
       }

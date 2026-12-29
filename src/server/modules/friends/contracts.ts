@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSafeHttpUrl, isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 import type { FriendLinkStatus } from "@/server/db/schema";
 
 const httpUrl = z
@@ -7,7 +8,7 @@ const httpUrl = z
   .min(1, "网址不能为空")
   .max(2048)
   .refine(
-    (v) => v.startsWith("https://") || v.startsWith("http://"),
+    (v) => isSafeHttpUrl(v),
     "友链地址必须以 http:// 或 https:// 开头",
   );
 
@@ -16,11 +17,7 @@ const optionalImageUrl = z
   .trim()
   .max(2048)
   .refine(
-    (v) =>
-      v === "" ||
-      v.startsWith("/") ||
-      v.startsWith("https://") ||
-      v.startsWith("http://"),
+    (v) => v === "" || isSafeInternalOrHttpUrl(v),
     "头像地址必须以 / 或 http(s):// 开头",
   );
 
@@ -29,7 +26,7 @@ const optionalHttpUrl = z
   .trim()
   .max(2048)
   .refine(
-    (v) => v === "" || v.startsWith("https://") || v.startsWith("http://"),
+    (v) => v === "" || isSafeHttpUrl(v),
     "RSS 地址必须以 http:// 或 https:// 开头",
   );
 
@@ -99,7 +96,7 @@ export interface FriendOpmlImportSummary {
   failed: number;
 }
 
-export interface FriendLinkDto {
+export interface PublicFriendLinkDto {
   id: number;
   name: string;
   url: string;
@@ -108,18 +105,21 @@ export interface FriendLinkDto {
   category: string;
   rssUrl: string;
   rssLastSyncedAt: string | null;
-  rssLastError: string;
   sortOrder: number;
   isVisible: boolean;
   status: FriendLinkStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FriendLinkDto extends PublicFriendLinkDto {
+  rssLastError: string;
   applicantEmail: string;
   reviewNote: string;
   lastCheckedAt: string | null;
   lastStatusCode: number | null;
   lastCheckOk: boolean | null;
   lastCheckError: string;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface FriendHealthCheckSummary {
