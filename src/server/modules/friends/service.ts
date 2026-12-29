@@ -26,6 +26,7 @@ import {
   type FriendLinkDto,
   type FriendOpmlImportSummary,
   type ImportOpmlInput,
+  type PublicFriendLinkDto,
   type UpdateFriendInput,
 } from "./contracts";
 
@@ -52,7 +53,7 @@ function isSafePublicHttpUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-    const host = parsed.hostname.toLowerCase();
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
     if (
       host === "localhost" ||
       host.endsWith(".localhost") ||
@@ -114,7 +115,8 @@ function sendPinnedProbe(
       },
       (res) => {
         const status = res.statusCode ?? 0;
-        res.resume();
+        res.destroy();
+        req.destroy();
         done(() => resolve(status));
       },
     );
@@ -242,8 +244,31 @@ export function createFriendsService(db: AppDatabase) {
     };
   }
 
+  function toPublicDto(
+    row: typeof friendLink.$inferSelect,
+    rw = createSiteMediaRewriter(db).rewrite,
+  ): PublicFriendLinkDto {
+    return {
+      id: row.id,
+      name: row.name,
+      url: row.url,
+      avatar: row.avatar ? rw(row.avatar) : "",
+      description: row.description,
+      category: row.category,
+      rssUrl: row.rssUrl ?? "",
+      rssLastSyncedAt: row.rssLastSyncedAt
+        ? row.rssLastSyncedAt.toISOString()
+        : null,
+      sortOrder: row.sortOrder,
+      isVisible: row.isVisible,
+      status: row.status ?? "approved",
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
   return {
-    listPublic(): FriendLinkDto[] {
+    listPublic(): PublicFriendLinkDto[] {
       return getDbCache(db).getOrCompute(
         ["friends", "media"],
         "friends:public",
@@ -260,7 +285,7 @@ export function createFriendsService(db: AppDatabase) {
             )
             .orderBy(asc(friendLink.sortOrder), asc(friendLink.id))
             .all()
-            .map((row) => toDto(row, rw));
+            .map((row) => toPublicDto(row, rw));
         },
       );
     },
@@ -358,7 +383,7 @@ export function createFriendsService(db: AppDatabase) {
 
     exportOpml(siteTitle: string, siteUrl: string): string {
       const friends = this.listPublic().filter((f) => f.rssUrl.trim().length > 0);
-      const grouped = new Map<string, FriendLinkDto[]>();
+      const grouped = new Map<string, PublicFriendLinkDto[]>();
       for (const f of friends) {
         const key = f.category || "友邻";
         const list = grouped.get(key) ?? [];

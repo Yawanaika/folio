@@ -18,6 +18,11 @@ import {
   createCommentMailerStore,
   dispatchReplyEmail,
 } from "@/server/modules/comments/mailer";
+import {
+  createSiteMediaRewriter,
+  redactBlurredUrlsInText,
+} from "@/server/modules/media/blur";
+import { extractPlainExcerpt } from "@/server/modules/settings/metadata";
 import { createSettingsService } from "@/server/modules/settings/service";
 import {
   broadcastNewsletterInput,
@@ -406,8 +411,11 @@ export function createNewsletterService(db: AppDatabase) {
               ? `/notes/${encodeURIComponent(p.slug)}`
               : `/posts/${encodeURIComponent(p.slug)}`;
           const tag = p.kind === "note" ? "笔记" : "长文";
+          const safeSummary = p.summary
+            ? redactBlurredUrlsInText(p.summary, db)
+            : "";
           sections.push(
-            `- [${tag}] [${p.title}](${siteUrl}${path})${p.summary ? ` — ${p.summary}` : ""}`,
+            `- [${tag}] [${p.title}](${siteUrl}${path})${safeSummary ? ` — ${safeSummary}` : ""}`,
           );
         }
         sections.push("");
@@ -442,7 +450,8 @@ export function createNewsletterService(db: AppDatabase) {
       if (recentMemos.length > 0) {
         sections.push("## 碎碎念精选", "");
         for (const m of recentMemos.slice(0, 5)) {
-          const snippet = m.content.replace(/\s+/g, " ").trim().slice(0, 90);
+          const safeMemo = redactBlurredUrlsInText(m.content, db);
+          const snippet = extractPlainExcerpt(safeMemo, 90);
           sections.push(`- ${snippet}（[查看](${siteUrl}/memos/${m.id})）`);
         }
         sections.push("");
@@ -505,13 +514,12 @@ export function createNewsletterService(db: AppDatabase) {
         const subject =
           input.customSubject.trim() ||
           `[${siteTitle}] 新文发布：${targetPost.title}`;
-        const summary =
-          targetPost.summary.trim() ||
-          targetPost.content
-            .replace(/[#>*`[\]()!]/g, " ")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 220);
+        const safeSummary = redactBlurredUrlsInText(
+          targetPost.summary.trim(),
+          db,
+        );
+        const safeContent = redactBlurredUrlsInText(targetPost.content, db);
+        const summary = safeSummary || extractPlainExcerpt(safeContent, 220);
 
         const introBlock = input.introNote.trim()
           ? `<p style="margin:0 0 14px;font-size:14px;color:#4e4a44;white-space:pre-wrap;">${escapeHtml(input.introNote.trim())}</p>`
@@ -554,12 +562,15 @@ export function createNewsletterService(db: AppDatabase) {
 
       // Custom editorial issue / monthly digest
       const subject = input.customSubject.trim();
+      const safeMarkdownBody = redactBlurredUrlsInText(input.markdownBody, db);
+      const siteMediaRewriter = createSiteMediaRewriter(db).rewrite;
       const renderedBody = absolutizeEmailHtml(
-        await renderMarkdown(input.markdownBody),
+        await renderMarkdown(safeMarkdownBody, undefined, siteMediaRewriter),
         siteUrl,
       );
-      const introBlock = input.introNote.trim()
-        ? `<p style="margin:0 0 16px;padding:12px 14px;background:#faf8f4;border-left:3px solid #8b3a2b;font-size:14px;color:#4e4a44;white-space:pre-wrap;">${escapeHtml(input.introNote.trim())}</p>`
+      const safeIntroNote = redactBlurredUrlsInText(input.introNote.trim(), db);
+      const introBlock = safeIntroNote
+        ? `<p style="margin:0 0 16px;padding:12px 14px;background:#faf8f4;border-left:3px solid #8b3a2b;font-size:14px;color:#4e4a44;white-space:pre-wrap;">${escapeHtml(safeIntroNote)}</p>`
         : "";
       const htmlTemplate = `<!doctype html>
 <html lang="zh-CN">
@@ -578,9 +589,9 @@ export function createNewsletterService(db: AppDatabase) {
 </html>`;
       const textTemplate = [
         subject,
-        ...(input.introNote.trim() ? ["", input.introNote.trim()] : []),
+        ...(safeIntroNote ? ["", safeIntroNote] : []),
         "",
-        input.markdownBody,
+        safeMarkdownBody,
         "",
         `访问站点：${siteUrl}`,
         `一键退订：${unsubscribePlaceholder}`,

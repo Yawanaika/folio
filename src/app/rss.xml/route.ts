@@ -1,8 +1,11 @@
 import crypto from "node:crypto";
+import { eq } from "drizzle-orm";
 import { getDbCache } from "@/server/cache/runtime-cache";
 import { getDb } from "@/server/db/client";
+import { post } from "@/server/db/schema";
 import { getPublicSiteUrl } from "@/server/env";
 import { renderMarkdownCached } from "@/server/markdown";
+import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import { getMemosService } from "@/server/modules/memos";
 import { getPostsService } from "@/server/modules/posts";
 import { getSettingsService } from "@/server/modules/settings";
@@ -77,18 +80,20 @@ export async function GET(request: Request) {
           50,
           tagFilter || undefined,
         );
+        const db = getDb();
         itemsXml = (
           await Promise.all(
             memos.map(async (memo) => {
               const link = `${siteUrl}/memos/${memo.id}`;
               const pubDate = new Date(memo.createdAt).toUTCString();
-              const excerpt = extractPlainExcerpt(memo.content, 240);
+              const safeMemoContent = redactBlurredUrlsInText(memo.content, db);
+              const excerpt = extractPlainExcerpt(safeMemoContent, 240);
               const title = excerpt.slice(0, 60) || `碎碎念 #${memo.id}`;
               const rendered = includeFull
                 ? absolutizeHtmlMediaUrls(
                     await renderMarkdownCached(
                       `rss-memo:${memo.id}:${memo.updatedAt}`,
-                      memo.content,
+                      safeMemoContent,
                     ),
                     siteUrl,
                   )
@@ -129,6 +134,24 @@ export async function GET(request: Request) {
           ...(seriesFilter ? { series: seriesFilter } : {}),
         });
 
+        const db = getDb();
+        const slugKindMap = new Map(
+          db
+            .select({ slug: post.slug, kind: post.kind })
+            .from(post)
+            .where(eq(post.status, "published"))
+            .all()
+            .map((r) => [r.slug.toLowerCase(), r.kind]),
+        );
+        const resolveFeedWikiLink = (targetSlug: string) => {
+          const k = slugKindMap.get(targetSlug.toLowerCase());
+          return k === "note"
+            ? `/notes/${targetSlug}`
+            : k === "page"
+              ? `/${targetSlug}`
+              : `/posts/${targetSlug}`;
+        };
+
         itemsXml = (
           await Promise.all(
             posts.map(async (item) => {
@@ -137,13 +160,15 @@ export async function GET(request: Request) {
               const pubDate = new Date(
                 item.publishedAt ?? item.createdAt,
               ).toUTCString();
+              const safeContent = redactBlurredUrlsInText(item.content, db);
               const description =
-                item.summary || extractPlainExcerpt(item.content, 280);
+                item.summary || extractPlainExcerpt(safeContent, 280);
               const rendered = includeFull
                 ? absolutizeHtmlMediaUrls(
                     await renderMarkdownCached(
-                      `feed-post:${item.id}:${item.updatedAt}`,
-                      item.content,
+                      `feed-post:${item.id}:${item.updatedAt}:${slugKindMap.size}`,
+                      safeContent,
+                      resolveFeedWikiLink,
                     ),
                     siteUrl,
                   )

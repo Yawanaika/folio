@@ -16,6 +16,10 @@ import {
   siteVisit,
   type VisitDeviceType,
 } from "@/server/db/schema";
+import {
+  hasContentAccess,
+  type ContentAccessContext,
+} from "@/server/auth/content-unlock";
 import { errors } from "@/server/http/errors";
 import type {
   DailyVisitPoint,
@@ -269,13 +273,35 @@ export function createReactionsService(db: AppDatabase) {
         .map((r) => r.targetId);
     },
 
-    likeMemo(memoId: number, visitorKey: string): LikeResult {
+    likeMemo(
+      memoId: number,
+      visitorKey: string,
+      accessCtx?: ContentAccessContext,
+    ): LikeResult {
       const target = db
-        .select({ id: memo.id, likes: memo.likes })
+        .select({
+          id: memo.id,
+          likes: memo.likes,
+          visibility: memo.visibility,
+          accessPasswordHash: memo.accessPasswordHash,
+        })
         .from(memo)
         .where(and(eq(memo.id, memoId), eq(memo.isPublic, true)))
         .get();
       if (!target) throw errors.notFound("碎碎念不存在");
+      if (
+        target.visibility !== "public" &&
+        (!accessCtx ||
+          !hasContentAccess({
+            targetType: "memo",
+            id: target.id,
+            visibility: target.visibility,
+            accessPasswordHash: target.accessPasswordHash,
+            context: accessCtx,
+          }))
+      ) {
+        throw errors.forbidden("该碎碎念已加密或仅登录可见，请先解锁后再互动");
+      }
 
       const { result, changed } = db.transaction((tx) => {
         const inserted = tx
@@ -317,13 +343,35 @@ export function createReactionsService(db: AppDatabase) {
       return result;
     },
 
-    unlikeMemo(memoId: number, visitorKey: string): LikeResult {
+    unlikeMemo(
+      memoId: number,
+      visitorKey: string,
+      accessCtx?: ContentAccessContext,
+    ): LikeResult {
       const target = db
-        .select({ id: memo.id, likes: memo.likes })
+        .select({
+          id: memo.id,
+          likes: memo.likes,
+          visibility: memo.visibility,
+          accessPasswordHash: memo.accessPasswordHash,
+        })
         .from(memo)
         .where(and(eq(memo.id, memoId), eq(memo.isPublic, true)))
         .get();
       if (!target) throw errors.notFound("碎碎念不存在");
+      if (
+        target.visibility !== "public" &&
+        (!accessCtx ||
+          !hasContentAccess({
+            targetType: "memo",
+            id: target.id,
+            visibility: target.visibility,
+            accessPasswordHash: target.accessPasswordHash,
+            context: accessCtx,
+          }))
+      ) {
+        throw errors.forbidden("该碎碎念已加密或仅登录可见，请先解锁后再互动");
+      }
 
       const { result, changed } = db.transaction((tx) => {
         const deleted = tx

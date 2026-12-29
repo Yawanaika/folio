@@ -128,7 +128,9 @@ export async function GET(
           const targetKind = linkKindMap.get(targetSlug);
           return targetKind === "note"
             ? `/notes/${targetSlug}`
-            : `/posts/${targetSlug}`;
+            : targetKind === "page"
+              ? `/${targetSlug}`
+              : `/posts/${targetSlug}`;
         },
       );
 

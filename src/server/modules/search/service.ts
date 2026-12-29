@@ -7,6 +7,7 @@ import { createDb } from "@/server/db/client";
 import { escapeLikePattern } from "@/server/db/errors";
 import type { DatabaseConnection } from "@/server/db/open";
 import type { PostKind, PostMaturity } from "@/server/db/schema";
+import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import { createPostsService } from "@/server/modules/posts/service";
 import type { SearchHit, SearchQuery, SearchResult } from "./contracts";
 
@@ -169,6 +170,7 @@ function splitLikeTokens(query: string): string[] {
 }
 
 export function createSearchService(sqlite: DatabaseConnection) {
+  const db = createDb(sqlite);
   const cache = getDbCacheForSqlite(sqlite);
 
   function ensureDuePostsPromoted(): void {
@@ -272,19 +274,23 @@ export function createSearchService(sqlite: DatabaseConnection) {
   ): SearchHit[] {
     const stmt = cache.prepareCached(sql) ?? sqlite.prepare(sql);
     const rows = stmt.all(...args) as RawSearchRow[];
-    return rows.map((row) => ({
-      id: row.id,
-      kind: row.kind,
-      maturity: row.maturity,
-      title: row.title,
-      slug: row.slug,
-      summary: row.summary,
-      snippet: buildHighlightedSnippet(row.summary, row.content, q),
-      publishedAt:
-        row.published_at === null
-          ? null
-          : new Date(row.published_at).toISOString(),
-    }));
+    return rows.map((row) => {
+      const safeSummary = redactBlurredUrlsInText(row.summary, db);
+      const safeContent = redactBlurredUrlsInText(row.content, db);
+      return {
+        id: row.id,
+        kind: row.kind,
+        maturity: row.maturity,
+        title: row.title,
+        slug: row.slug,
+        summary: safeSummary,
+        snippet: buildHighlightedSnippet(safeSummary, safeContent, q),
+        publishedAt:
+          row.published_at === null
+            ? null
+            : new Date(row.published_at).toISOString(),
+      };
+    });
   }
 
   function mapBookmarkRows(
@@ -401,7 +407,8 @@ export function createSearchService(sqlite: DatabaseConnection) {
         created_at: number;
       }>;
       return rows.map((row) => {
-        const plain = stripMarkdownToPlainText(row.content);
+        const safeContent = redactBlurredUrlsInText(row.content, db);
+        const plain = stripMarkdownToPlainText(safeContent);
         const title = plain.slice(0, 48) + (plain.length > 48 ? "…" : "");
         return {
           id: row.id,
@@ -410,7 +417,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
           title: title || `碎碎念 #${row.id}`,
           slug: `memo-${row.id}`,
           summary: plain.slice(0, 140),
-          snippet: buildHighlightedSnippet("", row.content, q),
+          snippet: buildHighlightedSnippet("", safeContent, q),
           publishedAt: new Date(row.created_at).toISOString(),
           url: `/memos/${row.id}`,
           category: "碎碎念",

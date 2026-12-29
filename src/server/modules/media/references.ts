@@ -20,6 +20,8 @@ import {
   user,
 } from "@/server/db/schema";
 
+import { readPublicMediaRewriteConfig } from "@/server/modules/imagebed/public-url";
+import { extractImagebedRemotePath } from "./blur";
 import type {
   MediaReferenceDto,
   MediaReferenceSource,
@@ -154,15 +156,23 @@ function collectCorpus(db: AppDatabase): ScannedCorpusEntry[] {
   }
 
   for (const row of db
-    .select({ id: photo.id, title: photo.title, url: photo.url })
+    .select({
+      id: photo.id,
+      title: photo.title,
+      url: photo.url,
+      remotePath: photo.remotePath,
+    })
     .from(photo)
     .all()) {
-    if (row.url.trim()) {
+    const haystack = [row.url, row.remotePath]
+      .filter((s) => s.trim().length > 0)
+      .join("\n");
+    if (haystack) {
       corpus.push({
         source: "photo",
         id: row.id,
         label: `照片 #${row.id}${row.title ? `（${row.title}）` : ""}`,
-        haystack: row.url,
+        haystack,
       });
     }
   }
@@ -363,6 +373,7 @@ export function scanMediaReferences(
     }
   }
 
+  const rewriteCfg = readPublicMediaRewriteConfig(db);
   const corpus = collectCorpus(db);
 
   for (const entry of corpus) {
@@ -400,6 +411,14 @@ export function scanMediaReferences(
       markIds(remotePathToIds.get(trimmedLeading));
       if (trimmedLeading.includes("%")) {
         markIds(remotePathToIds.get(safeDecode(trimmedLeading)));
+      }
+
+      const extractedRemote = extractImagebedRemotePath(clean, rewriteCfg);
+      if (extractedRemote) {
+        markIds(remotePathToIds.get(extractedRemote));
+        if (extractedRemote.includes("%")) {
+          markIds(remotePathToIds.get(safeDecode(extractedRemote)));
+        }
       }
 
       const mIdx = clean.indexOf("/m/");

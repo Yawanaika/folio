@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireAdmin } from "@/server/auth/guard";
+import { requireAdminSession } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
@@ -20,7 +20,7 @@ const scanLinksInput = z.object({
 export async function GET(request: Request) {
   return handle(
     async () => {
-      await requireAdmin();
+      await requireAdminSession();
       return { report: getLastDeadLinkReport() };
     },
     { request },
@@ -32,13 +32,15 @@ export async function POST(request: Request) {
     async () => {
       assertSameOrigin(request);
       assertWritable();
-      await requireAdmin();
+      await requireAdminSession();
       enforceRateLimit(request, rateLimits.adminTest);
       const input = await parseJsonBody(request, scanLinksInput);
       const report = await runDeadLinkScan(undefined, {
         scope: input.scope,
         maxUrls: input.maxUrls,
         persist: true,
+        signal: request.signal,
+        deadlineMs: 45_000,
       });
       return { report };
     },

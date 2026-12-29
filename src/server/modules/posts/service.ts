@@ -42,7 +42,10 @@ import {
 } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
-import { createSiteMediaRewriter } from "@/server/modules/media/blur";
+import {
+  createSiteMediaRewriter,
+  redactBlurredUrlsInText,
+} from "@/server/modules/media/blur";
 import { computeTextMetrics, extractInternalLinks } from "@/server/markdown";
 import {
   batchPostsInput,
@@ -183,10 +186,18 @@ const POST_SUMMARY_COLUMNS = {
 
 type PostSummaryRow = Omit<typeof post.$inferSelect, "content">;
 
+function toPublicPostPath(kind: PostKind, slug: string): string {
+  return kind === "note"
+    ? `/notes/${slug}`
+    : kind === "page"
+      ? `/${slug}`
+      : `/posts/${slug}`;
+}
+
 export function createPostsService(db: AppDatabase) {
   function hydrateSummaries(
     rows: PostSummaryRow[],
-    options: { protectBlurred?: boolean } = {},
+    options: { protectBlurred?: boolean; redactRestricted?: boolean } = {},
   ): PostSummaryDto[] {
     if (rows.length === 0) return [];
 
@@ -249,39 +260,46 @@ export function createPostsService(db: AppDatabase) {
       ? createSiteMediaRewriter(db).rewrite
       : createPublicMediaRewriter(db);
 
-    return rows.map((row) => ({
-      id: row.id,
-      kind: row.kind,
-      maturity: row.maturity ?? null,
-      title: row.title,
-      slug: row.slug,
-      summary:
-        options.protectBlurred && row.visibility !== "public"
-          ? ""
-          : row.summary,
-      cover: row.cover ? rewriteMedia(row.cover) : "",
-      category:
-        row.categoryId !== null
-          ? (categoryMap.get(row.categoryId) ?? null)
-          : null,
-      series:
-        row.seriesId !== null ? (seriesMap.get(row.seriesId) ?? null) : null,
-      seriesOrder: row.seriesOrder,
-      tags: tagsByPost.get(row.id) ?? [],
-      status: row.status,
-      visibility: row.visibility,
-      accessHint: row.accessHint,
-      hasPassword: Boolean(row.accessPasswordHash),
-      isPinned: row.isPinned,
-      views: row.views,
-      likes: row.likes,
-      wordCount: row.wordCount,
-      readingTime: row.readingTime,
-      publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
-      scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    }));
+    return rows.map((row) => {
+      const redact = Boolean(
+        options.redactRestricted && row.visibility !== "public",
+      );
+      const safeSummary = redact
+        ? ""
+        : options.protectBlurred
+          ? redactBlurredUrlsInText(row.summary, db)
+          : row.summary;
+      return {
+        id: row.id,
+        kind: row.kind,
+        maturity: row.maturity ?? null,
+        title: row.title,
+        slug: row.slug,
+        summary: safeSummary,
+        cover: redact ? "" : row.cover ? rewriteMedia(row.cover) : "",
+        category:
+          row.categoryId !== null
+            ? (categoryMap.get(row.categoryId) ?? null)
+            : null,
+        series:
+          row.seriesId !== null ? (seriesMap.get(row.seriesId) ?? null) : null,
+        seriesOrder: row.seriesOrder,
+        tags: redact ? [] : (tagsByPost.get(row.id) ?? []),
+        status: row.status,
+        visibility: row.visibility,
+        accessHint: row.accessHint,
+        hasPassword: Boolean(row.accessPasswordHash),
+        isPinned: row.isPinned,
+        views: row.views,
+        likes: row.likes,
+        wordCount: redact ? 0 : row.wordCount,
+        readingTime: redact ? 0 : row.readingTime,
+        publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+        scheduledAt: row.scheduledAt ? row.scheduledAt.toISOString() : null,
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+      };
+    });
   }
 
   function recalculateCategoryCounts(
@@ -579,11 +597,14 @@ export function createPostsService(db: AppDatabase) {
         return 0;
       }
 
+      let redirectTouched = false;
       const promotedCount = db.transaction(
         (tx) => {
           const due = tx
             .select({
               id: post.id,
+              kind: post.kind,
+              slug: post.slug,
               categoryId: post.categoryId,
               scheduledAt: post.scheduledAt,
             })
@@ -615,6 +636,16 @@ export function createPostsService(db: AppDatabase) {
             if (res.changes > 0) {
               dueIds.push(item.id);
               affectedCategoryIds.add(item.categoryId);
+              const cleared = tx
+                .delete(redirectRule)
+                .where(
+                  eq(
+                    redirectRule.sourcePath,
+                    toPublicPostPath(item.kind, item.slug).toLowerCase(),
+                  ),
+                )
+                .run();
+              if (cleared.changes > 0) redirectTouched = true;
             }
           }
 
@@ -635,7 +666,11 @@ export function createPostsService(db: AppDatabase) {
       );
 
       if (promotedCount > 0) {
-        cache.invalidate(["posts", "taxonomy"]);
+        cache.invalidate(
+          redirectTouched
+            ? ["posts", "taxonomy", "redirects"]
+            : ["posts", "taxonomy"],
+        );
       }
       const nextRow = db
         .select({ scheduledAt: post.scheduledAt })
@@ -670,6 +705,10 @@ export function createPostsService(db: AppDatabase) {
             conditions.push(eq(post.maturity, query.maturity));
           }
 
+          if (query.tag) {
+            conditions.push(eq(post.visibility, "public"));
+          }
+
           if (
             !appendTaxonomyConditions(conditions, query.category, query.tag)
           ) {
@@ -702,7 +741,10 @@ export function createPostsService(db: AppDatabase) {
                   .all();
 
           return {
-            items: hydrateSummaries(rows, { protectBlurred: true }),
+            items: hydrateSummaries(rows, {
+              protectBlurred: true,
+              redactRestricted: true,
+            }),
             total,
             page: query.page,
             size: query.size,
@@ -726,7 +768,10 @@ export function createPostsService(db: AppDatabase) {
             .get();
           if (!row) return null;
 
-          const [summary] = hydrateSummaries([row], { protectBlurred: true });
+          const [summary] = hydrateSummaries([row], {
+            protectBlurred: true,
+            redactRestricted: false,
+          });
           if (!summary) return null;
 
           const outboundRows = queryRelatedPublishedPosts("outbound", row.id);
@@ -1243,6 +1288,20 @@ export function createPostsService(db: AppDatabase) {
           recalculateCategoryCounts(tx, [inserted.categoryId]);
           recalculateTagCounts(tx, tagIds);
 
+          let redirectTouched = false;
+          if (inserted.status === "published") {
+            const cleared = tx
+              .delete(redirectRule)
+              .where(
+                eq(
+                  redirectRule.sourcePath,
+                  toPublicPostPath(inserted.kind, inserted.slug).toLowerCase(),
+                ),
+              )
+              .run();
+            if (cleared.changes > 0) redirectTouched = true;
+          }
+
           const snapshot = buildSnapshotFromRow(tx, inserted);
           tx.insert(postRevision)
             .values({
@@ -1252,11 +1311,16 @@ export function createPostsService(db: AppDatabase) {
             })
             .run();
 
-          return inserted.id;
+          return { id: inserted.id, redirectTouched };
         }, { behavior: "immediate" });
 
-        invalidateDbCache(db, ["posts", "taxonomy", "series"]);
-        return this.getAdminById(createdId);
+        invalidateDbCache(
+          db,
+          createdId.redirectTouched
+            ? ["posts", "taxonomy", "series", "redirects"]
+            : ["posts", "taxonomy", "series"],
+        );
+        return this.getAdminById(createdId.id);
       } catch (error) {
         if (isSqliteUniqueError(error)) {
           throw errors.conflict(
@@ -1419,15 +1483,31 @@ export function createPostsService(db: AppDatabase) {
             }
           }
 
-          // Auto-create 301 redirect when a previously published post/note/page changes URL
+          // Clear any conflicting redirect rule if the updated post is now published
+          if (updated.status === "published") {
+            const clearedTarget = tx
+              .delete(redirectRule)
+              .where(
+                eq(
+                  redirectRule.sourcePath,
+                  toPublicPostPath(updated.kind, updated.slug).toLowerCase(),
+                ),
+              )
+              .run();
+            if (clearedTarget.changes > 0) redirectTouched = true;
+          }
+
+          // Auto-create 301 redirect only when a published post remains published and changes URL
           if (
             existing.status === "published" &&
+            updated.status === "published" &&
             (updated.slug !== existing.slug || updated.kind !== existing.kind)
           ) {
-            const toPublicPath = (k: PostKind, s: string) =>
-              k === "note" ? `/notes/${s}` : k === "page" ? `/${s}` : `/posts/${s}`;
-            const oldPath = toPublicPath(existing.kind, existing.slug).toLowerCase();
-            const newPath = toPublicPath(updated.kind, updated.slug);
+            const oldPath = toPublicPostPath(
+              existing.kind,
+              existing.slug,
+            ).toLowerCase();
+            const newPath = toPublicPostPath(updated.kind, updated.slug);
             const newPathLower = newPath.toLowerCase();
             const reservedPrefixes = ["/admin", "/api", "/_next", "/m/"];
             const isReserved = reservedPrefixes.some(
@@ -1438,10 +1518,6 @@ export function createPostsService(db: AppDatabase) {
             );
 
             if (oldPath !== newPathLower && !isReserved) {
-              tx.delete(redirectRule)
-                .where(eq(redirectRule.sourcePath, newPathLower))
-                .run();
-
               const existingRule = tx
                 .select({ id: redirectRule.id })
                 .from(redirectRule)
@@ -1575,6 +1651,7 @@ export function createPostsService(db: AppDatabase) {
       const input = batchPostsInput.parse(rawInput);
       const uniqueIds = [...new Set(input.ids)];
       const now = new Date();
+      let batchRedirectTouched = false;
 
       const affected = db.transaction(
         (tx) => {
@@ -1643,6 +1720,16 @@ export function createPostsService(db: AppDatabase) {
                 })
                 .where(eq(post.id, row.id))
                 .run();
+              const cleared = tx
+                .delete(redirectRule)
+                .where(
+                  eq(
+                    redirectRule.sourcePath,
+                    toPublicPostPath(row.kind, row.slug).toLowerCase(),
+                  ),
+                )
+                .run();
+              if (cleared.changes > 0) batchRedirectTouched = true;
             }
           } else if (input.action === "draft" || input.action === "archive") {
             const nextStatus =
@@ -1677,7 +1764,12 @@ export function createPostsService(db: AppDatabase) {
         { behavior: "immediate" },
       );
 
-      invalidateDbCache(db, ["posts", "taxonomy", "series", "comments"]);
+      invalidateDbCache(
+        db,
+        batchRedirectTouched
+          ? ["posts", "taxonomy", "series", "comments", "redirects"]
+          : ["posts", "taxonomy", "series", "comments"],
+      );
       return { action: input.action, affected };
     },
 

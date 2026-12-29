@@ -1,8 +1,11 @@
 import crypto from "node:crypto";
+import { eq } from "drizzle-orm";
 import { getDbCache } from "@/server/cache/runtime-cache";
 import { getDb } from "@/server/db/client";
+import { post } from "@/server/db/schema";
 import { getPublicSiteUrl } from "@/server/env";
 import { renderMarkdownCached } from "@/server/markdown";
+import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import { getMemosService } from "@/server/modules/memos";
 import { getPostsService } from "@/server/modules/posts";
 import { getSettingsService } from "@/server/modules/settings";
@@ -57,6 +60,27 @@ export async function GET(request: Request) {
         ? [{ name: settings.author, url: siteUrl }]
         : undefined;
 
+      const db = getDb();
+      const slugKindMap =
+        kindFilter === "memo"
+          ? null
+          : new Map(
+              db
+                .select({ slug: post.slug, kind: post.kind })
+                .from(post)
+                .where(eq(post.status, "published"))
+                .all()
+                .map((r) => [r.slug.toLowerCase(), r.kind]),
+            );
+      const resolveFeedWikiLink = (targetSlug: string) => {
+        const k = slugKindMap?.get(targetSlug.toLowerCase());
+        return k === "note"
+          ? `/notes/${targetSlug}`
+          : k === "page"
+            ? `/${targetSlug}`
+            : `/posts/${targetSlug}`;
+      };
+
       const items =
         kindFilter === "memo"
           ? await Promise.all(
@@ -64,12 +88,16 @@ export async function GET(request: Request) {
                 .listPublicForFeeds(50, tagFilter || undefined)
                 .map(async (memoItem) => {
                   const link = `${siteUrl}/memos/${memoItem.id}`;
-                  const summary = extractPlainExcerpt(memoItem.content, 240);
+                  const safeMemoContent = redactBlurredUrlsInText(
+                    memoItem.content,
+                    db,
+                  );
+                  const summary = extractPlainExcerpt(safeMemoContent, 240);
                   const title = summary.slice(0, 60) || `碎碎念 #${memoItem.id}`;
                   const html = absolutizeHtmlUrls(
                     await renderMarkdownCached(
                       `rss-memo:${memoItem.id}:${memoItem.updatedAt}`,
-                      memoItem.content,
+                      safeMemoContent,
                     ),
                     siteUrl,
                   );
@@ -102,12 +130,14 @@ export async function GET(request: Request) {
                 .map(async (item) => {
                   const prefix = item.kind === "note" ? "/notes/" : "/posts/";
                   const itemUrl = `${siteUrl}${prefix}${encodeURIComponent(item.slug)}`;
+                  const safeContent = redactBlurredUrlsInText(item.content, db);
                   const summary =
-                    item.summary || extractPlainExcerpt(item.content, 280);
+                    item.summary || extractPlainExcerpt(safeContent, 280);
                   const html = absolutizeHtmlUrls(
                     await renderMarkdownCached(
-                      `feed-post:${item.id}:${item.updatedAt}`,
-                      item.content,
+                      `feed-post:${item.id}:${item.updatedAt}:${slugKindMap?.size ?? 0}`,
+                      safeContent,
+                      resolveFeedWikiLink,
                     ),
                     siteUrl,
                   );

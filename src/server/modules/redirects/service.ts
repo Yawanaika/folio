@@ -29,6 +29,48 @@ interface ActiveRedirectEntry {
 }
 
 const MAX_NOT_FOUND_ROWS = 500;
+const MAX_REDIRECT_HOPS = 16;
+
+function assertNoRedirectCycle(
+  db: AppDatabase,
+  sourcePath: string,
+  targetUrl: string,
+  excludeId?: number,
+): void {
+  if (!targetUrl.startsWith("/")) return;
+  const firstHop = normalizeRedirectSourcePath(targetUrl);
+  if (firstHop === sourcePath) {
+    throw errors.validation("源路径与目标路径不能相同（避免循环重定向）");
+  }
+
+  const enabledRules = db
+    .select({
+      id: redirectRule.id,
+      sourcePath: redirectRule.sourcePath,
+      targetUrl: redirectRule.targetUrl,
+    })
+    .from(redirectRule)
+    .where(eq(redirectRule.isEnabled, true))
+    .all();
+
+  const nextMap = new Map<string, string>();
+  for (const rule of enabledRules) {
+    if (excludeId !== undefined && rule.id === excludeId) continue;
+    nextMap.set(rule.sourcePath, rule.targetUrl);
+  }
+
+  let cursor = firstHop;
+  const visited = new Set<string>([sourcePath]);
+  for (let hops = 0; hops < MAX_REDIRECT_HOPS; hops += 1) {
+    if (visited.has(cursor)) {
+      throw errors.validation("重定向目标存在循环链路，请调整目标路径");
+    }
+    visited.add(cursor);
+    const nextTarget = nextMap.get(cursor);
+    if (!nextTarget || !nextTarget.startsWith("/")) break;
+    cursor = normalizeRedirectSourcePath(nextTarget);
+  }
+}
 
 export function createRedirectsService(db: AppDatabase) {
   function toDto(row: typeof redirectRule.$inferSelect): RedirectRuleDto {
@@ -103,6 +145,9 @@ export function createRedirectsService(db: AppDatabase) {
     },
 
     create(input: CreateRedirectInput): RedirectRuleDto {
+      if (input.isEnabled) {
+        assertNoRedirectCycle(db, input.sourcePath, input.targetUrl);
+      }
       const now = new Date();
       try {
         const created = db
@@ -144,8 +189,12 @@ export function createRedirectsService(db: AppDatabase) {
 
       const nextSource = input.sourcePath ?? existing.sourcePath;
       const nextTarget = input.targetUrl ?? existing.targetUrl;
+      const nextEnabled = input.isEnabled ?? existing.isEnabled;
       if (normalizeRedirectSourcePath(nextTarget) === nextSource) {
         throw errors.validation("源路径与目标路径不能相同（避免循环重定向）");
+      }
+      if (nextEnabled) {
+        assertNoRedirectCycle(db, nextSource, nextTarget, id);
       }
 
       try {

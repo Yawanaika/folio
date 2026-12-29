@@ -65,6 +65,8 @@ export async function runDeadLinkScan(
     maxUrls?: number;
     fetcher?: typeof fetch;
     persist?: boolean;
+    signal?: AbortSignal;
+    deadlineMs?: number;
   } = {},
 ): Promise<DeadLinkReportDto> {
   const scope = options.scope ?? "all";
@@ -123,14 +125,28 @@ export async function runDeadLinkScan(
   let okCount = 0;
   let cursor = 0;
   const CONCURRENCY = 6;
+  const deadlineAt =
+    options.deadlineMs && options.deadlineMs > 0
+      ? Date.now() + options.deadlineMs
+      : null;
 
   const worker = async () => {
     while (cursor < urlsToProbe.length) {
+      if (options.signal?.aborted) break;
+      const remainingMs =
+        deadlineAt !== null ? deadlineAt - Date.now() : undefined;
+      if (remainingMs !== undefined && remainingMs <= 0) break;
+
       const targetUrl = urlsToProbe[cursor]!;
       cursor += 1;
       const result = await probeExternalLink(targetUrl, {
         fetcher: options.fetcher,
+        signal: options.signal,
+        ...(remainingMs !== undefined
+          ? { timeoutMs: Math.min(8_000, Math.max(500, remainingMs)) }
+          : {}),
       });
+      if (options.signal?.aborted) break;
       if (result.ok) {
         okCount += 1;
       } else {
@@ -154,13 +170,13 @@ export async function runDeadLinkScan(
   const report: DeadLinkReportDto = {
     checkedAt: new Date().toISOString(),
     scope,
-    totalScanned: urlsToProbe.length,
+    totalScanned: okCount + broken.length,
     okCount,
     brokenCount: broken.length,
     broken,
   };
 
-  if (options.persist !== false) {
+  if (options.persist !== false && !options.signal?.aborted) {
     const now = new Date();
     db.insert(siteSetting)
       .values({

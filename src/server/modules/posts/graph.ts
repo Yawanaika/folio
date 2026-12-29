@@ -10,6 +10,7 @@ import {
   type PostKind,
   type PostMaturity,
 } from "@/server/db/schema";
+import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import { createPostsService } from "./service";
 
 export interface PostHoverPreviewDto {
@@ -114,7 +115,12 @@ export function getPublicPostPreview(
         title: row.title,
         slug: row.slug,
         href,
-        excerpt: locked ? "" : buildPlainExcerpt(row.summary, row.content),
+        excerpt: locked
+          ? ""
+          : buildPlainExcerpt(
+              redactBlurredUrlsInText(row.summary, db),
+              redactBlurredUrlsInText(row.content, db),
+            ),
         categoryName: row.categoryName ?? null,
         wordCount: locked ? 0 : row.wordCount,
         readingTime: locked ? 0 : row.readingTime,

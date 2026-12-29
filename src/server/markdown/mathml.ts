@@ -400,18 +400,24 @@ class LatexParser {
   }
 
   private parseGroupOrAtom(): MathHastNode {
-    this.skipSpaces();
-    const t = this.peek();
-    if (!t) return el("mrow");
-    if (t.type === "sym" && t.value === "{") {
-      this.next();
-      const inner = this.parseSequence();
-      if (this.isSym("}")) {
+    if (this.depth > 32) return el("mrow");
+    this.depth += 1;
+    try {
+      this.skipSpaces();
+      const t = this.peek();
+      if (!t) return el("mrow");
+      if (t.type === "sym" && t.value === "{") {
         this.next();
+        const inner = this.parseSequence();
+        if (this.isSym("}")) {
+          this.next();
+        }
+        return this.wrapRow(inner);
       }
-      return this.wrapRow(inner);
+      return this.parseAtom() ?? el("mrow");
+    } finally {
+      this.depth -= 1;
     }
-    return this.parseAtom() ?? el("mrow");
   }
 
   private parseScriptedAtom(): MathHastNode | null {

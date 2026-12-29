@@ -1,3 +1,4 @@
+import { getRequestContentAccessContext } from "@/server/auth/content-unlock";
 import { handle } from "@/server/http/handler";
 import { buildVisitorKey } from "@/server/http/ip";
 import { assertSameOrigin } from "@/server/http/origin";
@@ -20,9 +21,11 @@ export async function POST(
       enforceRateLimit(request, rateLimits.like);
 
       const { id } = await context.params;
+      const accessCtx = await getRequestContentAccessContext(request);
       const res = getReactionsService().likeMemo(
         parsePositiveIntId(id, "无效的碎碎念 ID"),
         buildVisitorKey(request),
+        accessCtx,
       );
       revalidateMemos();
       return res;
@@ -42,9 +45,11 @@ export async function DELETE(
       enforceRateLimit(request, rateLimits.like);
 
       const { id } = await context.params;
+      const accessCtx = await getRequestContentAccessContext(request);
       const res = getReactionsService().unlikeMemo(
         parsePositiveIntId(id, "无效的碎碎念 ID"),
         buildVisitorKey(request),
+        accessCtx,
       );
       revalidateMemos();
       return res;

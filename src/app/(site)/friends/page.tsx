@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { getPublicSiteUrl } from "@/server/env";
 import { getCommentsService } from "@/server/modules/comments";
-import { getFriendsService, type FriendLinkDto } from "@/server/modules/friends";
+import {
+  getFriendsService,
+  type PublicFriendLinkDto,
+} from "@/server/modules/friends";
 import {
   buildPageMetadata,
   loadSafePublicSettings,
@@ -47,7 +50,7 @@ export default function FriendsPage() {
     .replace(/^mailto:/i, "")
     .trim();
 
-  const grouped = new Map<string, FriendLinkDto[]>();
+  const grouped = new Map<string, PublicFriendLinkDto[]>();
   for (const item of items) {
     const key = item.category || "友邻";
     const list = grouped.get(key) ?? [];

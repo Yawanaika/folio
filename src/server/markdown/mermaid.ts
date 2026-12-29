@@ -20,6 +20,15 @@ function txt(value: string): SvgHastNode {
   return { type: "text", value };
 }
 
+function shortDiagramHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 function estimateTextWidth(text: string): number {
   let width = 0;
   for (const ch of text) {
@@ -253,7 +262,8 @@ function renderFlowOrStateSvg(
     totalH = Math.ceil(maxLayerH + pad * 2);
   }
 
-  const markerId = "folio-mmd-arrow";
+  const markerSeed = `${direction}:${nodes.map((n) => `${n.id}=${n.label}`).join("|")}:${edges.map((e) => `${e.from}->${e.to}:${e.label ?? ""}`).join("|")}`;
+  const markerId = `folio-mmd-arrow-${shortDiagramHash(markerSeed)}`;
   const children: SvgHastNode[] = [
     el("defs", {}, [
       el(
@@ -544,7 +554,7 @@ function parseSequenceDiagram(lines: string[]): SvgHastNode | null {
   const totalW = padX * 2 + Math.max(1, participants.length) * colW;
   const bodyBottom = headY + headH + 24 + Math.max(1, messages.length) * rowH;
   const totalH = bodyBottom + 28;
-  const markerId = "folio-mmd-seq-arrow";
+  const markerId = `folio-mmd-seq-arrow-${shortDiagramHash(lines.join("\n"))}`;
 
   const colCenter = (idx: number) => padX + idx * colW + colW / 2;
 

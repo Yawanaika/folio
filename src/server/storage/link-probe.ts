@@ -13,41 +13,79 @@ export interface LinkProbeResult {
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 
-function sendPinnedRequest(
+/**
+ * @internal Exposed for unit tests to verify pinned socket behavior on Node 20+.
+ * Callers MUST validate SSRF / public IP rules before calling this helper.
+ */
+export function sendPinnedHttpProbe(
   parsed: URL,
   pinnedAddress: string,
   pinnedFamily: 4 | 6,
   method: "HEAD" | "GET",
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<{ status: number }> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("请求已取消"));
+      return;
+    }
+
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      signal?.removeEventListener("abort", onAbort);
+    };
+
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn();
+    };
+
     const isHttps = parsed.protocol === "https:";
     const requester = isHttps ? httpsRequest : httpRequest;
+    const bareHost = parsed.hostname.replace(/^\[|\]$/g, "");
+
     const req = requester(
       {
         protocol: parsed.protocol,
-        hostname: parsed.hostname,
+        hostname: pinnedAddress,
+        family: pinnedFamily,
         port: parsed.port || undefined,
-        path: `${parsed.pathname}${parsed.search}`,
+        path: `${parsed.pathname}${parsed.search}` || "/",
         method,
-        timeout: timeoutMs,
+        ...(isHttps && !isIP(bareHost) ? { servername: bareHost } : {}),
         headers: {
+          Host: parsed.host,
           "user-agent": "Folio-LinkCheck/1.0",
           accept: "text/html,application/xhtml+xml,*/*;q=0.8",
         },
-        lookup: (_host, _opts, cb) => {
-          cb(null, pinnedAddress, pinnedFamily);
-        },
       },
       (res) => {
-        res.resume();
-        resolve({ status: res.statusCode ?? 0 });
+        const status = res.statusCode ?? 0;
+        res.destroy();
+        req.destroy();
+        done(() => resolve({ status }));
       },
     );
-    req.on("timeout", () => {
+
+    const onAbort = () => {
+      req.destroy(new Error("请求已取消"));
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(() => {
       req.destroy(new Error("请求超时"));
-    });
-    req.on("error", reject);
+    }, timeoutMs);
+
+    req.on("error", (err) => done(() => reject(err)));
     req.end();
   });
 }
@@ -59,8 +97,11 @@ function sendPinnedRequest(
  */
 export async function probeExternalLink(
   rawUrl: string,
-  options: { timeoutMs?: number; fetcher?: typeof fetch } = {},
+  options: { timeoutMs?: number; fetcher?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<LinkProbeResult> {
+  if (options.signal?.aborted) {
+    return { url: rawUrl, ok: false, statusCode: null, error: "请求已取消" };
+  }
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let parsed: URL;
   try {
@@ -77,7 +118,7 @@ export async function probeExternalLink(
     };
   }
 
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (
     host === "localhost" ||
     host.endsWith(".localhost") ||
@@ -91,6 +132,13 @@ export async function probeExternalLink(
       error: "拒绝探测本地或内网域名",
     };
   }
+
+  const buildFetchSignal = () => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    return options.signal
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : timeoutSignal;
+  };
 
   if (options.fetcher) {
     // Test / injected fetcher path (still enforces IP literal SSRF checks)
@@ -106,13 +154,13 @@ export async function probeExternalLink(
       let res = await options.fetcher(parsed.toString(), {
         method: "HEAD",
         redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: buildFetchSignal(),
       });
       if (res.status === 405 || res.status === 403 || res.status === 501) {
         res = await options.fetcher(parsed.toString(), {
           method: "GET",
           redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: buildFetchSignal(),
         });
       }
       const ok = res.status >= 200 && res.status < 400;
@@ -169,20 +217,22 @@ export async function probeExternalLink(
   }
 
   try {
-    let res = await sendPinnedRequest(
+    let res = await sendPinnedHttpProbe(
       parsed,
       pinnedAddress,
       pinnedFamily,
       "HEAD",
       timeoutMs,
+      options.signal,
     );
     if (res.status === 405 || res.status === 403 || res.status === 501) {
-      res = await sendPinnedRequest(
+      res = await sendPinnedHttpProbe(
         parsed,
         pinnedAddress,
         pinnedFamily,
         "GET",
         timeoutMs,
+        options.signal,
       );
     }
     const ok = res.status >= 200 && res.status < 400;
