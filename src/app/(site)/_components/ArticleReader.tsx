@@ -123,7 +123,7 @@ export function ArticleReader({
                   <span className="series-nav-num" aria-hidden="true">↗</span>
                   <Link
                     href={`/series/${encodeURIComponent(seriesContext.series.slug)}`}
-                    className="series-nav-link"
+                    className="series-nav-item-link"
                   >
                     查看《{seriesContext.series.title}》专栏目录
                   </Link>

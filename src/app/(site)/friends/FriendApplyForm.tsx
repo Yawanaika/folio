@@ -39,8 +39,10 @@ export function FriendApplyForm({
               theme?: "light" | "dark";
               callback: (token: string) => void;
               "expired-callback": () => void;
+              "error-callback"?: () => void;
             },
           ) => string;
+          reset?: (id: string) => void;
           remove?: (id: string) => void;
         };
       };
@@ -56,6 +58,7 @@ export function FriendApplyForm({
         theme,
         callback: (tok) => setTurnstileToken(tok),
         "expired-callback": () => setTurnstileToken(""),
+        "error-callback": () => setTurnstileToken(""),
       });
     };
 
@@ -90,6 +93,16 @@ export function FriendApplyForm({
     };
   }, [open, turnstileSiteKey]);
 
+  function resetTurnstile() {
+    setTurnstileToken("");
+    const win = window as unknown as {
+      turnstile?: { reset?: (id: string) => void };
+    };
+    if (widgetIdRef.current) {
+      win.turnstile?.reset?.(widgetIdRef.current);
+    }
+  }
+
   async function onSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (submitting) return;
@@ -119,6 +132,7 @@ export function FriendApplyForm({
         error?: { message?: string };
       } | null;
       if (!res.ok) {
+        if (turnstileSiteKey) resetTurnstile();
         setFeedback({
           type: "error",
           text: data?.error?.message || "提交申请失败，请稍后重试。",
@@ -131,12 +145,13 @@ export function FriendApplyForm({
       setDescription("");
       setRssUrl("");
       setApplicantEmail("");
-      setTurnstileToken("");
+      if (turnstileSiteKey) resetTurnstile();
       setFeedback({
         type: "ok",
         text: data?.message || "友链申请已提交，审核通过后将展示在本页。",
       });
     } catch {
+      if (turnstileSiteKey) resetTurnstile();
       setFeedback({ type: "error", text: "网络请求失败，请稍后重试。" });
     } finally {
       setSubmitting(false);

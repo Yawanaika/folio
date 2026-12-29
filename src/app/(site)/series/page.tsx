@@ -4,7 +4,6 @@ import type { CSSProperties } from "react";
 import { getSeriesService } from "@/server/modules/series";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { PostsPageHeader } from "../_components/PostsPageHeader";
-import { ProtectedImage } from "../_components/ProtectedImage";
 
 export const dynamic = "force-dynamic";
 
@@ -39,9 +38,11 @@ export default function SeriesIndexPage() {
             >
               {item.cover ? (
                 <div className="series-card-cover">
-                  <ProtectedImage
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
                     src={item.cover}
                     alt={item.title}
+                    loading="lazy"
                     className="series-card-cover-img"
                   />
                 </div>

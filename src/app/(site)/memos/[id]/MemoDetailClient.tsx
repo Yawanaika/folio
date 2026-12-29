@@ -228,15 +228,26 @@ export function MemoDetailClient({
               aria-label="大图预览"
               onClick={() => setPreviewImg(null)}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={previewImg}
-                alt="预览大图"
-                className="lightbox-img"
+              <div
+                className="memo-img-modal"
                 onClick={(e) => e.stopPropagation()}
-              />
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={previewImg}
+                  alt="预览大图"
+                  className="lightbox-img"
+                />
+                <button
+                  type="button"
+                  className="like-button"
+                  onClick={() => setPreviewImg(null)}
+                >
+                  关闭
+                </button>
+              </div>
             </div>,
-            document.body,
+            document.querySelector(".site-root") ?? document.body,
           )
         : null}
     </div>

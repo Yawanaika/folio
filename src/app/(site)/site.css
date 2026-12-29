@@ -5406,6 +5406,7 @@ html[data-reading-focus="true"] .toc-aside:focus-within {
 
 .reader-floating-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 16px;
@@ -5432,6 +5433,12 @@ html[data-reading-focus="true"] .toc-aside:focus-within {
   color: var(--ink);
   border-color: var(--rule-strong);
   background: var(--paper-elevated);
+}
+
+.toc-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .toc-tool-btn.is-active {
@@ -9737,19 +9744,7 @@ html[data-reading-focus="true"] .site-footer:hover {
 /* Math formatting */
 .prose-math-inline {
   font-family: "STIX Two Math", "Cambria Math", Georgia, serif;
-  font-style: italic;
   padding: 0 0.2em;
-}
-.prose-math-block {
-  font-family: "STIX Two Math", "Cambria Math", Georgia, serif;
-  font-size: 1.08em;
-  text-align: center;
-  padding: 1rem 1.25rem;
-  margin: 1.4rem 0;
-  border-radius: 6px;
-  background: var(--paper-card);
-  border: 1px solid var(--rule);
-  overflow-x: auto;
 }
 
 /* Related posts grid */
@@ -10825,7 +10820,7 @@ html[data-reading-focus="true"] .site-footer:hover {
   border-radius: 4px;
   overflow: hidden;
   border: 1px solid var(--rule);
-  background: var(--paper-sunk);
+  background: var(--paper-inset);
 }
 
 .related-book-cover img {
@@ -10929,6 +10924,8 @@ html[data-reading-focus="true"] .site-footer:hover {
 }
 
 .prose-math-block {
+  font-family: "STIX Two Math", "Cambria Math", Georgia, serif;
+  font-size: 1.08em;
   margin: 1.4em 0;
   padding: 14px 16px;
   overflow-x: auto;
@@ -11085,6 +11082,10 @@ html[data-reading-focus="true"] .site-footer:hover {
 .reader-comfort-row {
   display: inline-flex;
   gap: 4px;
+  width: auto;
+}
+
+.toc-tools .reader-comfort-row {
   width: 100%;
 }
 
@@ -11096,7 +11097,7 @@ html[data-reading-focus="true"] .site-footer:hover {
 
 .reader-resume-toast {
   position: fixed;
-  right: 20px;
+  left: 20px;
   bottom: 24px;
   z-index: 60;
   display: inline-flex;

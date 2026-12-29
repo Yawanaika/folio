@@ -206,7 +206,7 @@ export function ArticleEnhancer({
       }));
     };
 
-    const syncScroll = () => {
+    const syncScroll = (persist: boolean) => {
       const scrollY = window.scrollY;
       if (articleEl) {
         const passed = Math.max(0, scrollY - cachedArticleTop + 88);
@@ -223,7 +223,7 @@ export function ArticleEnhancer({
             label.textContent = `${String(pct).padStart(2, "0")}%`;
             label.setAttribute("aria-label", `已阅读 ${pct}%`);
           }
-          if (postSlug && wordCount >= 350) {
+          if (persist && postSlug && wordCount >= 350) {
             try {
               if (ratio >= 0.96 || ratio < 0.05) {
                 window.localStorage.removeItem(`folio-read-pos:${postSlug}`);
@@ -261,7 +261,7 @@ export function ArticleEnhancer({
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
-        syncScroll();
+        syncScroll(true);
       });
     };
 
@@ -270,12 +270,12 @@ export function ArticleEnhancer({
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
         measureGeometry();
-        syncScroll();
+        syncScroll(false);
       });
     };
 
     measureGeometry();
-    syncScroll();
+    syncScroll(false);
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onResize, { passive: true });
 

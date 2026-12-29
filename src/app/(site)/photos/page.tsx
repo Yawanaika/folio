@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { getServerContentAccessContext } from "@/server/auth/content-unlock";
 import { getAlbumsService } from "@/server/modules/albums";
 import { buildPageMetadata } from "@/server/modules/settings";
@@ -48,6 +49,13 @@ export default async function PhotosPage({
   const service = getAlbumsService();
   const accessCtx = await getServerContentAccessContext();
   const albums = service.listPublicAlbums(accessCtx);
+  const initialAlbumSlug = sp.album?.trim() || "";
+  if (initialAlbumSlug) {
+    const matched = albums.find((a) => a.slug === initialAlbumSlug);
+    if (matched && matched.visibility && matched.visibility !== "public") {
+      redirect(`/photos/${encodeURIComponent(matched.slug)}`);
+    }
+  }
   const photos = service.listPublicPhotos();
 
   return (

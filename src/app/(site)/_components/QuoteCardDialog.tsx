@@ -129,9 +129,9 @@ function drawQuoteCard(
     ctx,
     params.quote.trim() || params.title,
     W - (pad + 52) * 2,
-    8,
+    7,
   );
-  let y = pad + 150;
+  let y = pad + 148;
   for (const line of quoteLines) {
     ctx.fillText(line, pad + 52, y);
     y += 48;
@@ -146,6 +146,12 @@ function drawQuoteCard(
   ctx.lineTo(W - pad - 52, footY);
   ctx.stroke();
 
+  // Editorial seal mark on bottom right
+  const sealSize = 46;
+  const sealX = W - pad - 52 - sealSize;
+  const sealY = footY + 22;
+  const footerMaxWidth = sealX - (pad + 52) - 20;
+
   // Article title & URL
   ctx.fillStyle = t.ink;
   ctx.font = '600 22px "Noto Serif SC", "Songti SC", Georgia, serif';
@@ -153,17 +159,13 @@ function drawQuoteCard(
     params.title.length > 34
       ? `${params.title.slice(0, 34)}…`
       : params.title;
-  ctx.fillText(`—— 《${titleText}》`, pad + 52, footY + 38);
+  ctx.fillText(`—— 《${titleText}》`, pad + 52, footY + 38, footerMaxWidth);
 
   ctx.fillStyle = t.muted;
   ctx.font = '400 17px ui-monospace, SFMono-Regular, Menlo, monospace';
   const displayUrl = params.url.replace(/^https?:\/\//, "").slice(0, 56);
-  ctx.fillText(displayUrl, pad + 52, footY + 68);
+  ctx.fillText(displayUrl, pad + 52, footY + 68, footerMaxWidth);
 
-  // Editorial seal mark on bottom right
-  const sealSize = 46;
-  const sealX = W - pad - 52 - sealSize;
-  const sealY = footY + 22;
   ctx.fillStyle = t.accent;
   ctx.beginPath();
   ctx.roundRect(sealX, sealY, sealSize, sealSize, 6);
@@ -255,12 +257,29 @@ export function QuoteCardDialog({
     link.click();
   }
 
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   function onCopyQuote() {
     const url = typeof window !== "undefined" ? window.location.href : "";
     const text = `「${quoteText.trim() || postTitle}」\n—— 《${postTitle}》 ${url}`;
-    void copyTextToClipboard(text).then(() => {
+    void copyTextToClipboard(text).then((ok) => {
+      if (!ok) return;
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1600);
     });
   }
 
@@ -280,9 +299,9 @@ export function QuoteCardDialog({
       {open ? (
         <div className="quote-card-inner">
           <header className="quote-card-head">
-            <h1 id={titleId} className="quote-card-title">
+            <h2 id={titleId} className="quote-card-title">
               生成阅读引用卡片
-            </h1>
+            </h2>
             <button
               type="button"
               className="toc-tool-btn"
@@ -316,6 +335,7 @@ export function QuoteCardDialog({
                     key={key}
                     type="button"
                     className={`toc-tool-btn${theme === key ? " is-active" : ""}`}
+                    aria-pressed={theme === key}
                     onClick={() => setTheme(key)}
                   >
                     {CARD_THEMES[key].label}
