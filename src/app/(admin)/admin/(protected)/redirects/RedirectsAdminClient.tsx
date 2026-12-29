@@ -309,8 +309,15 @@ export function RedirectsAdminClient({
                               aria-label={`复制短链 ${item.sourcePath}`}
                               onClick={() => {
                                 const full = `${window.location.origin}${item.sourcePath}`;
-                                void copyTextToClipboard(full).then(() =>
-                                  setNotice({ type: "ok", text: `已复制 ${full}` }),
+                                void copyTextToClipboard(full).then((ok) =>
+                                  setNotice(
+                                    ok
+                                      ? { type: "ok", text: `已复制 ${full}` }
+                                      : {
+                                          type: "error",
+                                          text: "复制失败，请手动复制短链",
+                                        },
+                                  ),
                                 );
                               }}
                             >

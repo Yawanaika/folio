@@ -3,7 +3,12 @@
 import Link from "next/link";
 import { useState, type SubmitEvent } from "react";
 import { Download, Eye, MailCheck, Send, Sparkles, Trash2 } from "lucide-react";
-import { adminApi, formatDateTime, getApiErrorMessage } from "@/lib/admin-api";
+import {
+  adminApi,
+  downloadAdminFile,
+  formatDateTime,
+  getApiErrorMessage,
+} from "@/lib/admin-api";
 import type {
   NewsletterAdminOverview,
   NewsletterBroadcastDto,
@@ -49,6 +54,7 @@ export function NewsletterAdminClient({
   const [loadingDigest, setLoadingDigest] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [previewResult, setPreviewResult] =
     useState<NewsletterPreviewResult | null>(null);
   const [notice, setNotice] = useState<AdminNotice>(null);
@@ -374,28 +380,6 @@ export function NewsletterAdminClient({
                 <Eye size={13} />
                 <span>{previewing ? "渲染中…" : "HTML 预览"}</span>
               </button>
-              <input
-                type="email"
-                className="admin-input admin-mono"
-                style={{ flex: "1 1 180px", height: 32 }}
-                placeholder="测试收件邮箱…"
-                value={testEmail}
-                onChange={(e) => setTestEmail(e.target.value)}
-              />
-              <button
-                type="button"
-                className="admin-btn admin-btn-sm"
-                disabled={
-                  !canCompose ||
-                  !testEmail.trim() ||
-                  sendingTest ||
-                  !overview.mailConfigured
-                }
-                onClick={() => void onSendTest()}
-              >
-                <MailCheck size={13} />
-                <span>{sendingTest ? "发送中…" : "发送测试"}</span>
-              </button>
             </div>
 
             <button
@@ -414,6 +398,45 @@ export function NewsletterAdminClient({
                   ? "正在推送…"
                   : `发送给 ${overview.stats.active} 位订阅者`}
               </span>
+            </button>
+          </form>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void onSendTest();
+            }}
+            style={{
+              display: "flex",
+              gap: 8,
+              flexWrap: "wrap",
+              alignItems: "center",
+              marginTop: 12,
+              paddingTop: 12,
+              borderTop: "1px dashed var(--border)",
+            }}
+          >
+            <input
+              type="email"
+              aria-label="测试收件邮箱"
+              className="admin-input admin-mono"
+              style={{ flex: "1 1 180px", height: 32 }}
+              placeholder="测试收件邮箱…"
+              value={testEmail}
+              onChange={(e) => setTestEmail(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="admin-btn admin-btn-sm"
+              disabled={
+                !canCompose ||
+                !testEmail.trim() ||
+                sendingTest ||
+                !overview.mailConfigured
+              }
+            >
+              <MailCheck size={13} />
+              <span>{sendingTest ? "发送中…" : "发送测试"}</span>
             </button>
           </form>
 
@@ -453,14 +476,32 @@ export function NewsletterAdminClient({
         <section className="admin-card">
           <h2 className="admin-card-title">
             <span>订阅者名录 ({overview.subscribers.length})</span>
-            <a
-              href="/api/admin/newsletter/export"
-              download="folio-subscribers.csv"
+            <button
+              type="button"
               className="admin-btn admin-btn-sm"
+              disabled={exportingCsv}
+              onClick={async () => {
+                if (exportingCsv) return;
+                setExportingCsv(true);
+                setNotice(null);
+                try {
+                  await downloadAdminFile(
+                    "/api/admin/newsletter/export",
+                    "folio-subscribers.csv",
+                  );
+                } catch (err) {
+                  setNotice({
+                    type: "error",
+                    text: getApiErrorMessage(err, "导出订阅者 CSV 失败"),
+                  });
+                } finally {
+                  setExportingCsv(false);
+                }
+              }}
             >
               <Download size={13} />
-              <span>导出 CSV</span>
-            </a>
+              <span>{exportingCsv ? "导出中…" : "导出 CSV"}</span>
+            </button>
           </h2>
           {overview.subscribers.length === 0 ? (
             <div className="admin-empty">暂无邮件订阅者。</div>

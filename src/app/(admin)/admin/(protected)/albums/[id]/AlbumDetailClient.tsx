@@ -121,10 +121,10 @@ function AlbumPhotoLightbox({
     };
     let pressed = false;
     const onDown = (ev: globalThis.PointerEvent) => {
-      pressed = isOutside(ev);
+      pressed = ev.target === dialog && isOutside(ev);
     };
     const onUp = (ev: globalThis.PointerEvent) => {
-      if (pressed && isOutside(ev)) dialog.close();
+      if (pressed && ev.target === dialog && isOutside(ev)) dialog.close();
       pressed = false;
     };
     dialog.addEventListener("pointerdown", onDown);
@@ -148,22 +148,24 @@ function AlbumPhotoLightbox({
         e.preventDefault();
         setView((prev) => {
           const z = prev.photoId === photo.id ? prev.zoom : 1;
+          const curOff = prev.photoId === photo.id ? prev.offset : { x: 0, y: 0 };
           const next = clampPhotoZoom(z + 0.25);
           return {
             photoId: photo.id,
             zoom: next,
-            offset: next <= 1 ? { x: 0, y: 0 } : prev.offset,
+            offset: next <= 1 ? { x: 0, y: 0 } : curOff,
           };
         });
       } else if (e.key === "-") {
         e.preventDefault();
         setView((prev) => {
           const z = prev.photoId === photo.id ? prev.zoom : 1;
+          const curOff = prev.photoId === photo.id ? prev.offset : { x: 0, y: 0 };
           const next = clampPhotoZoom(z - 0.25);
           return {
             photoId: photo.id,
             zoom: next,
-            offset: next <= 1 ? { x: 0, y: 0 } : prev.offset,
+            offset: next <= 1 ? { x: 0, y: 0 } : curOff,
           };
         });
       } else if (e.key === "0") {
@@ -268,9 +270,9 @@ function AlbumPhotoLightbox({
         <>
           <header className="admin-media-lightbox-head">
             <div className="admin-media-lightbox-title-wrap">
-              <h1 id={titleId} className="admin-media-lightbox-title">
+              <h2 id={titleId} className="admin-media-lightbox-title">
                 {photo.title || `照片 #${photo.id}`}
-              </h1>
+              </h2>
               {total > 1 ? (
                 <span className="admin-help admin-num">
                   {index + 1} / {total}
@@ -466,7 +468,15 @@ export function AlbumDetailClient({
     String(initialAlbum.sortOrder),
   );
   const [editAlbumPublic, setEditAlbumPublic] = useState(initialAlbum.isPublic);
+  const [editAlbumVisibility, setEditAlbumVisibility] = useState<
+    "public" | "auth" | "password"
+  >(initialAlbum.visibility ?? "public");
+  const [editAlbumPassword, setEditAlbumPassword] = useState("");
+  const [editAlbumHint, setEditAlbumHint] = useState(
+    initialAlbum.accessHint ?? "",
+  );
   const [savingAlbum, setSavingAlbum] = useState(false);
+  const [albumModalError, setAlbumModalError] = useState<string | null>(null);
 
   // Edit photo metadata modal
   const [editingPhoto, setEditingPhoto] = useState<PhotoDto | null>(null);
@@ -477,6 +487,7 @@ export function AlbumDetailClient({
   const [editPhotoTakenAt, setEditPhotoTakenAt] = useState("");
   const [editPhotoSort, setEditPhotoSort] = useState("0");
   const [savingPhoto, setSavingPhoto] = useState(false);
+  const [photoModalError, setPhotoModalError] = useState<string | null>(null);
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
 
   async function onPickFromLibrary(item: MediaDto, resolvedUrl: string) {
@@ -515,6 +526,10 @@ export function AlbumDetailClient({
     setEditAlbumDesc(album.description);
     setEditAlbumSort(String(album.sortOrder));
     setEditAlbumPublic(album.isPublic);
+    setEditAlbumVisibility(album.visibility ?? "public");
+    setEditAlbumPassword("");
+    setEditAlbumHint(album.accessHint ?? "");
+    setAlbumModalError(null);
     setAlbumEditOpen(true);
   }
 
@@ -522,6 +537,7 @@ export function AlbumDetailClient({
     e.preventDefault();
     if (savingAlbum) return;
     setSavingAlbum(true);
+    setAlbumModalError(null);
     setNotice(null);
     try {
       await adminApi.patch(`/api/admin/albums/${album.id}`, {
@@ -530,15 +546,21 @@ export function AlbumDetailClient({
         description: editAlbumDesc,
         sortOrder: Number(editAlbumSort) || 0,
         isPublic: editAlbumPublic,
+        visibility: editAlbumVisibility,
+        accessHint: editAlbumHint,
+        ...(editAlbumVisibility === "password" && editAlbumPassword.trim()
+          ? { accessPassword: editAlbumPassword.trim() }
+          : {}),
+        ...(editAlbumVisibility !== "password" && album.hasPassword
+          ? { clearAccessPassword: true }
+          : {}),
       });
       setAlbumEditOpen(false);
+      setAlbumModalError(null);
       await refresh();
       setNotice({ type: "ok", text: "相册信息已更新" });
     } catch (err) {
-      setNotice({
-        type: "error",
-        text: getApiErrorMessage(err, "更新相册信息失败"),
-      });
+      setAlbumModalError(getApiErrorMessage(err, "更新相册信息失败"));
     } finally {
       setSavingAlbum(false);
     }
@@ -552,12 +574,14 @@ export function AlbumDetailClient({
     setEditPhotoCamera(item.camera);
     setEditPhotoTakenAt(item.takenAt);
     setEditPhotoSort(String(item.sortOrder));
+    setPhotoModalError(null);
   }
 
   async function onSavePhotoEdit(e: SubmitEvent) {
     e.preventDefault();
     if (!editingPhoto || savingPhoto) return;
     setSavingPhoto(true);
+    setPhotoModalError(null);
     setNotice(null);
     try {
       await adminApi.patch(`/api/admin/albums/photos/${editingPhoto.id}`, {
@@ -569,13 +593,11 @@ export function AlbumDetailClient({
         sortOrder: Number(editPhotoSort) || 0,
       });
       setEditingPhoto(null);
+      setPhotoModalError(null);
       await refresh();
       setNotice({ type: "ok", text: "照片元数据已更新" });
     } catch (err) {
-      setNotice({
-        type: "error",
-        text: getApiErrorMessage(err, "更新照片信息失败"),
-      });
+      setPhotoModalError(getApiErrorMessage(err, "更新照片信息失败"));
     } finally {
       setSavingPhoto(false);
     }
@@ -727,8 +749,17 @@ export function AlbumDetailClient({
 
       {/* Direct upload to ImgBed */}
       <div
+        role="button"
+        tabIndex={0}
+        aria-label="点击或拖拽上传图片或视频到相册"
         className="admin-dropzone"
         onClick={() => fileRef.current?.click()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            fileRef.current?.click();
+          }
+        }}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
@@ -963,8 +994,16 @@ export function AlbumDetailClient({
         open={albumEditOpen}
         title="编辑相册信息"
         subtitle={`相册 #${album.id}`}
-        onClose={() => setAlbumEditOpen(false)}
+        onClose={() => {
+          setAlbumEditOpen(false);
+          setAlbumModalError(null);
+        }}
       >
+        {albumModalError ? (
+          <div role="alert" className="admin-banner admin-banner-error" style={{ marginBottom: 12 }}>
+            <span>{albumModalError}</span>
+          </div>
+        ) : null}
         <form onSubmit={onSaveAlbumEdit} className="admin-form-grid-2">
           <div className="admin-field">
             <label className="admin-label">相册名称</label>
@@ -1001,8 +1040,50 @@ export function AlbumDetailClient({
               onChange={(e) => setEditAlbumSort(e.target.value)}
             />
           </div>
+          <div className="admin-field">
+            <label className="admin-label">访问权限</label>
+            <select
+              className="admin-select"
+              value={editAlbumVisibility}
+              onChange={(e) =>
+                setEditAlbumVisibility(
+                  e.target.value as "public" | "auth" | "password",
+                )
+              }
+            >
+              <option value="public">公开可见</option>
+              <option value="auth">仅登录访客可见</option>
+              <option value="password">暗号加密相册</option>
+            </select>
+          </div>
+          {editAlbumVisibility === "password" ? (
+            <>
+              <div className="admin-field">
+                <label className="admin-label">
+                  解锁暗号{album.hasPassword ? "（留空保持原暗号）" : " *"}
+                </label>
+                <input
+                  type="password"
+                  className="admin-input"
+                  required={!album.hasPassword}
+                  value={editAlbumPassword}
+                  onChange={(e) => setEditAlbumPassword(e.target.value)}
+                  placeholder={album.hasPassword ? "留空不修改" : "设置访问暗号"}
+                />
+              </div>
+              <div className="admin-field">
+                <label className="admin-label">暗号提示（选填）</label>
+                <input
+                  className="admin-input"
+                  value={editAlbumHint}
+                  onChange={(e) => setEditAlbumHint(e.target.value)}
+                  placeholder="例如：一起去旅行的城市名"
+                />
+              </div>
+            </>
+          ) : null}
           <div
-            className="admin-field"
+            className="admin-field admin-form-span-2"
             style={{ justifyContent: "flex-end", paddingBottom: 6 }}
           >
             <label className="admin-checkbox">
@@ -1021,7 +1102,10 @@ export function AlbumDetailClient({
             <button
               type="button"
               className="admin-btn"
-              onClick={() => setAlbumEditOpen(false)}
+              onClick={() => {
+                setAlbumEditOpen(false);
+                setAlbumModalError(null);
+              }}
             >
               取消
             </button>
@@ -1040,8 +1124,16 @@ export function AlbumDetailClient({
         open={editingPhoto !== null}
         title="编辑照片元数据"
         subtitle={editingPhoto ? `照片 #${editingPhoto.id}` : undefined}
-        onClose={() => setEditingPhoto(null)}
+        onClose={() => {
+          setEditingPhoto(null);
+          setPhotoModalError(null);
+        }}
       >
+        {photoModalError ? (
+          <div role="alert" className="admin-banner admin-banner-error" style={{ marginBottom: 12 }}>
+            <span>{photoModalError}</span>
+          </div>
+        ) : null}
         <form onSubmit={onSavePhotoEdit} className="admin-form-grid-2">
           <div className="admin-field">
             <label className="admin-label">作品标题</label>

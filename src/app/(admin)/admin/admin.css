@@ -2617,12 +2617,12 @@ a.admin-media-ref-pill:hover {
 }
 
 .admin-diff-stat-add {
-  color: #15803d;
+  color: var(--ok);
   font-weight: 600;
 }
 
 .admin-diff-stat-del {
-  color: #b91c1c;
+  color: var(--danger);
   font-weight: 600;
 }
 

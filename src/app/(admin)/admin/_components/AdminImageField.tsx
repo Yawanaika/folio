@@ -1,9 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { FolderOpen, ImagePlus, X } from "lucide-react";
 import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
-import { MEDIA_ACCEPT_ATTR } from "@/lib/media-type";
+import {
+  isVideoMime,
+  isVideoUrl,
+  MEDIA_ACCEPT_ATTR,
+} from "@/lib/media-type";
 import type { MediaDto } from "@/server/modules/media/contracts";
 import { AdminMediaPickerDialog } from "./AdminMediaPickerDialog";
 
@@ -26,6 +30,7 @@ export function AdminImageField({
   helpText,
   onError,
 }: AdminImageFieldProps) {
+  const fieldId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -40,7 +45,12 @@ export function AdminImageField({
         "/api/admin/media/upload",
         file,
       );
-      onChange(uploaded.url);
+      const isVideo = isVideoMime(uploaded.mime);
+      const resolvedUrl =
+        isVideo && !isVideoUrl(uploaded.url)
+          ? `${uploaded.url}#video`
+          : uploaded.url;
+      onChange(resolvedUrl);
     } catch (err) {
       const msg = getApiErrorMessage(err, "上传图片至图床失败");
       setLocalError(msg);
@@ -52,9 +62,12 @@ export function AdminImageField({
 
   return (
     <div className="admin-field" style={{ margin: 0 }}>
-      <label className="admin-label">{label}</label>
+      <label className="admin-label" htmlFor={fieldId}>
+        {label}
+      </label>
       <div className="admin-image-field-row">
         <input
+          id={fieldId}
           className="admin-input admin-mono"
           style={{ flex: 1, minWidth: 160 }}
           value={value}

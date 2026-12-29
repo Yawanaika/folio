@@ -12,7 +12,12 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
-import { adminApi, formatDateTime } from "@/lib/admin-api";
+import {
+  adminApi,
+  downloadAdminFile,
+  formatDateTime,
+  getApiErrorMessage,
+} from "@/lib/admin-api";
 import type {
   OnlineReconcileResult,
   SystemHealthOverview,
@@ -47,6 +52,9 @@ export function SystemHealthPanel({
   const [health, setHealth] = useState<SystemHealthOverview>(initialHealth);
   const [reconciling, setReconciling] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<
+    "json" | "markdown" | null
+  >(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,9 +67,30 @@ export function SystemHealthPanel({
       );
       setHealth(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "刷新系统健康状态失败");
+      setError(getApiErrorMessage(err, "刷新系统健康状态失败"));
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function handleExport(format: "json" | "markdown") {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    setError(null);
+    try {
+      await downloadAdminFile(
+        `/api/admin/system/export?format=${format}`,
+        format === "json" ? "folio-archive.json" : "folio-archive.tar.gz",
+      );
+    } catch (err) {
+      setError(
+        getApiErrorMessage(
+          err,
+          format === "json" ? "导出全站 JSON 归档失败" : "导出全站 Markdown 归档失败",
+        ),
+      );
+    } finally {
+      setExportingFormat(null);
     }
   }
 
@@ -94,7 +123,7 @@ export function SystemHealthPanel({
       );
       setHealth(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "执行在线对账失败");
+      setError(getApiErrorMessage(err, "执行在线对账失败"));
     } finally {
       setReconciling(false);
     }
@@ -150,22 +179,28 @@ export function SystemHealthPanel({
             <ShieldCheck size={13} />
             <span>{reconciling ? "对账中…" : "一键在线对账"}</span>
           </button>
-          <a
-            href="/api/admin/system/export?format=json"
-            download="folio-archive.json"
+          <button
+            type="button"
             className="admin-btn admin-btn-sm"
+            disabled={exportingFormat !== null}
+            onClick={() => void handleExport("json")}
           >
             <Download size={13} />
-            <span>全站 JSON 归档</span>
-          </a>
-          <a
-            href="/api/admin/system/export?format=markdown"
-            download="folio-archive.tar.gz"
+            <span>
+              {exportingFormat === "json" ? "导出中…" : "全站 JSON 归档"}
+            </span>
+          </button>
+          <button
+            type="button"
             className="admin-btn admin-btn-sm"
+            disabled={exportingFormat !== null}
+            onClick={() => void handleExport("markdown")}
           >
             <Download size={13} />
-            <span>全站 Markdown 归档</span>
-          </a>
+            <span>
+              {exportingFormat === "markdown" ? "导出中…" : "全站 Markdown 归档"}
+            </span>
+          </button>
         </div>
       </div>
 

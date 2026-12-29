@@ -279,7 +279,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
   }
 
   async function onBatchAction(action: "blur" | "unblur" | "delete") {
-    const ids = Array.from(selectedIds);
+    const ids = Array.from(selectedIds).slice(0, 200);
     if (ids.length === 0 || batchBusy) return;
 
     if (action === "delete") {
@@ -446,10 +446,14 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
   }
 
   function toggleSelectAllOnPage() {
-    if (selectedIds.size === data.items.length && data.items.length > 0) {
+    const batchable = data.items.slice(0, 200);
+    if (
+      batchable.length > 0 &&
+      batchable.every((item) => selectedIds.has(item.id))
+    ) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(data.items.map((item) => item.id)));
+      setSelectedIds(new Set(batchable.map((item) => item.id)));
     }
   }
 
@@ -568,8 +572,17 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
       ) : null}
 
       <div
+        role="button"
+        tabIndex={0}
+        aria-label="点击或拖拽上传图片或视频至图床"
         className={`admin-dropzone${dragging ? " dragging" : ""}`}
         onClick={() => inputRef.current?.click()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            inputRef.current?.click();
+          }
+        }}
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
@@ -642,6 +655,7 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
         >
           <input
             className="admin-input"
+            aria-label="搜索媒体路径或目录"
             style={{ width: 200, padding: "5px 10px", fontSize: 12 }}
             placeholder="搜索路径或目录…"
             value={searchInput}
@@ -672,7 +686,11 @@ export function MediaClient({ initialData, imagebed }: MediaClientProps) {
               className="admin-btn admin-btn-sm"
               onClick={toggleSelectAllOnPage}
             >
-              {selectedIds.size === data.items.length ? "取消全选" : "全选本页"}
+              {data.items.slice(0, 200).every((item) => selectedIds.has(item.id))
+                ? "取消全选"
+                : data.items.length > 200
+                  ? "全选前 200 项"
+                  : "全选本页"}
             </button>
           ) : null}
           <span className="admin-help admin-num">

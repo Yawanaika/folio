@@ -69,6 +69,7 @@ export function MemosAdminClient({
   const [editAccessPassword, setEditAccessPassword] = useState("");
   const [editAccessHint, setEditAccessHint] = useState("");
   const [editSaving, setEditSaving] = useState(false);
+  const [editModalError, setEditModalError] = useState<string | null>(null);
   const [editUploading, setEditUploading] = useState(false);
   const [pickerTarget, setPickerTarget] = useState<"create" | "edit" | null>(
     null,
@@ -93,6 +94,11 @@ export function MemosAdminClient({
         setData(res);
         setPage(res.page);
       }
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: getApiErrorMessage(err, "加载碎碎念失败"),
+      });
     } finally {
       setPaging(false);
     }
@@ -110,15 +116,16 @@ export function MemosAdminClient({
     setEditVisibility(item.visibility ?? "public");
     setEditAccessPassword("");
     setEditAccessHint(item.accessHint ?? "");
+    setEditModalError(null);
   }
 
   async function onUploadEditMedia(file: File) {
     if (editImages.length >= 9) {
-      setNotice({ type: "error", text: "单条碎碎念最多附加 9 个图片或视频" });
+      setEditModalError("单条碎碎念最多附加 9 个图片或视频");
       return;
     }
     setEditUploading(true);
-    setNotice(null);
+    setEditModalError(null);
     try {
       const uploaded = await adminApi.upload<MediaDto>(
         "/api/admin/media/upload",
@@ -131,10 +138,7 @@ export function MemosAdminClient({
           : uploaded.url;
       setEditImages((prev) => [...prev, finalUrl]);
     } catch (err) {
-      setNotice({
-        type: "error",
-        text: getApiErrorMessage(err, "上传失败"),
-      });
+      setEditModalError(getApiErrorMessage(err, "上传失败"));
     } finally {
       setEditUploading(false);
     }
@@ -144,6 +148,7 @@ export function MemosAdminClient({
     e.preventDefault();
     if (!editing || editSaving) return;
     setEditSaving(true);
+    setEditModalError(null);
     setNotice(null);
     try {
       await adminApi.patch(`/api/admin/memos/${editing.id}`, {
@@ -163,13 +168,11 @@ export function MemosAdminClient({
           : {}),
       });
       setEditing(null);
+      setEditModalError(null);
       await refresh(page);
       setNotice({ type: "ok", text: "碎碎念已更新" });
     } catch (err) {
-      setNotice({
-        type: "error",
-        text: getApiErrorMessage(err, "更新碎碎念失败"),
-      });
+      setEditModalError(getApiErrorMessage(err, "更新碎碎念失败"));
     } finally {
       setEditSaving(false);
     }
@@ -634,8 +637,16 @@ export function MemosAdminClient({
         title="编辑碎碎念"
         subtitle={editing ? `动态 #${editing.id}` : undefined}
         size="lg"
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          setEditing(null);
+          setEditModalError(null);
+        }}
       >
+        {editModalError ? (
+          <div role="alert" className="admin-banner admin-banner-error" style={{ marginBottom: 12 }}>
+            <span>{editModalError}</span>
+          </div>
+        ) : null}
         <form onSubmit={onSaveEdit} className="admin-form-grid-2">
           <div className="admin-field admin-form-span-2">
             <label className="admin-label">正文内容</label>

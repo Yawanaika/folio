@@ -44,6 +44,7 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
   const [editAccessPassword, setEditAccessPassword] = useState("");
   const [editAccessHint, setEditAccessHint] = useState("");
   const [editBusy, setEditBusy] = useState(false);
+  const [editModalError, setEditModalError] = useState<string | null>(null);
 
   function openEdit(item: AlbumDto) {
     setEditing(item);
@@ -56,12 +57,14 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
     setEditVisibility(item.visibility ?? "public");
     setEditAccessPassword("");
     setEditAccessHint(item.accessHint ?? "");
+    setEditModalError(null);
   }
 
   async function onSaveEdit(e: SubmitEvent) {
     e.preventDefault();
     if (!editing || editBusy) return;
     setEditBusy(true);
+    setEditModalError(null);
     setNotice(null);
     try {
       await adminApi.patch(`/api/admin/albums/${editing.id}`, {
@@ -81,13 +84,11 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
           : {}),
       });
       setEditing(null);
+      setEditModalError(null);
       await refresh();
       setNotice({ type: "ok", text: "相册信息已更新" });
     } catch (err) {
-      setNotice({
-        type: "error",
-        text: getApiErrorMessage(err, "更新相册失败"),
-      });
+      setEditModalError(getApiErrorMessage(err, "更新相册失败"));
     } finally {
       setEditBusy(false);
     }
@@ -395,8 +396,16 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
         open={editing !== null}
         title="编辑相册信息"
         subtitle={editing ? `相册 #${editing.id}` : undefined}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          setEditing(null);
+          setEditModalError(null);
+        }}
       >
+        {editModalError ? (
+          <div role="alert" className="admin-banner admin-banner-error" style={{ marginBottom: 12 }}>
+            <span>{editModalError}</span>
+          </div>
+        ) : null}
         <form onSubmit={onSaveEdit} className="admin-form-grid-2">
           <div className="admin-field">
             <label className="admin-label">相册名称</label>
@@ -430,7 +439,7 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
               value={editCover}
               onChange={setEditCover}
               placeholder="/m/... 或 https://..."
-              onError={(msg) => setNotice({ type: "error", text: msg })}
+              onError={(msg) => setEditModalError(msg)}
             />
           </div>
           <div className="admin-field">

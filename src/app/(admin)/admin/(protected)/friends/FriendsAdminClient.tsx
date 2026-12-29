@@ -46,6 +46,7 @@ export function FriendsAdminClient({
   const [rssUrl, setRssUrl] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
   const [busy, setBusy] = useState(false);
+  const [rowBusyId, setRowBusyId] = useState<number | null>(null);
   const [checking, setChecking] = useState(false);
   const [syncingFeeds, setSyncingFeeds] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -158,6 +159,8 @@ export function FriendsAdminClient({
   }
 
   async function onToggleVisible(item: FriendLinkDto) {
+    if (item.status !== "approved" || rowBusyId === item.id) return;
+    setRowBusyId(item.id);
     setNotice(null);
     try {
       await adminApi.patch(`/api/admin/friends/${item.id}`, {
@@ -169,11 +172,15 @@ export function FriendsAdminClient({
         type: "error",
         text: getApiErrorMessage(err, "更新失败"),
       });
+    } finally {
+      setRowBusyId(null);
     }
   }
 
   async function onDelete(item: FriendLinkDto) {
+    if (rowBusyId === item.id) return;
     if (!window.confirm(`确认删除友链「${item.name}」？`)) return;
+    setRowBusyId(item.id);
     setNotice(null);
     try {
       await adminApi.delete(`/api/admin/friends/${item.id}`);
@@ -184,6 +191,8 @@ export function FriendsAdminClient({
         type: "error",
         text: getApiErrorMessage(err, "删除失败"),
       });
+    } finally {
+      setRowBusyId(null);
     }
   }
 
@@ -191,6 +200,8 @@ export function FriendsAdminClient({
     item: FriendLinkDto,
     nextStatus: "approved" | "rejected",
   ) {
+    if (rowBusyId === item.id) return;
+    setRowBusyId(item.id);
     setNotice(null);
     try {
       await adminApi.patch(`/api/admin/friends/${item.id}`, {
@@ -210,6 +221,8 @@ export function FriendsAdminClient({
         type: "error",
         text: getApiErrorMessage(err, "审核操作失败"),
       });
+    } finally {
+      setRowBusyId(null);
     }
   }
 
@@ -481,22 +494,29 @@ export function FriendsAdminClient({
                     </td>
                     <td className="admin-nowrap">{item.category}</td>
                     <td>
-                      <button
-                        type="button"
-                        className="admin-btn admin-btn-sm admin-btn-ghost"
-                        style={{ padding: 0 }}
-                        onClick={() => void onToggleVisible(item)}
-                      >
-                        <span
-                          className={
-                            item.isVisible
-                              ? "admin-badge admin-badge-ok"
-                              : "admin-badge"
-                          }
+                      {item.status === "approved" ? (
+                        <button
+                          type="button"
+                          className="admin-btn admin-btn-sm admin-btn-ghost"
+                          style={{ padding: 0 }}
+                          disabled={rowBusyId === item.id}
+                          onClick={() => void onToggleVisible(item)}
                         >
-                          {item.isVisible ? "展示" : "隐藏"}
+                          <span
+                            className={
+                              item.isVisible
+                                ? "admin-badge admin-badge-ok"
+                                : "admin-badge"
+                            }
+                          >
+                            {item.isVisible ? "展示" : "隐藏"}
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="admin-badge" title="审核通过后才会在前台展示">
+                          未展示
                         </span>
-                      </button>
+                      )}
                     </td>
                     <td>
                       {item.lastCheckedAt ? (
@@ -530,6 +550,7 @@ export function FriendsAdminClient({
                             className="admin-btn admin-btn-sm admin-btn-primary"
                             aria-label={`通过友链 ${item.name}`}
                             title="审核通过并展示"
+                            disabled={rowBusyId === item.id}
                             onClick={() => void onReview(item, "approved")}
                           >
                             <Check size={13} />
@@ -541,6 +562,7 @@ export function FriendsAdminClient({
                             className="admin-btn admin-btn-sm"
                             aria-label={`拒绝友链 ${item.name}`}
                             title="拒绝申请"
+                            disabled={rowBusyId === item.id}
                             onClick={() => void onReview(item, "rejected")}
                           >
                             <X size={13} />
@@ -551,6 +573,7 @@ export function FriendsAdminClient({
                           className="admin-btn admin-btn-sm admin-btn-danger"
                           aria-label={`删除友链 ${item.name}`}
                           title="删除友链"
+                          disabled={rowBusyId === item.id}
                           onClick={() => void onDelete(item)}
                         >
                           <Trash2 size={13} />

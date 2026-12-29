@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type SubmitEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -44,27 +44,46 @@ export function SeriesAdminClient({
   const [orderingSeries, setOrderingSeries] = useState<SeriesDto | null>(null);
   const [chapters, setChapters] = useState<SeriesAdminChapterDto[]>([]);
   const [chaptersLoading, setChaptersLoading] = useState(false);
+  const [chaptersError, setChaptersError] = useState<string | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const chaptersReqIdRef = useRef(0);
+  const chaptersAbortRef = useRef<AbortController | null>(null);
+
+  function closeChapterWorkbench() {
+    chaptersAbortRef.current?.abort();
+    chaptersAbortRef.current = null;
+    chaptersReqIdRef.current += 1;
+    setOrderingSeries(null);
+    setChaptersError(null);
+    setChaptersLoading(false);
+  }
 
   async function openChapterWorkbench(item: SeriesDto) {
+    chaptersAbortRef.current?.abort();
+    const ac = new AbortController();
+    chaptersAbortRef.current = ac;
+    const reqId = ++chaptersReqIdRef.current;
+
     setOrderingSeries(item);
     setChapters([]);
+    setChaptersError(null);
     setChaptersLoading(true);
     setNotice(null);
     try {
       const res = await adminApi.get<{
         seriesId: number;
         items: SeriesAdminChapterDto[];
-      }>(`/api/admin/series/${item.id}/posts`);
+      }>(`/api/admin/series/${item.id}/posts`, { signal: ac.signal });
+      if (reqId !== chaptersReqIdRef.current) return;
       setChapters(res.items);
     } catch (err) {
-      setNotice({
-        type: "error",
-        text: getApiErrorMessage(err, "加载专栏章节失败"),
-      });
+      if (reqId !== chaptersReqIdRef.current || ac.signal.aborted) return;
+      setChaptersError(getApiErrorMessage(err, "加载专栏章节失败"));
     } finally {
-      setChaptersLoading(false);
+      if (reqId === chaptersReqIdRef.current) {
+        setChaptersLoading(false);
+      }
     }
   }
 
@@ -81,6 +100,7 @@ export function SeriesAdminClient({
   async function saveChapterOrder() {
     if (!orderingSeries || savingOrder) return;
     setSavingOrder(true);
+    setChaptersError(null);
     setNotice(null);
     try {
       const res = await adminApi.put<{
@@ -90,17 +110,15 @@ export function SeriesAdminClient({
         orderedPostIds: chapters.map((c) => c.id),
       });
       setChapters(res.items);
-      setOrderingSeries(null);
+      const savedTitle = orderingSeries.title;
+      closeChapterWorkbench();
       await reload();
       setNotice({
         type: "ok",
-        text: `已保存专栏「${orderingSeries.title}」的章节顺序（共 ${res.items.length} 篇）`,
+        text: `已保存专栏「${savedTitle}」的章节顺序（共 ${res.items.length} 篇）`,
       });
     } catch (err) {
-      setNotice({
-        type: "error",
-        text: getApiErrorMessage(err, "保存章节顺序失败"),
-      });
+      setChaptersError(getApiErrorMessage(err, "保存章节顺序失败"));
     } finally {
       setSavingOrder(false);
     }
@@ -344,14 +362,21 @@ export function SeriesAdminClient({
         title={orderingSeries ? `章节排序：${orderingSeries.title}` : "章节排序"}
         subtitle="支持拖拽条目或点击上下箭头调整阅读顺序，保存后立即写入各篇 seriesOrder"
         size="lg"
-        onClose={() => setOrderingSeries(null)}
+        onClose={closeChapterWorkbench}
       >
+        {chaptersError ? (
+          <div role="alert" className="admin-banner admin-banner-error" style={{ marginBottom: 12 }}>
+            <span>{chaptersError}</span>
+          </div>
+        ) : null}
         {chaptersLoading ? (
           <div className="admin-empty">正在加载专栏章节…</div>
         ) : chapters.length === 0 ? (
-          <div className="admin-empty">
-            该专栏下暂无关联文章或笔记，请在文章编辑页选择此专栏。
-          </div>
+          chaptersError ? null : (
+            <div className="admin-empty">
+              该专栏下暂无关联文章或笔记，请在文章编辑页选择此专栏。
+            </div>
+          )
         ) : (
           <>
             <ol className="admin-series-order-list">

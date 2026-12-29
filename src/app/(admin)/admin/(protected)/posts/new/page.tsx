@@ -22,6 +22,7 @@ export default async function NewAdminPostPage({
 
   return (
     <PostEditorClient
+      key={`${initialKind ?? ""}:${initialSlug ?? ""}:${initialTitle ?? ""}`}
       mode="create"
       categories={categories}
       seriesList={seriesList}

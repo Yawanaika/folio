@@ -10,7 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { Command, CornerDownLeft, Search, X } from "lucide-react";
-import { adminApi } from "@/lib/admin-api";
+import { adminApi, getApiErrorMessage } from "@/lib/admin-api";
 
 export interface AdminCommandPage {
   href: string;
@@ -46,9 +46,11 @@ function AdminCommandPaletteBody({
 }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState("");
   const [remoteHits, setRemoteHits] = useState<RemoteHit[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
 
   useEffect(() => {
@@ -57,19 +59,26 @@ function AdminCommandPaletteBody({
 
   useEffect(() => {
     let cancelled = false;
+    const ac = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true);
+      setSearchError(null);
       const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
       void adminApi
-        .get<{ items: RemoteHit[] }>(`/api/admin/command-search${qs}`)
+        .get<{ items: RemoteHit[] }>(`/api/admin/command-search${qs}`, {
+          signal: ac.signal,
+        })
         .then((res) => {
           if (!cancelled) {
             setRemoteHits(res.items ?? []);
             setActiveIdx(0);
           }
         })
-        .catch(() => {
-          if (!cancelled) setRemoteHits([]);
+        .catch((err: unknown) => {
+          if (!cancelled && !ac.signal.aborted) {
+            setRemoteHits([]);
+            setSearchError(getApiErrorMessage(err, "搜索内容失败，请稍后重试"));
+          }
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
@@ -78,6 +87,7 @@ function AdminCommandPaletteBody({
 
     return () => {
       cancelled = true;
+      ac.abort();
       window.clearTimeout(timer);
     };
   }, [query]);
@@ -196,6 +206,13 @@ function AdminCommandPaletteBody({
     }
   }
 
+  useEffect(() => {
+    const activeEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-cmdk-idx="${safeActiveIdx}"]`,
+    );
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [safeActiveIdx]);
+
   return (
     <div className="admin-cmdk-inner">
       <div className="admin-cmdk-input-row">
@@ -223,7 +240,17 @@ function AdminCommandPaletteBody({
         </button>
       </div>
 
-      <div className="admin-cmdk-list" role="listbox" aria-label="匹配结果">
+      <div
+        ref={listRef}
+        className="admin-cmdk-list"
+        role="listbox"
+        aria-label="匹配结果"
+      >
+        {searchError ? (
+          <div role="alert" className="admin-banner admin-banner-error" style={{ margin: "8px 12px" }}>
+            <span>{searchError}</span>
+          </div>
+        ) : null}
         {entries.length === 0 ? (
           <div className="admin-empty" style={{ padding: "24px 16px" }}>
             {loading ? "正在检索…" : "未找到匹配的页面或内容。"}
@@ -234,6 +261,7 @@ function AdminCommandPaletteBody({
               key={entry.id}
               type="button"
               role="option"
+              data-cmdk-idx={idx}
               aria-selected={idx === safeActiveIdx}
               className={`admin-cmdk-item${idx === safeActiveIdx ? " is-active" : ""}`}
               onMouseEnter={() => setActiveIdx(idx)}
@@ -306,10 +334,10 @@ export function AdminCommandPalette({
     };
     let pressed = false;
     const onDown = (ev: globalThis.PointerEvent) => {
-      pressed = isOutside(ev);
+      pressed = ev.target === dialog && isOutside(ev);
     };
     const onUp = (ev: globalThis.PointerEvent) => {
-      if (pressed && isOutside(ev)) dialog.close();
+      if (pressed && ev.target === dialog && isOutside(ev)) dialog.close();
       pressed = false;
     };
     dialog.addEventListener("pointerdown", onDown);
@@ -332,9 +360,9 @@ export function AdminCommandPalette({
         if (open) onCloseRef.current();
       }}
     >
-      <h1 id={titleId} className="admin-sr-only">
+      <h2 id={titleId} className="admin-sr-only">
         后台全局命令面板
-      </h1>
+      </h2>
       {open ? (
         <AdminCommandPaletteBody
           pages={pages}

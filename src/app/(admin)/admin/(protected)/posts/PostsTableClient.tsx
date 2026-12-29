@@ -79,6 +79,20 @@ export function PostsTableClient({
           `/api/admin/posts?${params.toString()}`,
         );
         if (requestId === requestIdRef.current) {
+          if (res.items.length === 0 && opts.page > 1 && res.total > 0) {
+            const fallbackPage = Math.max(1, res.totalPages);
+            const fallbackParams = new URLSearchParams(params);
+            fallbackParams.set("page", String(fallbackPage));
+            const fallbackRes = await adminApi.get<PaginatedPostsDto>(
+              `/api/admin/posts?${fallbackParams.toString()}`,
+            );
+            if (requestId === requestIdRef.current) {
+              setPage(fallbackPage);
+              setData(fallbackRes);
+              setSelectedIds(new Set());
+            }
+            return;
+          }
           setData(res);
           setSelectedIds(new Set());
         }
@@ -147,6 +161,7 @@ export function PostsTableClient({
     ) {
       return;
     }
+    clearPendingFilterReload();
     setBatchBusy(true);
     setNotice(null);
     setError(null);

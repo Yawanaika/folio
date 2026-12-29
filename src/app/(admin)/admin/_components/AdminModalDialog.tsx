@@ -57,10 +57,10 @@ export function AdminModalDialog({
 
     let pressedOutside = false;
     const onPointerDown = (event: globalThis.PointerEvent) => {
-      pressedOutside = isOutside(event);
+      pressedOutside = event.target === dialog && isOutside(event);
     };
     const onPointerUp = (event: globalThis.PointerEvent) => {
-      if (pressedOutside && isOutside(event)) {
+      if (pressedOutside && event.target === dialog && isOutside(event)) {
         dialog.close();
       }
       pressedOutside = false;
@@ -91,9 +91,9 @@ export function AdminModalDialog({
         <div className="admin-modal-inner">
           <header className="admin-modal-head">
             <div style={{ minWidth: 0 }}>
-              <h1 id={titleId} className="admin-modal-title">
+              <h2 id={titleId} className="admin-modal-title">
                 {title}
-              </h1>
+              </h2>
               {subtitle ? (
                 <p className="admin-help" style={{ marginTop: 2 }}>
                   {subtitle}

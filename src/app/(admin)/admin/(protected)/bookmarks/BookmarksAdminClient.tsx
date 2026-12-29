@@ -154,7 +154,7 @@ export function BookmarksAdminClient({
     action: BatchBookmarksInput["action"],
     extra: Partial<Pick<BatchBookmarksInput, "category">> = {},
   ) {
-    const ids = [...selectedIds];
+    const ids = [...selectedIds].slice(0, 200);
     if (ids.length === 0 || batchBusy) return;
     if (
       action === "delete" &&
@@ -169,22 +169,28 @@ export function BookmarksAdminClient({
         "/api/admin/bookmarks/batch",
         { ids, action, ...extra },
       );
+      if (!mountedRef.current) return;
+      if (action === "delete" && editingId !== null && ids.includes(editingId)) {
+        resetForm();
+      }
       setSelectedIds(new Set());
       const next = await adminApi.get<{ items: BookmarkDto[] }>(
         "/api/admin/bookmarks",
       );
+      if (!mountedRef.current) return;
       setItems(next.items);
       setNotice({
         type: "ok",
         text: `书签批量操作完成，共处理 ${res.affected} 条`,
       });
     } catch (err) {
+      if (!mountedRef.current) return;
       setNotice({
         type: "error",
         text: getApiErrorMessage(err, "批量操作失败"),
       });
     } finally {
-      setBatchBusy(false);
+      if (mountedRef.current) setBatchBusy(false);
     }
   }
 
@@ -528,6 +534,12 @@ export function BookmarksAdminClient({
     try {
       await adminApi.delete(`/api/admin/bookmarks/${item.id}`);
       if (!mountedRef.current) return;
+      setSelectedIds((prev) => {
+        if (!prev.has(item.id)) return prev;
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
       if (editingId === item.id) {
         resetForm();
       }
@@ -815,6 +827,7 @@ export function BookmarksAdminClient({
             </span>
             <input
               className="admin-input"
+              aria-label="批量修改目标分类名"
               style={{ width: 130, height: 30, fontSize: 12 }}
               placeholder="新分类名…"
               value={batchCategory}
@@ -878,13 +891,14 @@ export function BookmarksAdminClient({
                       type="checkbox"
                       checked={
                         items.length > 0 &&
-                        items.every((i) => selectedIds.has(i.id))
+                        items.slice(0, 200).every((i) => selectedIds.has(i.id))
                       }
                       onChange={() => {
-                        if (items.every((i) => selectedIds.has(i.id))) {
+                        const batchable = items.slice(0, 200);
+                        if (batchable.every((i) => selectedIds.has(i.id))) {
                           setSelectedIds(new Set());
                         } else {
-                          setSelectedIds(new Set(items.map((i) => i.id)));
+                          setSelectedIds(new Set(batchable.map((i) => i.id)));
                         }
                       }}
                       aria-label="全选书签"

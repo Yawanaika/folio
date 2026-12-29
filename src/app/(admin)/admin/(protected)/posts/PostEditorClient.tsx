@@ -193,12 +193,34 @@ export function PostEditorClient({
     loading: boolean;
   } | null>(null);
   const wikiReqIdRef = useRef(0);
+  const wikiDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wikiAbortRef = useRef<AbortController | null>(null);
+  const autosaveAbortRef = useRef<AbortController | null>(null);
+
+  const closeWikiSuggest = useCallback(() => {
+    if (wikiDebounceRef.current) {
+      clearTimeout(wikiDebounceRef.current);
+      wikiDebounceRef.current = null;
+    }
+    wikiAbortRef.current?.abort();
+    wikiAbortRef.current = null;
+    wikiReqIdRef.current += 1;
+    setWikiSuggest(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (wikiDebounceRef.current) clearTimeout(wikiDebounceRef.current);
+      wikiAbortRef.current?.abort();
+      autosaveAbortRef.current?.abort();
+    };
+  }, []);
 
   function detectWikilinkTrigger(text: string, cursor: number) {
     const before = text.slice(0, cursor);
     const openIdx = before.lastIndexOf("[[");
     if (openIdx < 0) {
-      setWikiSuggest(null);
+      closeWikiSuggest();
       return;
     }
     const fragment = before.slice(openIdx + 2);
@@ -208,9 +230,14 @@ export function PostEditorClient({
       fragment.includes("|") ||
       fragment.length > 60
     ) {
-      setWikiSuggest(null);
+      closeWikiSuggest();
       return;
     }
+    if (wikiDebounceRef.current) {
+      clearTimeout(wikiDebounceRef.current);
+      wikiDebounceRef.current = null;
+    }
+    wikiAbortRef.current?.abort();
     const reqId = ++wikiReqIdRef.current;
     setWikiSuggest((prev) => ({
       startOffset: openIdx,
@@ -223,28 +250,35 @@ export function PostEditorClient({
 
     const params = new URLSearchParams({ size: "8", page: "1" });
     if (fragment.trim()) params.set("q", fragment.trim());
-    void adminApi
-      .get<PaginatedPostsDto>(`/api/admin/posts?${params.toString()}`)
-      .then((res) => {
-        if (reqId !== wikiReqIdRef.current) return;
-        const filtered = res.items.filter(
-          (item) => item.id !== initialPost?.id,
-        );
-        setWikiSuggest((prev) =>
-          prev
-            ? {
-                ...prev,
-                items: filtered,
-                activeIndex: 0,
-                loading: false,
-              }
-            : null,
-        );
-      })
-      .catch(() => {
-        if (reqId !== wikiReqIdRef.current) return;
-        setWikiSuggest((prev) => (prev ? { ...prev, loading: false } : null));
-      });
+    wikiDebounceRef.current = setTimeout(() => {
+      wikiDebounceRef.current = null;
+      const ac = new AbortController();
+      wikiAbortRef.current = ac;
+      void adminApi
+        .get<PaginatedPostsDto>(`/api/admin/posts?${params.toString()}`, {
+          signal: ac.signal,
+        })
+        .then((res) => {
+          if (reqId !== wikiReqIdRef.current) return;
+          const filtered = res.items.filter(
+            (item) => item.id !== initialPost?.id,
+          );
+          setWikiSuggest((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  items: filtered,
+                  activeIndex: 0,
+                  loading: false,
+                }
+              : null,
+          );
+        })
+        .catch(() => {
+          if (reqId !== wikiReqIdRef.current || ac.signal.aborted) return;
+          setWikiSuggest((prev) => (prev ? { ...prev, loading: false } : null));
+        });
+    }, 150);
   }
 
   function applyWikilinkSuggestion(item: PostSummaryDto) {
@@ -432,15 +466,24 @@ export function PostEditorClient({
     const seq = ++autosaveSeqRef.current;
     const timer = setTimeout(async () => {
       if (savingRef.current || seq !== autosaveSeqRef.current) return;
+      autosaveAbortRef.current?.abort();
+      const ac = new AbortController();
+      autosaveAbortRef.current = ac;
       try {
         setDraftState("自动保存草稿中…");
-        await adminApi.put(`/api/admin/posts/${postId}/draft`, snapshot);
+        await adminApi.put(`/api/admin/posts/${postId}/draft`, snapshot, {
+          signal: ac.signal,
+        });
         if (seq === autosaveSeqRef.current && !savingRef.current) {
           setDraftState(`草稿已暂存 ${formatDateTime(new Date().toISOString())}`);
         }
       } catch {
-        if (seq === autosaveSeqRef.current) {
+        if (seq === autosaveSeqRef.current && !ac.signal.aborted) {
           setDraftState("");
+        }
+      } finally {
+        if (autosaveAbortRef.current === ac) {
+          autosaveAbortRef.current = null;
         }
       }
     }, 2500);
@@ -450,6 +493,7 @@ export function PostEditorClient({
       if (autosaveTimerRef.current === timer) {
         autosaveTimerRef.current = null;
       }
+      autosaveAbortRef.current?.abort();
     };
   }, [buildSnapshot, mode, pendingDraft, postId, slug, title]);
 
@@ -507,6 +551,8 @@ export function PostEditorClient({
       clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = null;
     }
+    autosaveAbortRef.current?.abort();
+    autosaveAbortRef.current = null;
     setSaving(true);
     try {
       const payload = {
@@ -1128,6 +1174,12 @@ export function PostEditorClient({
                 const nextVal = e.target.value;
                 setContent(nextVal);
                 detectWikilinkTrigger(nextVal, e.target.selectionStart);
+              }}
+              onBlur={closeWikiSuggest}
+              onClick={(e) => {
+                if (wikiSuggest) {
+                  detectWikilinkTrigger(content, e.currentTarget.selectionStart);
+                }
               }}
               onKeyDown={onTextareaKeyDown}
               onPaste={onPaste}

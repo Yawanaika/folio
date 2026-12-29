@@ -346,7 +346,12 @@ export function AnimeCurateTab({
           aria-labelledby="anime-curate-modal-title"
           tabIndex={-1}
           onKeyDown={(e) => {
-            if (e.key === "Escape") setEditing(null);
+            if (
+              e.key === "Escape" &&
+              !(e.target instanceof Element && e.target.closest("dialog[open]"))
+            ) {
+              setEditing(null);
+            }
           }}
           style={{
             position: "fixed",

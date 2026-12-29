@@ -389,13 +389,13 @@ function MediaLightboxContent({
     <>
       <header className="admin-media-lightbox-head">
         <div className="admin-media-lightbox-title-wrap">
-          <h1
+          <h2
             id={titleId}
             className="admin-media-lightbox-title admin-mono"
             title={item.remotePath}
           >
             {item.remotePath}
-          </h1>
+          </h2>
           <span className="admin-help admin-num">
             {index + 1} / {total}
           </span>
@@ -685,10 +685,10 @@ export function MediaLightboxDialog({
 
     let pressedOutside = false;
     const onPointerDown = (event: globalThis.PointerEvent) => {
-      pressedOutside = isOutside(event);
+      pressedOutside = event.target === dialog && isOutside(event);
     };
     const onPointerUp = (event: globalThis.PointerEvent) => {
-      if (pressedOutside && isOutside(event)) {
+      if (pressedOutside && event.target === dialog && isOutside(event)) {
         dialog.close();
       }
       pressedOutside = false;

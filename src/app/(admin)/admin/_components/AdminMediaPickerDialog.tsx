@@ -40,6 +40,8 @@ function AdminMediaPickerBody({
   mediaType: "image" | "all";
 }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const reqIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const [data, setData] = useState<PaginatedMediaDto | null>(null);
   const [page, setPage] = useState(1);
   const [queryInput, setQueryInput] = useState("");
@@ -50,6 +52,11 @@ function AdminMediaPickerBody({
 
   const loadPage = useCallback(
     async (targetPage: number, q: string) => {
+      abortRef.current?.abort();
+      const ac = new AbortController();
+      abortRef.current = ac;
+      const reqId = ++reqIdRef.current;
+
       setLoading(true);
       setError(null);
       try {
@@ -61,42 +68,58 @@ function AdminMediaPickerBody({
         if (q.trim()) params.set("q", q.trim());
         const res = await adminApi.get<PaginatedMediaDto>(
           `/api/admin/media?${params.toString()}`,
+          { signal: ac.signal },
         );
+        if (reqId !== reqIdRef.current) return;
         setData(res);
         setPage(res.page);
         setActiveQuery(q);
       } catch (err) {
+        if (reqId !== reqIdRef.current || ac.signal.aborted) return;
         setError(getApiErrorMessage(err, "加载媒体库失败"));
       } finally {
-        setLoading(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [mediaType],
   );
 
   useEffect(() => {
-    let cancelled = false;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const reqId = ++reqIdRef.current;
+
     const params = new URLSearchParams({
       page: "1",
       size: "18",
       type: mediaType,
     });
     void adminApi
-      .get<PaginatedMediaDto>(`/api/admin/media?${params.toString()}`)
+      .get<PaginatedMediaDto>(`/api/admin/media?${params.toString()}`, {
+        signal: ac.signal,
+      })
       .then((res) => {
-        if (cancelled) return;
+        if (reqId !== reqIdRef.current) return;
         setData(res);
         setPage(res.page);
         setActiveQuery("");
+        setError(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
+        if (reqId !== reqIdRef.current || ac.signal.aborted) return;
         setError(getApiErrorMessage(err, "加载媒体库失败"));
         setLoading(false);
       });
+
     return () => {
-      cancelled = true;
+      ac.abort();
+      if (abortRef.current === ac) {
+        abortRef.current = null;
+      }
     };
   }, [mediaType]);
 
@@ -136,6 +159,7 @@ function AdminMediaPickerBody({
           <input
             type="search"
             className="admin-input"
+            aria-label="搜索媒体资源"
             placeholder="按路径、目录或文件名搜索…"
             value={queryInput}
             onChange={(e) => setQueryInput(e.target.value)}
@@ -172,8 +196,8 @@ function AdminMediaPickerBody({
       </div>
 
       {error ? (
-        <div className="admin-notice admin-notice-error" style={{ marginBottom: 12 }}>
-          {error}
+        <div role="alert" className="admin-banner admin-banner-error" style={{ marginBottom: 12 }}>
+          <span>{error}</span>
         </div>
       ) : null}
 
@@ -213,8 +237,21 @@ function AdminMediaPickerBody({
                       </>
                     ) : (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={item.url} alt={item.remotePath} loading="lazy" />
+                      <img
+                        src={item.url}
+                        alt={item.remotePath}
+                        loading="lazy"
+                        className={item.isBlurred ? "is-blurred-preview" : undefined}
+                      />
                     )}
+                    {item.isBlurred ? (
+                      <span
+                        className="admin-media-blur-badge"
+                        title="此资源已开启隐私模糊保护，前台游客将看到模糊图"
+                      >
+                        模糊保护
+                      </span>
+                    ) : null}
                     <span className="admin-picker-choose-badge">
                       <Check size={12} />
                       <span>选用</span>
