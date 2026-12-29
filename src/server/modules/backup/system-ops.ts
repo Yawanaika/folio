@@ -410,7 +410,10 @@ function buildReadableArchivePayload(db: AppDatabase) {
     .orderBy(asc(siteSetting.key))
     .all();
   for (const row of settingRows) {
-    if (row.key.startsWith("private.") || SENSITIVE_KEY_RE.test(row.key)) {
+    if (
+      row.key.toLowerCase().startsWith("private.") ||
+      SENSITIVE_KEY_RE.test(row.key)
+    ) {
       continue;
     }
     publicSettings[row.key] = sanitizeJsonValue(row.valueJson);
@@ -693,6 +696,17 @@ function buildReadableArchivePayload(db: AppDatabase) {
     arr.push(t);
     tracksByPlaylist.set(key, arr);
   }
+  const mapTrack = (t: (typeof allTracks)[number]) => ({
+    id: t.id,
+    title: t.title,
+    artist: t.artist,
+    album: t.album,
+    cover: t.cover,
+    audioUrl: t.audioUrl,
+    durationSeconds: t.durationSeconds,
+    isVisible: t.isVisible,
+  });
+
   const musicPlaylists = db
     .select()
     .from(musicPlaylist)
@@ -708,17 +722,24 @@ function buildReadableArchivePayload(db: AppDatabase) {
       neteasePlaylistId: pl.neteasePlaylistId,
       sortOrder: pl.sortOrder,
       isVisible: pl.isVisible,
-      tracks: (tracksByPlaylist.get(pl.id) ?? []).map((t) => ({
-        id: t.id,
-        title: t.title,
-        artist: t.artist,
-        album: t.album,
-        cover: t.cover,
-        audioUrl: t.audioUrl,
-        durationSeconds: t.durationSeconds,
-        isVisible: t.isVisible,
-      })),
+      tracks: (tracksByPlaylist.get(pl.id) ?? []).map(mapTrack),
     }));
+
+  const unassignedTracks = (tracksByPlaylist.get(null) ?? []).map(mapTrack);
+  if (unassignedTracks.length > 0) {
+    musicPlaylists.push({
+      id: 0,
+      title: "未归类曲目",
+      slug: "unassigned",
+      description: "未绑定歌单的独立曲目",
+      cover: "",
+      sourceMode: "tracks",
+      neteasePlaylistId: "",
+      sortOrder: 99999,
+      isVisible: false,
+      tracks: unassignedTracks,
+    });
+  }
 
   const redirects = db
     .select()

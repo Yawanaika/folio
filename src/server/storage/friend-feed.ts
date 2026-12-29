@@ -372,12 +372,17 @@ export async function syncFriendFeedsSqlite(
     return { totalFeeds: 0, succeeded: 0, failed: 0, itemsUpserted: 0 };
   }
 
+  const friendCols = sqlite
+    .prepare(`PRAGMA table_info("friend_link")`)
+    .all() as Array<{ name: string }>;
+  const hasStatusColumn = friendCols.some((c) => c.name === "status");
+
   const rows = sqlite
     .prepare(
       `
       SELECT "id", "url", "rss_url" AS "rssUrl"
       FROM "friend_link"
-      WHERE "is_visible" = 1 AND trim("rss_url") != ''
+      WHERE "is_visible" = 1${hasStatusColumn ? ` AND "status" = 'approved'` : ""} AND trim("rss_url") != ''
       ORDER BY "sort_order" ASC, "id" ASC
       `,
     )

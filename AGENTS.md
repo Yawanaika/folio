@@ -59,7 +59,7 @@ src/components     跨端纯展示组件（SVG 图标、签名引擎）
 
 ## 3. 数据库铁律
 
-- **已应用的迁移文件不可修改**：`runMigrations` 会校验 `__migrations.sha256`，改一个字节就整体中止。要改结构就新增 `src/server/db/migrations/0016_xxx.sql`（当前已至 `0015`，编号递增、文件名描述性）。
+- **已应用的迁移文件不可修改**：`runMigrations` 会校验 `__migrations.sha256`，改一个字节就整体中止。要改结构就新增 `src/server/db/migrations/0017_xxx.sql`（当前已至 `0016`，编号递增、文件名描述性）。
 - 命名：**表名/列名 `snake_case`，TS 属性与 API JSON `camelCase`**。
 - 类型：时间戳一律 `INTEGER` UTC epoch 毫秒；布尔一律 `INTEGER` 0/1；JSON 存 `text` 并过 Zod 解析。
 - 改 schema 时三件套同步：`src/server/db/schema/*.ts` → 新迁移 SQL → 需要时补 `pnpm db:reconcile` 的对账/清理逻辑（冗余计数、FTS5 索引、`post_link` 重建、`not_found_log` / 过期未确认订阅 / 友链聚合裁剪）。

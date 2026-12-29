@@ -189,9 +189,17 @@ function main() {
             if (nextVal !== val) {
               changes.push({ table: spec.table, column: col.name, rowId: pkVal });
               if (!opts.dryRun) {
-                db.prepare(
-                  `UPDATE ${spec.table} SET ${col.name} = ? WHERE ${spec.pk} = ?`,
-                ).run(nextVal, pkVal);
+                const hasUpdatedAt =
+                  spec.table === "post" || spec.table === "memo";
+                if (hasUpdatedAt) {
+                  db.prepare(
+                    `UPDATE ${spec.table} SET ${col.name} = ?, updated_at = ? WHERE ${spec.pk} = ?`,
+                  ).run(nextVal, Date.now(), pkVal);
+                } else {
+                  db.prepare(
+                    `UPDATE ${spec.table} SET ${col.name} = ? WHERE ${spec.pk} = ?`,
+                  ).run(nextVal, pkVal);
+                }
               }
             }
           }

@@ -357,13 +357,6 @@ export function createPortabilityService(db: AppDatabase) {
                 .get()
             : undefined;
 
-          const categoryId = meta.category
-            ? ensureCategoryId(meta.category)
-            : undefined;
-          const seriesId = meta.series
-            ? ensureSeriesId(meta.series)
-            : undefined;
-
           // Never leak previously password-protected posts as public on import
           const requestedVisibility = meta.visibility ?? "public";
           const canKeepPassword =
@@ -380,11 +373,19 @@ export function createPortabilityService(db: AppDatabase) {
                 ? "draft"
                 : (meta.status ?? "draft");
 
+          if (existing && input.conflictStrategy === "skip") {
+            summary.skipped += 1;
+            continue;
+          }
+
+          const categoryId = meta.category
+            ? ensureCategoryId(meta.category)
+            : undefined;
+          const seriesId = meta.series
+            ? ensureSeriesId(meta.series)
+            : undefined;
+
           if (existing) {
-            if (input.conflictStrategy === "skip") {
-              summary.skipped += 1;
-              continue;
-            }
             if (input.conflictStrategy === "overwrite") {
               postsService.update(existing.id, {
                 kind: inferredKind,

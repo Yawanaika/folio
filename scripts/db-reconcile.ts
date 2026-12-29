@@ -17,7 +17,27 @@ function main() {
 
   const db = openDatabase(dbPath);
   try {
+    const startedAt = Date.now();
     const summary = reconcileDatabase(db);
+    const elapsedMs = Math.max(1, Date.now() - startedAt);
+    const hasSettingTable = db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'site_setting'",
+      )
+      .get();
+    if (hasSettingTable) {
+      const nowMs = Date.now();
+      const record = {
+        ranAt: new Date(nowMs).toISOString(),
+        elapsedMs,
+        summary,
+      };
+      db.prepare(
+        `INSERT INTO "site_setting" ("key", "value_json", "updated_at")
+         VALUES (?, ?, ?)
+         ON CONFLICT("key") DO UPDATE SET "value_json" = excluded."value_json", "updated_at" = excluded."updated_at"`,
+      ).run("private.ops.lastReconcile", JSON.stringify(record), nowMs);
+    }
     console.log(`reconciled: ${dbPath}`);
     console.log(`categories updated: ${summary.categoriesFixed}`);
     console.log(`tags updated: ${summary.tagsFixed}`);

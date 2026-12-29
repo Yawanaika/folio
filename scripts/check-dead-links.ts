@@ -8,7 +8,22 @@ const dbPath = process.env.DATABASE_PATH || "./data/folio.db";
 const isReadOnly =
   process.env.SITE_READ_ONLY === "1" || process.env.SITE_READ_ONLY === "true";
 
+function parseCliScope(argv: string[]): "all" | "bookmarks" | "posts" {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? "";
+    if (arg.startsWith("--scope=")) {
+      const val = arg.slice("--scope=".length).trim().toLowerCase();
+      if (val === "bookmarks" || val === "posts" || val === "all") return val;
+    } else if (arg === "--scope" && argv[i + 1]) {
+      const val = argv[i + 1]!.trim().toLowerCase();
+      if (val === "bookmarks" || val === "posts" || val === "all") return val;
+    }
+  }
+  return "all";
+}
+
 async function main() {
+  const scope = parseCliScope(process.argv.slice(2));
   const sqlite = openDatabase(dbPath);
   try {
     const sources = new Map<
@@ -27,34 +42,38 @@ async function main() {
       sources.set(url, list);
     };
 
-    const bookmarkRows = sqlite
-      .prepare(`SELECT id, title, url FROM bookmark`)
-      .all() as Array<{ id: number; title: string; url: string }>;
-    for (const b of bookmarkRows) {
-      register(b.url.trim(), {
-        type: "bookmark",
-        id: b.id,
-        label: `书签：${b.title || b.url}`,
-      });
+    if (scope === "all" || scope === "bookmarks") {
+      const bookmarkRows = sqlite
+        .prepare(`SELECT id, title, url FROM bookmark`)
+        .all() as Array<{ id: number; title: string; url: string }>;
+      for (const b of bookmarkRows) {
+        register(b.url.trim(), {
+          type: "bookmark",
+          id: b.id,
+          label: `书签：${b.title || b.url}`,
+        });
+      }
     }
 
-    const postRows = sqlite
-      .prepare(
-        `SELECT id, title, kind, content FROM post WHERE status = 'published'`,
-      )
-      .all() as Array<{
-      id: number;
-      title: string;
-      kind: string;
-      content: string;
-    }>;
-    for (const p of postRows) {
-      for (const u of extractExternalUrlsFromMarkdown(p.content)) {
-        register(u, {
-          type: "post",
-          id: p.id,
-          label: `${p.kind === "note" ? "笔记" : "文章"}《${p.title}》`,
-        });
+    if (scope === "all" || scope === "posts") {
+      const postRows = sqlite
+        .prepare(
+          `SELECT id, title, kind, content FROM post WHERE status = 'published'`,
+        )
+        .all() as Array<{
+        id: number;
+        title: string;
+        kind: string;
+        content: string;
+      }>;
+      for (const p of postRows) {
+        for (const u of extractExternalUrlsFromMarkdown(p.content)) {
+          register(u, {
+            type: "post",
+            id: p.id,
+            label: `${p.kind === "note" ? "笔记" : "文章"}《${p.title}》`,
+          });
+        }
       }
     }
 
@@ -93,7 +112,7 @@ async function main() {
 
     const report = {
       checkedAt: new Date().toISOString(),
-      scope: "all",
+      scope,
       totalScanned: urls.length,
       okCount,
       brokenCount: broken.length,
