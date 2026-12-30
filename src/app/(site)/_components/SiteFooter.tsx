@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { splitSiteNavTabs } from "@/lib/nav-tabs";
 import type { NavTabItem } from "@/server/modules/settings/contracts";
 import { isExternalHref } from "./format";
+import { StudyAmbienceSwitcher } from "./StudyAmbienceSwitcher";
 
 const SHANGHAI_YEAR_FMT = new Intl.DateTimeFormat("en-US", {
   timeZone: "Asia/Shanghai",
@@ -135,6 +136,8 @@ export function SiteFooter({
           </span>
         </div>
         <div className="site-footer-links">
+          <StudyAmbienceSwitcher />
+          <span className="site-footer-ambience-sep" aria-hidden="true" />
           {footerTabs.map((item) => {
             const isExternal = isExternalHref(item.href);
             if (isExternal || item.href === "/rss.xml" || item.href === "/sitemap.xml") {

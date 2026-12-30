@@ -16,6 +16,8 @@ import { JsonLd } from "./_components/JsonLd";
 import { MusicPlayerProvider } from "./_components/MusicPlayerContext";
 import { SiteFooter } from "./_components/SiteFooter";
 import { SiteHeader } from "./_components/SiteHeader";
+import { StudyAmbienceProvider } from "./_components/StudyAmbienceContext";
+import { StudyAmbienceLayer } from "./_components/StudyAmbienceLayer";
 import { VisitorAuthProvider } from "./_components/VisitorAuthContext";
 import "./site.css";
 
@@ -101,23 +103,29 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
       </div>
       <VisitorAuthProvider>
         <MusicPlayerProvider>
-          <SiteHeader
-            title={settings.title}
-            navTabs={settings.navTabs}
-            externalLinks={externalLinks}
-            heroEnabled={settings.hero.enabled}
-            signature={settings.hero.signature}
-          />
-          <main id="main-content" className="site-main" tabIndex={-1}>
-            <div className="site-container">{children}</div>
-          </main>
-          <SiteFooter
-            title={settings.title}
-            author={settings.author}
-            navTabs={settings.navTabs}
-            initialTotalViews={initialStats.totalViews}
-            initialTotalVisitors={initialStats.totalVisitors}
-          />
+          <StudyAmbienceProvider>
+            <StudyAmbienceLayer
+              siteTitle={settings.title}
+              signatureStyle={settings.hero.signature.style}
+            />
+            <SiteHeader
+              title={settings.title}
+              navTabs={settings.navTabs}
+              externalLinks={externalLinks}
+              heroEnabled={settings.hero.enabled}
+              signature={settings.hero.signature}
+            />
+            <main id="main-content" className="site-main" tabIndex={-1}>
+              <div className="site-container">{children}</div>
+            </main>
+            <SiteFooter
+              title={settings.title}
+              author={settings.author}
+              navTabs={settings.navTabs}
+              initialTotalViews={initialStats.totalViews}
+              initialTotalVisitors={initialStats.totalVisitors}
+            />
+          </StudyAmbienceProvider>
         </MusicPlayerProvider>
       </VisitorAuthProvider>
     </div>
