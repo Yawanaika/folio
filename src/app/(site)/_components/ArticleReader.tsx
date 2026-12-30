@@ -384,10 +384,10 @@ export function ArticleReader({
               </nav>
             ) : null}
 
-            <NewsletterSubscribeBox key={post.id} compact />
+            <NewsletterSubscribeBox key={`newsletter-${post.id}`} compact />
 
             <CommentSection
-              key={post.id}
+              key={`comments-${post.id}`}
               targetType="post"
               targetId={post.id}
               initialData={initialComments}
