@@ -15,6 +15,7 @@ import {
 import { env } from "@/server/env";
 import { errors } from "@/server/http/errors";
 import {
+  isSafeRedirectTarget,
   normalizeRedirectSourcePath,
   type CreateRedirectInput,
   type NotFoundLogDto,
@@ -102,6 +103,7 @@ export function createRedirectsService(db: AppDatabase) {
         .all();
       const map = new Map<string, ActiveRedirectEntry>();
       for (const r of rows) {
+        if (!isSafeRedirectTarget(r.targetUrl)) continue;
         map.set(r.sourcePath, {
           id: r.id,
           targetUrl: r.targetUrl,

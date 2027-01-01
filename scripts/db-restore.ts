@@ -1,10 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { openDatabase } from "../src/server/db/open";
 
-function flagValue(name: string): string | undefined {
-  const args = process.argv.slice(2);
+function flagValue(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
   if (index === -1) return undefined;
   const val = args[index + 1];
@@ -84,8 +84,26 @@ function verifyDatabase(file: string): void {
   }
 }
 
-function main() {
-  const backupArg = process.argv[2];
+export interface RunRestoreOptions {
+  argv?: string[];
+  envSource?: Record<string, string | undefined>;
+  verifyRestored?: (file: string) => void;
+}
+
+export interface RunRestoreResult {
+  targetPath: string;
+  backupPath: string;
+  moved: Array<{ from: string; to: string }>;
+}
+
+export function runDatabaseRestore(
+  options: RunRestoreOptions = {},
+): RunRestoreResult {
+  const args = options.argv ?? process.argv.slice(2);
+  const envSource = options.envSource ?? process.env;
+  const verifyAfterSwap = options.verifyRestored ?? verifyDatabase;
+
+  const backupArg = args[0];
   if (!backupArg || backupArg.startsWith("--")) {
     throw new Error(
       "Usage: pnpm db:restore <backup.db> [--target ./data/folio.db]",
@@ -98,10 +116,10 @@ function main() {
   }
 
   const targetPath = path.resolve(
-    flagValue("--target") || process.env.DATABASE_PATH || "./data/folio.db",
+    flagValue(args, "--target") || envSource.DATABASE_PATH || "./data/folio.db",
   );
 
-  const allowUnverified = process.argv.includes("--allow-unverified");
+  const allowUnverified = args.includes("--allow-unverified");
   verifyChecksum(backupPath, allowUnverified);
   verifyDatabase(backupPath);
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
@@ -134,7 +152,7 @@ function main() {
     for (const ext of ["-wal", "-shm"]) {
       fs.rmSync(`${stagedPath}${ext}`, { force: true });
     }
-    verifyDatabase(targetPath);
+    verifyAfterSwap(targetPath);
   } catch (error) {
     for (const ext of ["", "-wal", "-shm"]) {
       fs.rmSync(`${targetPath}${ext}`, { force: true });
@@ -153,11 +171,18 @@ function main() {
   for (const entry of moved) {
     console.log(`previous file moved to: ${entry.to}`);
   }
+  return { targetPath, backupPath, moved };
 }
 
-try {
-  main();
-} catch (error: unknown) {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
+const isDirectEntry =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  try {
+    runDatabaseRestore();
+  } catch (error: unknown) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  }
 }

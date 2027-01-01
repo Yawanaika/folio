@@ -75,12 +75,9 @@ export function createSecretBox(options: SecretBoxOptions): SecretBox {
         throw errors.internal(`${label}数据损坏，请在后台重新保存`);
       }
 
+      const key = deriveKey();
       try {
-        const decipher = crypto.createDecipheriv(
-          "aes-256-gcm",
-          deriveKey(),
-          iv,
-        );
+        const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
         decipher.setAuthTag(tag);
         return Buffer.concat([
           decipher.update(Buffer.from(ciphertextText, "base64url")),

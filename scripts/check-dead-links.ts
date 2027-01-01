@@ -1,16 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { openDatabase } from "../src/server/db/open";
 import {
   extractExternalUrlsFromMarkdown,
   probeExternalLink,
+  type LinkProbeResult,
 } from "../src/server/storage/link-probe";
 
-const dbPath = path.resolve(process.env.DATABASE_PATH || "./data/folio.db");
-const rawReadOnly = (process.env.SITE_READ_ONLY ?? "").trim().toLowerCase();
-const isReadOnly = rawReadOnly === "1" || rawReadOnly === "true";
-
-function parseCliScope(argv: string[]): "all" | "bookmarks" | "posts" {
+export function parseCliScope(argv: string[]): "all" | "bookmarks" | "posts" {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? "";
     if (arg.startsWith("--scope=")) {
@@ -24,11 +22,41 @@ function parseCliScope(argv: string[]): "all" | "bookmarks" | "posts" {
   return "all";
 }
 
-async function main() {
+export interface RunCheckDeadLinksOptions {
+  argv?: string[];
+  envSource?: Record<string, string | undefined>;
+  probeLink?: (url: string) => Promise<LinkProbeResult>;
+}
+
+export interface DeadLinkReport {
+  checkedAt: string;
+  scope: "all" | "bookmarks" | "posts";
+  totalScanned: number;
+  okCount: number;
+  brokenCount: number;
+  broken: Array<{
+    url: string;
+    statusCode: number | null;
+    error: string;
+    sources: Array<{ type: "bookmark" | "post"; id: number; label: string }>;
+  }>;
+}
+
+export async function runCheckDeadLinks(
+  options: RunCheckDeadLinksOptions = {},
+): Promise<DeadLinkReport> {
+  const argv = options.argv ?? process.argv.slice(2);
+  const envSource = options.envSource ?? process.env;
+  const probe = options.probeLink ?? probeExternalLink;
+
+  const dbPath = path.resolve(envSource.DATABASE_PATH || "./data/folio.db");
+  const rawReadOnly = (envSource.SITE_READ_ONLY ?? "").trim().toLowerCase();
+  const isReadOnly = rawReadOnly === "1" || rawReadOnly === "true";
+
   if (!fs.existsSync(dbPath)) {
     throw new Error(`Database not found: ${dbPath}`);
   }
-  const scope = parseCliScope(process.argv.slice(2));
+  const scope = parseCliScope(argv);
   const sqlite = openDatabase(dbPath, {
     readonly: isReadOnly,
     fileMustExist: true,
@@ -40,9 +68,19 @@ async function main() {
     >();
 
     const register = (
-      url: string,
+      rawUrl: string,
       ref: { type: "bookmark" | "post"; id: number; label: string },
     ) => {
+      let url = rawUrl.trim();
+      if (!url) return;
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          url = parsed.toString();
+        }
+      } catch {
+        // Keep raw URL so malformed bookmark URLs still show up in report.
+      }
       const list = sources.get(url) ?? [];
       if (!list.some((s) => s.type === ref.type && s.id === ref.id)) {
         list.push(ref);
@@ -99,7 +137,7 @@ async function main() {
       while (cursor < urls.length) {
         const u = urls[cursor]!;
         cursor += 1;
-        const res = await probeExternalLink(u);
+        const res = await probe(u);
         if (res.ok) okCount += 1;
         else {
           broken.push({
@@ -145,12 +183,19 @@ async function main() {
         `  - ${item.url} (${item.error || item.statusCode}) <- ${item.sources.map((s) => s.label).join(", ")}`,
       );
     }
+    return report;
   } finally {
     sqlite.close();
   }
 }
 
-main().catch((err) => {
-  console.error("[links:check] failed:", err);
-  process.exit(1);
-});
+const isDirectEntry =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  runCheckDeadLinks().catch((err) => {
+    console.error("[links:check] failed:", err);
+    process.exit(1);
+  });
+}

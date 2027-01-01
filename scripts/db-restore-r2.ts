@@ -1,15 +1,17 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   r2GetObject,
   r2ListObjects,
   unpackBackupPayload,
+  type R2BackupConfig,
+  type R2ObjectSummary,
 } from "../src/server/storage/r2-client";
 import { resolveR2ConfigForRestore } from "../src/server/storage/r2-config";
 
-function parseArg(flag: string): string | undefined {
-  const args = process.argv.slice(2);
+function parseArg(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
   if (idx === -1) return undefined;
   const val = args[idx + 1];
@@ -19,11 +21,35 @@ function parseArg(flag: string): string | undefined {
   return val;
 }
 
-async function main() {
-  const dbPath = path.resolve(process.env.DATABASE_PATH || "./data/folio.db");
+export interface RunRestoreR2Options {
+  argv?: string[];
+  envSource?: Record<string, string | undefined>;
+  listObjects?: (config: R2BackupConfig) => Promise<R2ObjectSummary[]>;
+  getObject?: (config: R2BackupConfig, key: string) => Promise<Buffer>;
+}
+
+export interface RunRestoreR2Result {
+  mode: "list" | "download";
+  configSource: "database" | "env";
+  objects: R2ObjectSummary[];
+  targetKey?: string;
+  outputPath?: string;
+  metaSaved?: boolean;
+  sha256?: string;
+}
+
+export async function runRestoreFromR2(
+  options: RunRestoreR2Options = {},
+): Promise<RunRestoreR2Result> {
+  const cliArgs = options.argv ?? process.argv.slice(2);
+  const envSource = options.envSource ?? process.env;
+  const listFn = options.listObjects ?? r2ListObjects;
+  const getFn = options.getObject ?? r2GetObject;
+
+  const dbPath = path.resolve(envSource.DATABASE_PATH || "./data/folio.db");
   const resolved = resolveR2ConfigForRestore({
     dbPath,
-    envSource: process.env,
+    envSource,
   });
   if (!resolved) {
     throw new Error(
@@ -32,37 +58,40 @@ async function main() {
   }
   const { config } = resolved;
 
-  const objects = await r2ListObjects(config);
+  const objects = await listFn(config);
   const dbObjects = objects.filter((o) =>
     /\.db(?:\.gz(?:\.enc)?)?$/.test(o.key),
   );
 
-  if (process.argv.includes("--list") || process.argv.length <= 2) {
+  if (cliArgs.includes("--list") || cliArgs.length === 0) {
     if (dbObjects.length === 0) {
       console.log(`No R2 backups found under prefix "${config.prefix}".`);
-      return;
+    } else {
+      for (const obj of dbObjects) {
+        console.log(`${obj.lastModified}\t${obj.size} B\t${obj.key}`);
+      }
     }
-    for (const obj of dbObjects) {
-      console.log(`${obj.lastModified}\t${obj.size} B\t${obj.key}`);
-    }
-    return;
+    return {
+      mode: "list",
+      configSource: resolved.source,
+      objects: dbObjects,
+    };
   }
 
-  const cliArgs = process.argv.slice(2);
   const targetKey = cliArgs.includes("--latest")
     ? dbObjects[0]?.key
-    : parseArg("--key") ||
+    : parseArg(cliArgs, "--key") ||
       cliArgs.find((a) => !a.startsWith("--") && a.includes("folio-"));
 
   if (!targetKey) {
     throw new Error("No backup object specified or found in R2.");
   }
 
-  const backupDir = path.resolve(process.env.BACKUP_DIR || "./backups");
+  const backupDir = path.resolve(envSource.BACKUP_DIR || "./backups");
   fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
 
   console.log(`Downloading ${targetKey} from R2 bucket "${config.bucket}"...`);
-  const payload = await r2GetObject(config, targetKey);
+  const payload = await getFn(config, targetKey);
   const rawDb = unpackBackupPayload(payload, config.encryptKey);
 
   const fileName = path
@@ -80,7 +109,7 @@ async function main() {
   const metaKey = targetKey.replace(/\.db(?:\.gz(?:\.enc)?)?$/, ".db.meta.json");
   let verifiedMetaBytes: Buffer | null = null;
   try {
-    const metaBytes = await r2GetObject(config, metaKey);
+    const metaBytes = await getFn(config, metaKey);
     let metaJson: { sha256?: unknown };
     try {
       metaJson = JSON.parse(metaBytes.toString("utf8")) as { sha256?: unknown };
@@ -126,9 +155,25 @@ async function main() {
   console.log(`Downloaded backup to: ${outputPath}`);
   console.log(`sha256: ${sha256}`);
   console.log(`Next step: stop Folio and run: pnpm db:restore ${outputPath}`);
+
+  return {
+    mode: "download",
+    configSource: resolved.source,
+    objects: dbObjects,
+    targetKey,
+    outputPath,
+    metaSaved: Boolean(verifiedMetaBytes),
+    sha256,
+  };
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+const isDirectEntry =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  runRestoreFromR2().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

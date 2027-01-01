@@ -1,9 +1,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { openDatabase } from "../src/server/db/open";
 import { sendOpsAlert } from "../src/server/storage/alert";
-import { uploadDatabaseBackupToR2 } from "../src/server/storage/r2-client";
+import {
+  uploadDatabaseBackupToR2,
+  type R2BackupConfig,
+  type R2UploadResult,
+} from "../src/server/storage/r2-client";
 import { resolveR2BackupPlan } from "../src/server/storage/r2-config";
 
 interface BackupGroup {
@@ -72,9 +77,9 @@ function isoWeekKey(date: Date): string {
  * Retention: keep all backups from the last 14 days, plus one per ISO week
  * for the 8 most recent earlier weeks.
  */
-function pruneBackups(directory: string): number {
+export function pruneBackups(directory: string, nowMs = Date.now()): number {
   const groups = listGroups(directory);
-  const dailyCutoff = Date.now() - 14 * 86_400_000;
+  const dailyCutoff = nowMs - 14 * 86_400_000;
   const keep = new Set<string>();
 
   for (const group of groups) {
@@ -120,18 +125,48 @@ function sha256File(file: string): string {
   return hash.digest("hex");
 }
 
-async function main() {
+export interface RunBackupOptions {
+  argv?: string[];
+  envSource?: Record<string, string | undefined>;
+  now?: Date;
+  uploadToR2?: (
+    config: R2BackupConfig,
+    dbFilePath: string,
+    metadata: Record<string, unknown>,
+    options?: { prune?: boolean },
+  ) => Promise<R2UploadResult>;
+}
+
+export interface RunBackupResult {
+  destination: string;
+  metadataPath: string;
+  size: number;
+  sha256: string;
+  migration: string | null;
+  prunedCount: number;
+  r2Uploaded: boolean;
+  r2Source: string;
+  r2Result?: R2UploadResult;
+}
+
+export async function runDatabaseBackup(
+  options: RunBackupOptions = {},
+): Promise<RunBackupResult> {
+  const argv = options.argv ?? process.argv.slice(2);
+  const envSource = options.envSource ?? process.env;
+  const uploadFn = options.uploadToR2 ?? uploadDatabaseBackupToR2;
+
   const sourcePath = path.resolve(
-    process.env.DATABASE_PATH || "./data/folio.db",
+    envSource.DATABASE_PATH || "./data/folio.db",
   );
   if (!fs.existsSync(sourcePath)) {
     throw new Error(`Database not found: ${sourcePath}`);
   }
 
-  const backupDir = path.resolve(process.env.BACKUP_DIR || "./backups");
+  const backupDir = path.resolve(envSource.BACKUP_DIR || "./backups");
   fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
 
-  const createdAt = new Date();
+  const createdAt = options.now ?? new Date();
   const stamp = `folio-${backupTimestamp(createdAt)}`;
   const destination = path.join(backupDir, `${stamp}.db`);
 
@@ -147,6 +182,9 @@ async function main() {
     source.close();
   }
 
+  const localOnly = argv.includes("--local-only");
+  const explicitR2 = argv.includes("--r2");
+
   const backup = openDatabase(destination, {
     readonly: true,
     fileMustExist: true,
@@ -155,6 +193,11 @@ async function main() {
   let integrityOk = false;
   let foreignKeyViolations = 0;
   let migration: string | null = null;
+  let r2Plan: ReturnType<typeof resolveR2BackupPlan> = {
+    shouldUpload: false,
+    config: null,
+    source: "none",
+  };
 
   try {
     const integrity = backup.pragma("integrity_check") as Array<{
@@ -175,6 +218,15 @@ async function main() {
       migration = row?.filename ?? null;
     } catch {
       migration = null;
+    }
+
+    if (integrityOk && foreignKeyViolations === 0) {
+      r2Plan = resolveR2BackupPlan({
+        db: backup,
+        envSource,
+        explicitR2,
+        localOnly,
+      });
     }
   } finally {
     backup.close();
@@ -217,42 +269,50 @@ async function main() {
   console.log(`integrity_check: ok`);
   console.log(`foreign_key_check: 0 violation(s)`);
 
-  if (process.argv.includes("--prune")) {
-    const removed = pruneBackups(backupDir);
-    console.log(`pruned ${removed} old backup file(s)`);
+  let prunedCount = 0;
+  if (argv.includes("--prune")) {
+    prunedCount = pruneBackups(backupDir, createdAt.getTime());
+    console.log(`pruned ${prunedCount} old backup file(s)`);
   }
 
-  const localOnly = process.argv.includes("--local-only");
-  const explicitR2 = process.argv.includes("--r2");
-  const r2Plan = resolveR2BackupPlan({
-    dbPath: destination,
-    envSource: process.env,
-    explicitR2,
-    localOnly,
-  });
-
+  let r2Result: R2UploadResult | undefined;
   if (r2Plan.shouldUpload && r2Plan.config) {
-    const r2Result = await uploadDatabaseBackupToR2(
-      r2Plan.config,
-      destination,
-      metadata,
-      { prune: true },
-    );
+    r2Result = await uploadFn(r2Plan.config, destination, metadata, {
+      prune: true,
+    });
     console.log(`r2_source: ${r2Plan.source}`);
     console.log(`r2_key: ${r2Result.dataKey}`);
     console.log(
       `r2_size: ${r2Result.uploadedBytes} bytes (encrypted=${r2Result.encrypted}, pruned=${r2Result.prunedCount})`,
     );
   }
+
+  return {
+    destination,
+    metadataPath: `${destination}.meta.json`,
+    size,
+    sha256,
+    migration,
+    prunedCount,
+    r2Uploaded: Boolean(r2Result),
+    r2Source: r2Plan.source,
+    r2Result,
+  };
 }
 
-main().catch(async (error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error);
-  console.error(message);
-  await sendOpsAlert({
-    level: "error",
-    title: "Folio 数据库备份失败",
-    message,
-  }).catch(() => {});
-  process.exitCode = 1;
-});
+const isDirectEntry =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  runDatabaseBackup().catch(async (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(message);
+    await sendOpsAlert({
+      level: "error",
+      title: "Folio 数据库备份失败",
+      message,
+    }).catch(() => {});
+    process.exitCode = 1;
+  });
+}

@@ -36,7 +36,7 @@ const sourcePathSchema = z
     "不可覆盖系统保留路径（/admin、/api、/_next、/m）",
   );
 
-function isSafeRedirectTarget(value: string): boolean {
+export function isSafeRedirectTarget(value: string): boolean {
   if (/[\r\n\0]/.test(value)) return false;
   if (value.startsWith("/")) {
     return !value.startsWith("//") && !value.startsWith("/\\");
