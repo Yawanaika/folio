@@ -1,4 +1,15 @@
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+
+export interface ResolvedPublicHost {
+  host: string;
+  address: string;
+  family: 4 | 6;
+}
+
+export type PublicHostResolver = (
+  rawHost: string,
+) => Promise<ResolvedPublicHost>;
 
 const IPV4_BLOCKED = [
   ["0.0.0.0", 8],
@@ -96,4 +107,83 @@ export function isPublicIp(address: string): boolean {
     return true;
   }
   return false;
+}
+
+export function stripHostBrackets(rawHost: string): string {
+  return rawHost.trim().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+}
+
+export function isBlockedLocalHostname(rawHost: string): boolean {
+  const lower = stripHostBrackets(rawHost).toLowerCase();
+  if (!lower) return true;
+  return (
+    lower === "localhost" ||
+    lower.endsWith(".localhost") ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".internal")
+  );
+}
+
+/**
+ * Synchronous SSRF guard for hostnames/IP literals when saving configs or
+ * before opening outbound sockets. Rejects loopback, RFC1918, link-local,
+ * non-GUA IPv6, and local/internal hostnames.
+ */
+export function assertPublicHostSync(
+  rawHost: string,
+  label = "目标地址",
+): string {
+  const bare = stripHostBrackets(rawHost);
+  if (!bare) {
+    throw new Error(`${label}主机名不能为空`);
+  }
+  if (isBlockedLocalHostname(bare)) {
+    throw new Error(`拒绝连接本地或内网域名（${label}）`);
+  }
+  if (isIP(bare) && !isPublicIp(bare)) {
+    throw new Error(`拒绝连接内网或非公网 IP 地址（${label}）`);
+  }
+  return bare;
+}
+
+/**
+ * Resolves DNS with `all: true` and ensures every returned IP is publicly
+ * routable, returning the first pinned IP + address family so callers can
+ * connect directly without DNS rebinding TOCTOU.
+ */
+export async function assertPublicHostAndResolve(
+  rawHost: string,
+  options?: {
+    label?: string;
+    lookupFn?: typeof lookup;
+  },
+): Promise<ResolvedPublicHost> {
+  const label = options?.label ?? "目标地址";
+  const bare = assertPublicHostSync(rawHost, label);
+  const ipVersion = isIP(bare);
+  if (ipVersion === 4 || ipVersion === 6) {
+    return { host: bare, address: bare, family: ipVersion };
+  }
+
+  let resolved: Array<{ address: string; family: number }>;
+  try {
+    const fn = options?.lookupFn ?? lookup;
+    resolved = await fn(bare, { all: true, order: "verbatim" });
+  } catch {
+    throw new Error(`无法解析${label}域名`);
+  }
+
+  if (
+    resolved.length === 0 ||
+    resolved.some((entry) => !isPublicIp(entry.address))
+  ) {
+    throw new Error(`${label}解析到非公网 IP 地址，已拒绝连接`);
+  }
+
+  const first = resolved[0]!;
+  return {
+    host: bare,
+    address: first.address,
+    family: first.family === 6 ? 6 : 4,
+  };
 }

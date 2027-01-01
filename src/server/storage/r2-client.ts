@@ -2,6 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import {
+  sendPinnedHttpRequest,
+  type PinnedHttpResponse,
+} from "./pinned-http";
+import type { PublicHostResolver } from "./public-ip";
 
 export interface R2BackupConfig {
   endpoint: string;
@@ -30,6 +35,9 @@ export interface R2UploadResult {
 
 const ENC_MAGIC = Buffer.from("FLB1", "ascii");
 const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_R2_XML_BYTES = 16 * 1024 * 1024;
+const MAX_R2_OBJECT_BYTES = 512 * 1024 * 1024;
+const MAX_R2_ERROR_BYTES = 16 * 1024;
 
 export function normalizeR2Prefix(raw: string | undefined): string {
   const cleaned = (raw ?? "folio-backups/")
@@ -47,9 +55,12 @@ export function resolveR2ConfigFromEnv(
   const secretAccessKey = envSource.R2_SECRET_ACCESS_KEY?.trim() || "";
   const explicitEndpoint = envSource.R2_ENDPOINT?.trim() || "";
   const accountId = envSource.R2_ACCOUNT_ID?.trim() || "";
+  const validAccountId = /^[a-z0-9-]{1,64}$/i.test(accountId) ? accountId : "";
   const endpoint =
     explicitEndpoint ||
-    (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : "");
+    (validAccountId
+      ? `https://${validAccountId}.r2.cloudflarestorage.com`
+      : "");
 
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
     return null;
@@ -240,23 +251,37 @@ export function unpackBackupPayload(
   return payload;
 }
 
-async function r2Fetch(
-  url: URL,
-  init: RequestInit,
-  fetcher: typeof fetch = fetch,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
-): Promise<Response> {
-  // Keep timeout active through response body streaming (not cleared on headers).
-  return fetcher(url.toString(), {
-    ...init,
-    redirect: "error",
-    signal: AbortSignal.timeout(timeoutMs),
+async function r2Request(params: {
+  url: URL;
+  method: "GET" | "HEAD" | "PUT" | "DELETE";
+  headers: Record<string, string>;
+  body?: Buffer;
+  maxResponseBytes: number;
+  fetcher?: typeof fetch;
+  resolveHost?: PublicHostResolver;
+  timeoutMs?: number;
+}): Promise<PinnedHttpResponse> {
+  if (params.url.protocol !== "https:") {
+    throw new Error("R2 Endpoint 必须使用 https:// 协议");
+  }
+  return sendPinnedHttpRequest({
+    url: params.url,
+    method: params.method,
+    headers: params.headers,
+    body: params.body,
+    timeoutMs: params.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    maxResponseBytes: params.maxResponseBytes,
+    maxErrorBytes: MAX_R2_ERROR_BYTES,
+    fetcher: params.fetcher,
+    resolveHost: params.resolveHost,
+    label: "Cloudflare R2 Endpoint",
   });
 }
 
 export async function r2HeadBucket(
   config: R2BackupConfig,
   fetcher: typeof fetch = fetch,
+  resolveHost?: PublicHostResolver,
 ): Promise<void> {
   const url = new URL(`${config.endpoint}${encodeS3Path(config.bucket)}`);
   const headers = buildSignedR2Headers({
@@ -266,8 +291,14 @@ export async function r2HeadBucket(
     secretAccessKey: config.secretAccessKey,
     payloadHash: sha256Hex(""),
   });
-  const response = await r2Fetch(url, { method: "HEAD", headers }, fetcher);
-  await response.body?.cancel().catch(() => {});
+  const response = await r2Request({
+    url,
+    method: "HEAD",
+    headers,
+    maxResponseBytes: 0,
+    fetcher,
+    resolveHost,
+  });
   if (!response.ok) {
     throw new Error(`R2 HeadBucket failed (HTTP ${response.status})`);
   }
@@ -279,6 +310,7 @@ export async function r2PutObject(
   body: Buffer | string,
   contentType: string,
   fetcher: typeof fetch = fetch,
+  resolveHost?: PublicHostResolver,
 ): Promise<void> {
   const payload = typeof body === "string" ? Buffer.from(body, "utf8") : body;
   const url = new URL(`${config.endpoint}${encodeS3Path(config.bucket, key)}`);
@@ -293,28 +325,25 @@ export async function r2PutObject(
       "content-length": String(payload.length),
     },
   });
-  const response = await r2Fetch(
+  const response = await r2Request({
     url,
-    {
-      method: "PUT",
-      headers,
-      body: new Uint8Array(payload),
-    },
+    method: "PUT",
+    headers,
+    body: payload,
+    maxResponseBytes: MAX_R2_ERROR_BYTES,
     fetcher,
-  );
+    resolveHost,
+  });
   if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    throw new Error(
-      `R2 PutObject failed (${key}, HTTP ${response.status}): ${errText.slice(0, 240)}`,
-    );
+    throw new Error(`R2 PutObject failed (${key}, HTTP ${response.status})`);
   }
-  await response.body?.cancel().catch(() => {});
 }
 
 export async function r2GetObject(
   config: R2BackupConfig,
   key: string,
   fetcher: typeof fetch = fetch,
+  resolveHost?: PublicHostResolver,
 ): Promise<Buffer> {
   const url = new URL(`${config.endpoint}${encodeS3Path(config.bucket, key)}`);
   const headers = buildSignedR2Headers({
@@ -324,17 +353,25 @@ export async function r2GetObject(
     secretAccessKey: config.secretAccessKey,
     payloadHash: sha256Hex(""),
   });
-  const response = await r2Fetch(url, { method: "GET", headers }, fetcher);
+  const response = await r2Request({
+    url,
+    method: "GET",
+    headers,
+    maxResponseBytes: MAX_R2_OBJECT_BYTES,
+    fetcher,
+    resolveHost,
+  });
   if (!response.ok) {
     throw new Error(`R2 GetObject failed (${key}, HTTP ${response.status})`);
   }
-  return Buffer.from(await response.arrayBuffer());
+  return response.body;
 }
 
 export async function r2DeleteObject(
   config: R2BackupConfig,
   key: string,
   fetcher: typeof fetch = fetch,
+  resolveHost?: PublicHostResolver,
 ): Promise<void> {
   const url = new URL(`${config.endpoint}${encodeS3Path(config.bucket, key)}`);
   const headers = buildSignedR2Headers({
@@ -344,8 +381,14 @@ export async function r2DeleteObject(
     secretAccessKey: config.secretAccessKey,
     payloadHash: sha256Hex(""),
   });
-  const response = await r2Fetch(url, { method: "DELETE", headers }, fetcher);
-  await response.body?.cancel().catch(() => {});
+  const response = await r2Request({
+    url,
+    method: "DELETE",
+    headers,
+    maxResponseBytes: 0,
+    fetcher,
+    resolveHost,
+  });
   if (!response.ok && response.status !== 404) {
     throw new Error(`R2 DeleteObject failed (${key}, HTTP ${response.status})`);
   }
@@ -396,6 +439,7 @@ export async function r2ListObjects(
   prefix = config.prefix,
   fetcher: typeof fetch = fetch,
   maxPages = 10,
+  resolveHost?: PublicHostResolver,
 ): Promise<R2ObjectSummary[]> {
   const all: R2ObjectSummary[] = [];
   let continuationToken: string | null = null;
@@ -416,11 +460,18 @@ export async function r2ListObjects(
       payloadHash: sha256Hex(""),
     });
 
-    const response = await r2Fetch(url, { method: "GET", headers }, fetcher);
+    const response = await r2Request({
+      url,
+      method: "GET",
+      headers,
+      maxResponseBytes: MAX_R2_XML_BYTES,
+      fetcher,
+      resolveHost,
+    });
     if (!response.ok) {
       throw new Error(`R2 ListObjectsV2 failed (HTTP ${response.status})`);
     }
-    const xml = await response.text();
+    const xml = response.body.toString("utf8");
     const parsed = parseListObjectsV2Xml(xml);
     all.push(...parsed.objects);
     if (!parsed.nextContinuationToken) break;

@@ -142,6 +142,12 @@ async function startMockSmtpServer(options: {
 
 const activeServers: MockSmtpServer[] = [];
 
+const resolveLocalMockHost = async (rawHost: string) => ({
+  host: rawHost,
+  address: "127.0.0.1",
+  family: 4 as const,
+});
+
 afterEach(async () => {
   while (activeServers.length > 0) {
     const srv = activeServers.pop()!;
@@ -157,7 +163,7 @@ describe("Native SMTP mail client and mailer integration", () => {
     activeServers.push(srv);
 
     await sendSmtpMail({
-      host: "127.0.0.1",
+      host: "mock-smtp.example.test",
       port: srv.port,
       security: "none",
       username: "ocid1.user.oc1..testuser",
@@ -169,6 +175,7 @@ describe("Native SMTP mail client and mailer integration", () => {
       subject: "[木樨书房] 请确认你的文章订阅",
       text: "第一行\n.以点开头的行\n正文内容",
       html: "<p>欢迎订阅<strong>木樨书房</strong></p>",
+      resolveHost: resolveLocalMockHost,
     });
 
     expect(srv.capture.authPlainDecoded).toBe(
@@ -195,7 +202,7 @@ describe("Native SMTP mail client and mailer integration", () => {
     activeServers.push(srv);
 
     await sendSmtpMail({
-      host: "127.0.0.1",
+      host: "mock-smtp.example.test",
       port: srv.port,
       security: "none",
       username: "oci-login-user",
@@ -205,6 +212,7 @@ describe("Native SMTP mail client and mailer integration", () => {
       subject: "Hello SMTP LOGIN",
       text: "plain body",
       html: "<p>html body</p>",
+      resolveHost: resolveLocalMockHost,
     });
 
     expect(srv.capture.authLoginUser).toBe("oci-login-user");
@@ -220,7 +228,7 @@ describe("Native SMTP mail client and mailer integration", () => {
 
     await expect(
       sendSmtpMail({
-        host: "127.0.0.1",
+        host: "mock-smtp.example.test",
         port: srv.port,
         security: "starttls",
         username: "user",
@@ -230,6 +238,7 @@ describe("Native SMTP mail client and mailer integration", () => {
         subject: "Should abort before AUTH",
         text: "body",
         html: "<p>body</p>",
+        resolveHost: resolveLocalMockHost,
       }),
     ).rejects.toThrow(/STARTTLS/);
 
@@ -257,7 +266,7 @@ describe("Native SMTP mail client and mailer integration", () => {
       },
       {
         provider: "smtp",
-        host: "127.0.0.1",
+        host: "mock-smtp.example.test",
         port: srv.port,
         security: "none",
         username: "user",
@@ -266,6 +275,8 @@ describe("Native SMTP mail client and mailer integration", () => {
         fromAddress: "noreply@example.com",
         fromName: "Folio",
       },
+      fetch,
+      { resolveHost: resolveLocalMockHost },
     );
 
     expect(result.ok).toBe(false);
@@ -298,7 +309,7 @@ describe("Native SMTP mail client and mailer integration", () => {
         emailFrom: "noreply@example.com",
         emailFromName: "云端书房",
         emailReplyTo: "cf-route@example.com",
-        smtpHost: "127.0.0.1",
+        smtpHost: "mock-smtp.example.test",
         smtpPort: srv.port,
         smtpSecurity: "none",
         smtpUser: "ocid1.user.oc1..demo",
@@ -306,15 +317,19 @@ describe("Native SMTP mail client and mailer integration", () => {
 
       expect(view.emailProvider).toBe("smtp");
       expect(view.emailApiKeyConfigured).toBe(true);
-      expect(view.smtpHost).toBe("127.0.0.1");
+      expect(view.smtpHost).toBe("mock-smtp.example.test");
       expect(view.smtpPort).toBe(srv.port);
       expect(view.smtpUser).toBe("ocid1.user.oc1..demo");
 
       const newsletter = createNewsletterService(db);
-      const subRes = await newsletter.subscribe({
-        email: "subscriber@example.com",
-        honeypot: "",
-      });
+      const subRes = await newsletter.subscribe(
+        {
+          email: "subscriber@example.com",
+          honeypot: "",
+        },
+        fetch,
+        { resolveHost: resolveLocalMockHost },
+      );
       expect(subRes.status).toBe("pending");
       expect(srv.capture.rcptTo).toBe("<subscriber@example.com>");
       expect(srv.capture.dataRaw).toContain("Reply-To: <cf-route@example.com>");

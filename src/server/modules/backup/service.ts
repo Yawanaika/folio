@@ -13,6 +13,8 @@ import { openDatabase } from "@/server/db/open";
 import { siteSetting } from "@/server/db/schema";
 import { env } from "@/server/env";
 import { errors } from "@/server/http/errors";
+import { logError } from "@/server/http/logger";
+import { assertPublicHostSync } from "@/server/storage/public-ip";
 import {
   normalizeR2Prefix,
   r2HeadBucket,
@@ -312,6 +314,11 @@ export function createBackupService(db: AppDatabase) {
       const input = updateR2BackupSettingsInput.parse(rawInput);
       const prev = readStored();
 
+      const nextAccountId = input.accountId.trim();
+      if (nextAccountId && !/^[a-z0-9-]{1,64}$/i.test(nextAccountId)) {
+        throw errors.validation("R2 Account ID 仅支持字母、数字与短横线");
+      }
+
       const nextEndpoint = input.endpoint.trim();
       if (nextEndpoint) {
         let parsed: URL;
@@ -322,6 +329,13 @@ export function createBackupService(db: AppDatabase) {
         }
         if (parsed.protocol !== "https:") {
           throw errors.validation("R2 Endpoint 必须使用 https:// 协议");
+        }
+        try {
+          assertPublicHostSync(parsed.hostname, "R2 Endpoint");
+        } catch (err) {
+          throw errors.validation(
+            err instanceof Error ? err.message : "R2 Endpoint 不可为内网地址",
+          );
         }
       }
 
@@ -382,6 +396,7 @@ export function createBackupService(db: AppDatabase) {
         const list = await r2ListObjects(config, config.prefix, fetch, 1);
         return { ok: true, bucket: config.bucket, objectsCount: list.length };
       } catch (err) {
+        logError("R2 connection test failed", err);
         throw errors.upstream(
           err instanceof Error ? err.message : "连接 Cloudflare R2 失败",
         );
@@ -426,7 +441,8 @@ export function createBackupService(db: AppDatabase) {
         }
         return { ...result, sha256: snapshot.meta.sha256 };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = err instanceof Error ? err.message : "连接 Cloudflare R2 失败";
+        logError("R2 backup upload failed", err);
         if (!env.SITE_READ_ONLY) {
           const latest = readStored();
           if (latest) {

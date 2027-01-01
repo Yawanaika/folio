@@ -9,6 +9,11 @@ import { getAuthSecret, getPublicSiteUrl } from "@/server/env";
 import { errors } from "@/server/http/errors";
 import { logError } from "@/server/http/logger";
 import { createSettingsService } from "@/server/modules/settings/service";
+import { sendPinnedHttpRequest } from "@/server/storage/pinned-http";
+import {
+  assertPublicHostSync,
+  type PublicHostResolver,
+} from "@/server/storage/public-ip";
 import type {
   CommentNotificationConfigView,
   EmailProvider,
@@ -240,6 +245,13 @@ export function createCommentMailerStore(db: AppDatabase) {
         if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
           throw errors.validation("邮件发送 Endpoint 必须是 http(s):// 地址");
         }
+        try {
+          assertPublicHostSync(parsed.hostname, "邮件发送 Endpoint");
+        } catch (err) {
+          throw errors.validation(
+            err instanceof Error ? err.message : "邮件发送 Endpoint 不可为内网地址",
+          );
+        }
       }
 
       const nextSmtpHost =
@@ -254,6 +266,7 @@ export function createCommentMailerStore(db: AppDatabase) {
       if (nextSmtpHost) {
         try {
           validateSmtpHost(nextSmtpHost);
+          assertPublicHostSync(nextSmtpHost, "SMTP 主机");
         } catch (err) {
           throw errors.validation(
             err instanceof Error ? err.message : "SMTP 主机格式无效",
@@ -429,6 +442,7 @@ export async function sendEmailWithDiagnostic(
   },
   config: RuntimeMailConfig,
   fetcher: typeof fetch = fetch,
+  options?: { resolveHost?: PublicHostResolver },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (config.provider === "smtp") {
     try {
@@ -445,24 +459,25 @@ export async function sendEmailWithDiagnostic(
         subject: mail.subject,
         html: mail.html,
         text: mail.text,
+        resolveHost: options?.resolveHost,
       });
       return { ok: true };
     } catch (err) {
-      const msg =
-        err instanceof SmtpError
-          ? err.message
-          : err instanceof Error
-            ? `SMTP 发信异常：${err.message}`
-            : "SMTP 发信失败";
+      const msg = err instanceof SmtpError ? err.message : "SMTP 发信失败";
       return { ok: false, error: msg };
     }
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(new Error("Reply email request timed out")),
-    MAIL_TIMEOUT_MS,
-  );
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(config.endpoint);
+  } catch {
+    return { ok: false, error: "邮件发送接口 URL 无效" };
+  }
+  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+    return { ok: false, error: "邮件发送接口仅支持 HTTP(S) 协议" };
+  }
+
   try {
     const body =
       config.provider === "resend"
@@ -483,35 +498,37 @@ export async function sendEmailWithDiagnostic(
             ...(config.replyTo ? { replyTo: config.replyTo } : {}),
           };
 
-    const res = await fetcher(config.endpoint, {
+    const res = await sendPinnedHttpRequest({
+      url: parsedUrl,
       method: "POST",
       headers: {
         "content-type": "application/json; charset=utf-8",
         authorization: `Bearer ${config.apiKey}`,
       },
       body: JSON.stringify(body),
-      redirect: "error",
-      signal: controller.signal,
+      timeoutMs: MAIL_TIMEOUT_MS,
+      maxResponseBytes: 16 * 1024,
+      maxErrorBytes: 16 * 1024,
+      fetcher,
+      resolveHost: options?.resolveHost,
+      label: "邮件发送接口",
     });
     if (res.ok) {
-      await res.body?.cancel().catch(() => {});
       return { ok: true };
     }
-    const errBody = await res
-      .text()
-      .then((t) => t.slice(0, 240))
-      .catch(() => "");
+    logError("Mail provider returned non-2xx status", `HTTP ${res.status}`, {
+      provider: config.provider,
+      status: res.status,
+    });
     return {
       ok: false,
-      error: `邮件接口返回 HTTP ${res.status}${errBody ? `：${errBody}` : ""}`,
+      error: `邮件接口返回 HTTP ${res.status}`,
     };
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? `邮件接口请求失败：${err.message}` : "邮件接口请求失败",
+      error: err instanceof Error ? err.message : "邮件接口请求失败",
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -524,8 +541,9 @@ export async function dispatchReplyEmail(
   },
   config: RuntimeMailConfig,
   fetcher: typeof fetch = fetch,
+  options?: { resolveHost?: PublicHostResolver },
 ): Promise<boolean> {
-  const result = await sendEmailWithDiagnostic(mail, config, fetcher);
+  const result = await sendEmailWithDiagnostic(mail, config, fetcher, options);
   if (!result.ok) {
     logError("Failed to dispatch email", result.error, {
       provider: config.provider,

@@ -24,6 +24,7 @@ import {
 } from "@/server/modules/media/blur";
 import { extractPlainExcerpt } from "@/server/modules/settings/metadata";
 import { createSettingsService } from "@/server/modules/settings/service";
+import type { PublicHostResolver } from "@/server/storage/public-ip";
 import {
   broadcastNewsletterInput,
   sendTestNewsletterInput,
@@ -69,6 +70,7 @@ export function createNewsletterService(db: AppDatabase) {
     async subscribe(
       input: SubscribeNewsletterInput,
       fetcher: typeof fetch = fetch,
+      options?: { resolveHost?: PublicHostResolver },
     ): Promise<{ status: "pending" | "already_active"; message: string }> {
       // Silently absorb bots filling honeypot
       if (input.honeypot.trim().length > 0) {
@@ -163,6 +165,7 @@ export function createNewsletterService(db: AppDatabase) {
         { to: email, subject, html, text },
         mailConfig,
         fetcher,
+        options,
       );
       if (!ok) {
         throw errors.upstream("确认邮件发送失败，请稍后重试");

@@ -2,6 +2,11 @@ import "server-only";
 import crypto from "node:crypto";
 import net from "node:net";
 import tls from "node:tls";
+import {
+  assertPublicHostAndResolve,
+  type PublicHostResolver,
+  type ResolvedPublicHost,
+} from "@/server/storage/public-ip";
 
 export type SmtpSecurityMode = "starttls" | "tls" | "none";
 
@@ -21,6 +26,8 @@ export interface SmtpSendOptions {
   ehloDomain?: string;
   timeoutMs?: number;
   tlsRejectUnauthorized?: boolean;
+  /** @internal Test-only DNS/socket target hook; never exposed to user input. */
+  resolveHost?: PublicHostResolver;
 }
 
 export class SmtpError extends Error {
@@ -276,7 +283,11 @@ class SmtpSession {
 
       const match = /^(\d{3})([ -])?(.*)$/.exec(rawLine);
       if (!match) {
-        this.fail(new SmtpError(`无法解析 SMTP 响应：${rawLine.slice(0, 120)}`));
+        this.fail(
+          new SmtpError(
+            "目标服务器返回了非标准 SMTP 响应，请核对主机、端口与加密方式",
+          ),
+        );
         return;
       }
 
@@ -324,7 +335,7 @@ class SmtpSession {
     }
     await new Promise<void>((resolve, reject) => {
       this.socket.write(payload, "utf8", (err) => {
-        if (err) reject(new SmtpError(`SMTP 写入失败：${err.message}`));
+        if (err) reject(new SmtpError("SMTP 连接写入失败"));
         else resolve();
       });
     });
@@ -334,11 +345,7 @@ class SmtpSession {
     await this.writeRaw(`${line}\r\n`);
     const res = await this.readResponse();
     if (!expectedCodes.includes(res.code)) {
-      const detail = res.lines.join(" / ").slice(0, 200);
-      throw new SmtpError(
-        `SMTP ${label} 失败 (${res.code})${detail ? `：${detail}` : ""}`,
-        res.code,
-      );
+      throw new SmtpError(`SMTP ${label} 失败 (${res.code})`, res.code);
     }
     return res;
   }
@@ -362,10 +369,14 @@ class SmtpSession {
         sock.off("error", onHandshakeError);
         resolve(sock);
       };
-      const onHandshakeError = (err: Error) => {
+      const onHandshakeError = () => {
         sock.off("secureConnect", onSecureConnect);
         sock.destroy();
-        reject(new SmtpError(`STARTTLS 握手失败：${err.message}`));
+        reject(
+          new SmtpError(
+            "STARTTLS 握手失败，请确认服务器支持 TLS 1.2+ 且证书有效",
+          ),
+        );
       };
 
       sock.once("secureConnect", onSecureConnect);
@@ -385,8 +396,31 @@ class SmtpSession {
   }
 }
 
+function formatSmtpConnectError(err: Error): string {
+  const code =
+    "code" in err ? String((err as { code?: unknown }).code ?? "") : "";
+  if (code === "ECONNREFUSED") {
+    return "SMTP 服务器拒绝连接，请检查主机地址与端口";
+  }
+  if (code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT") {
+    return "连接 SMTP 服务器超时，请检查端口与防火墙设置";
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    return "无法解析 SMTP 服务器域名";
+  }
+  if (
+    code.startsWith("ERR_TLS_") ||
+    code.startsWith("CERT_") ||
+    code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" ||
+    code === "DEPTH_ZERO_SELF_SIGNED_CERT"
+  ) {
+    return "SMTP TLS 证书校验失败，请检查服务器域名与加密模式";
+  }
+  return "无法连接到 SMTP 服务器，请检查主机、端口与网络连通性";
+}
+
 function openSocket(
-  host: string,
+  pinned: ResolvedPublicHost,
   port: number,
   security: SmtpSecurityMode,
   rejectUnauthorized: boolean,
@@ -396,13 +430,17 @@ function openSocket(
     const isTls = security === "tls";
     const sock = isTls
       ? tls.connect({
-          host,
+          host: pinned.address,
           port,
-          servername: net.isIP(host) ? undefined : host,
+          servername: net.isIP(pinned.host) ? undefined : pinned.host,
           rejectUnauthorized,
           minVersion: "TLSv1.2",
         })
-      : net.connect({ host, port });
+      : net.connect({
+          host: pinned.address,
+          family: pinned.family,
+          port,
+        });
 
     onCreated?.(sock);
 
@@ -414,7 +452,7 @@ function openSocket(
     const onErr = (err: Error) => {
       sock.off(readyEvent, onReady);
       sock.destroy();
-      reject(new SmtpError(`无法连接到 SMTP 服务器 ${host}:${port}：${err.message}`));
+      reject(new SmtpError(formatSmtpConnectError(err)));
     };
 
     sock.once(readyEvent, onReady);
@@ -468,8 +506,22 @@ export async function sendSmtpMail(options: SmtpSendOptions): Promise<void> {
   };
 
   const run = async () => {
+    let pinned: ResolvedPublicHost;
+    try {
+      const resolveHost =
+        options.resolveHost ??
+        ((rawHost: string) =>
+          assertPublicHostAndResolve(rawHost, { label: "SMTP 主机" }));
+      pinned = await resolveHost(host);
+    } catch (err) {
+      throw new SmtpError(
+        err instanceof Error ? err.message : "SMTP 主机校验失败",
+      );
+    }
+    if (state.timedOut) return;
+
     const sock = await openSocket(
-      host,
+      pinned,
       port,
       options.security,
       rejectUnauthorized,
@@ -486,10 +538,7 @@ export async function sendSmtpMail(options: SmtpSendOptions): Promise<void> {
 
     const banner = await session.readResponse();
     if (banner.code !== 220) {
-      throw new SmtpError(
-        `SMTP 服务端拒绝连接 (${banner.code})：${banner.lines.join(" / ").slice(0, 180)}`,
-        banner.code,
-      );
+      throw new SmtpError(`SMTP 服务端拒绝连接 (${banner.code})`, banner.code);
     }
 
     let ehloRes = await session.command(`EHLO ${ehloDomain}`, [250], "EHLO");
@@ -502,7 +551,7 @@ export async function sendSmtpMail(options: SmtpSendOptions): Promise<void> {
         );
       }
       await session.command("STARTTLS", [220], "STARTTLS");
-      await session.upgradeToTls(host, rejectUnauthorized);
+      await session.upgradeToTls(pinned.host, rejectUnauthorized);
       ehloRes = await session.command(`EHLO ${ehloDomain}`, [250], "EHLO(TLS)");
       caps = parseEhloCapabilities(ehloRes.lines);
     }
@@ -550,7 +599,7 @@ export async function sendSmtpMail(options: SmtpSendOptions): Promise<void> {
     const dataRes = await session.readResponse();
     if (dataRes.code !== 250) {
       throw new SmtpError(
-        `SMTP 投递正文失败 (${dataRes.code})：${dataRes.lines.join(" / ").slice(0, 200)}`,
+        `SMTP 投递正文失败 (${dataRes.code})`,
         dataRes.code,
       );
     }
