@@ -5827,7 +5827,9 @@ html[data-reading-focus="true"] .site-footer {
   opacity: 0.28;
 }
 
-html[data-reading-focus="true"] .site-footer:hover {
+html[data-reading-focus="true"] .site-footer:hover,
+html[data-reading-focus="true"] .site-footer:focus-within,
+html[data-reading-focus="true"] .site-footer:has(.site-ambience.open) {
   opacity: 1;
 }
 

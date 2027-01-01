@@ -1,19 +1,14 @@
 import { z } from "zod";
+import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 
 const optionalLinkSchema = z
   .string()
   .trim()
   .max(2048)
-  .refine((v) => {
-    if (!v) return true;
-    if (v.startsWith("/")) return true;
-    try {
-      const parsed = new URL(v);
-      return parsed.protocol === "http:" || parsed.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }, "链接必须以 / 或 http(s):// 开头")
+  .refine(
+    (v) => !v || isSafeInternalOrHttpUrl(v),
+    "链接必须以 / 或 http(s):// 开头",
+  )
   .default("");
 
 export const nowEntrySchema = z.object({

@@ -427,6 +427,7 @@ export function BookmarksAdminClient({
 
   async function onSubmit(e: SubmitEvent) {
     e.preventDefault();
+    if (busy) return;
     setNotice(null);
     setBusy(true);
     fetchSeqRef.current += 1;

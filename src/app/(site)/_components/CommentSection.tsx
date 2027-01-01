@@ -245,6 +245,7 @@ export function CommentSection({
 
   async function onSubmit(e: SubmitEvent) {
     e.preventDefault();
+    if (submitting) return;
     setFeedback(null);
     if (!content.trim()) {
       setFeedback({ type: "error", text: "请先输入评论内容" });
@@ -254,6 +255,15 @@ export function CommentSection({
       setFeedback({ type: "error", text: "请填写昵称" });
       return;
     }
+
+    const resetTurnstile = () => {
+      if (!turnstileWidgetIdRef.current) return;
+      const win = window as unknown as {
+        turnstile?: { reset?: (id: string) => void };
+      };
+      win.turnstile?.reset?.(turnstileWidgetIdRef.current);
+      setTurnstileToken("");
+    };
 
     setSubmitting(true);
     try {
@@ -281,15 +291,6 @@ export function CommentSection({
         status?: "approved" | "pending" | "spam";
         error?: { message?: string };
       } | null;
-
-      const resetTurnstile = () => {
-        if (!turnstileWidgetIdRef.current) return;
-        const win = window as unknown as {
-          turnstile?: { reset?: (id: string) => void };
-        };
-        win.turnstile?.reset?.(turnstileWidgetIdRef.current);
-        setTurnstileToken("");
-      };
 
       if (!res.ok) {
         resetTurnstile();
@@ -335,6 +336,7 @@ export function CommentSection({
         await fetchComments();
       }
     } catch {
+      resetTurnstile();
       setFeedback({ type: "error", text: "网络异常，请稍后再试" });
     } finally {
       setSubmitting(false);

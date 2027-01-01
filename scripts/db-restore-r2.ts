@@ -9,9 +9,14 @@ import {
 import { resolveR2ConfigForRestore } from "../src/server/storage/r2-config";
 
 function parseArg(flag: string): string | undefined {
-  const idx = process.argv.indexOf(flag);
-  if (idx >= 0 && process.argv[idx + 1]) return process.argv[idx + 1];
-  return undefined;
+  const args = process.argv.slice(2);
+  const idx = args.indexOf(flag);
+  if (idx === -1) return undefined;
+  const val = args[idx + 1];
+  if (!val || val.startsWith("--")) {
+    throw new Error(`${flag} requires a value`);
+  }
+  return val;
 }
 
 async function main() {
@@ -43,9 +48,11 @@ async function main() {
     return;
   }
 
-  const targetKey = process.argv.includes("--latest")
+  const cliArgs = process.argv.slice(2);
+  const targetKey = cliArgs.includes("--latest")
     ? dbObjects[0]?.key
-    : parseArg("--key") || process.argv.find((a) => a.includes("folio-"));
+    : parseArg("--key") ||
+      cliArgs.find((a) => !a.startsWith("--") && a.includes("folio-"));
 
   if (!targetKey) {
     throw new Error("No backup object specified or found in R2.");
@@ -63,30 +70,57 @@ async function main() {
     .replace(/\.gz\.enc$/, "")
     .replace(/\.gz$/, "");
   const outputPath = path.join(backupDir, fileName);
-  fs.writeFileSync(outputPath, rawDb, { mode: 0o600 });
-
+  const tempPath = `${outputPath}.downloading-${process.pid}-${Date.now()}`;
   const sha256 = crypto.createHash("sha256").update(rawDb).digest("hex");
 
-  // Also try downloading companion meta file to verify SHA-256 against original DB hash.
+  fs.writeFileSync(tempPath, rawDb, { mode: 0o600 });
+
+  // Verify against companion .meta.json before atomically promoting tempPath -> outputPath.
+  // Only HTTP 404 is tolerated as missing metadata; 5xx, corrupt JSON, missing sha256, or mismatch fail closed.
   const metaKey = targetKey.replace(/\.db(?:\.gz(?:\.enc)?)?$/, ".db.meta.json");
+  let verifiedMetaBytes: Buffer | null = null;
   try {
     const metaBytes = await r2GetObject(config, metaKey);
-    const metaJson = JSON.parse(metaBytes.toString("utf8")) as {
-      sha256?: string;
-    };
-    if (metaJson.sha256 && metaJson.sha256 !== sha256) {
-      fs.rmSync(outputPath, { force: true });
+    let metaJson: { sha256?: unknown };
+    try {
+      metaJson = JSON.parse(metaBytes.toString("utf8")) as { sha256?: unknown };
+    } catch {
+      throw new Error(`Companion metadata ${metaKey} is not valid JSON.`);
+    }
+    if (typeof metaJson.sha256 !== "string" || !metaJson.sha256.trim()) {
+      throw new Error(
+        `Companion metadata ${metaKey} is missing a valid sha256 field.`,
+      );
+    }
+    if (metaJson.sha256 !== sha256) {
       throw new Error(
         `SHA-256 mismatch! expected=${metaJson.sha256}, actual=${sha256}`,
       );
     }
-    fs.writeFileSync(`${outputPath}.meta.json`, metaBytes, { mode: 0o600 });
+    verifiedMetaBytes = metaBytes;
     console.log("Verified SHA-256 against companion .meta.json.");
   } catch (err) {
-    if (err instanceof Error && err.message.includes("SHA-256 mismatch")) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("HTTP 404")) {
+      console.warn(
+        "Note: companion .meta.json not found (HTTP 404); downloaded raw .db only.",
+      );
+    } else {
+      fs.rmSync(tempPath, { force: true });
       throw err;
     }
-    console.warn("Note: companion .meta.json not found; downloaded raw .db only.");
+  }
+
+  try {
+    fs.renameSync(tempPath, outputPath);
+    if (verifiedMetaBytes) {
+      fs.writeFileSync(`${outputPath}.meta.json`, verifiedMetaBytes, {
+        mode: 0o600,
+      });
+    }
+  } catch (err) {
+    fs.rmSync(tempPath, { force: true });
+    throw err;
   }
 
   console.log(`Downloaded backup to: ${outputPath}`);

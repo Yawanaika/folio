@@ -363,6 +363,7 @@ function CommandPaletteDialog({
   }
 
   function onInputKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();

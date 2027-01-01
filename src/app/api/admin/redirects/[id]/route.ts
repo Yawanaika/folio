@@ -1,4 +1,4 @@
-import { requireAdmin } from "@/server/auth/guard";
+import { requireAdminSession } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
@@ -28,7 +28,7 @@ export async function PATCH(
     async () => {
       assertSameOrigin(request);
       assertWritable();
-      await requireAdmin();
+      await requireAdminSession();
       enforceRateLimit(request, rateLimits.adminWrite);
       const { id } = await context.params;
       const input = await parseJsonBody(request, updateRedirectInput);
@@ -46,7 +46,7 @@ export async function DELETE(
     async () => {
       assertSameOrigin(request);
       assertWritable();
-      await requireAdmin();
+      await requireAdminSession();
       enforceRateLimit(request, rateLimits.adminWrite);
       const { id } = await context.params;
       getRedirectsService().delete(parseId(id));

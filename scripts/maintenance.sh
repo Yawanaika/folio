@@ -65,14 +65,19 @@ BACKUP_ARGS=("--prune")
 echo "[folio-maintenance] starting backup (${BACKUP_ARGS[*]})..."
 DATABASE_PATH="$DATABASE_PATH" BACKUP_DIR="$BACKUP_DIR" pnpm db:backup "${BACKUP_ARGS[@]}"
 
-if [[ "${SITE_READ_ONLY:-0}" != "1" ]]; then
+IS_READ_ONLY=0
+case "${SITE_READ_ONLY:-0}" in
+  1|true|TRUE|True) IS_READ_ONLY=1 ;;
+esac
+
+if [[ "$IS_READ_ONLY" -eq 0 ]]; then
   echo "[folio-maintenance] reconciling counters and FTS5 index..."
   DATABASE_PATH="$DATABASE_PATH" pnpm db:reconcile
 else
-  echo "[folio-maintenance] SITE_READ_ONLY=1, skipping write-mode reconcile."
+  echo "[folio-maintenance] SITE_READ_ONLY=${SITE_READ_ONLY}, skipping write-mode reconcile."
 fi
 
-if [[ "${SKIP_FRIEND_FEED_SYNC:-0}" != "1" && "${SITE_READ_ONLY:-0}" != "1" ]]; then
+if [[ "${SKIP_FRIEND_FEED_SYNC:-0}" != "1" && "$IS_READ_ONLY" -eq 0 ]]; then
   echo "[folio-maintenance] syncing friend blogroll RSS feeds..."
   DATABASE_PATH="$DATABASE_PATH" pnpm friends:sync-feeds \
     || echo "[folio-maintenance] warning: friend feed sync encountered an error (non-fatal)." >&2

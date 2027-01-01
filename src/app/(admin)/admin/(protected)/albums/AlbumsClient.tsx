@@ -101,6 +101,7 @@ export function AlbumsClient({ initialAlbums }: { initialAlbums: AlbumDto[] }) {
 
   async function onCreate(e: SubmitEvent) {
     e.preventDefault();
+    if (busy) return;
     setNotice(null);
     setBusy(true);
     try {

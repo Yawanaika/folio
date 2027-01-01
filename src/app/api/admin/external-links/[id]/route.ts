@@ -1,5 +1,5 @@
 import { positiveIntParam } from "@/server/http/params";
-import { requireAdmin } from "@/server/auth/guard";
+import { requireAdminSession } from "@/server/auth/guard";
 import { parseJsonBody } from "@/server/http/body";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
@@ -20,7 +20,7 @@ export async function PATCH(
     async () => {
       assertSameOrigin(request);
       assertWritable();
-      await requireAdmin();
+      await requireAdminSession();
 
       const id = positiveIntParam.parse((await context.params).id);
       const input = await parseJsonBody(request, updateExternalLinkInput);
@@ -40,7 +40,7 @@ export async function DELETE(
     async () => {
       assertSameOrigin(request);
       assertWritable();
-      await requireAdmin();
+      await requireAdminSession();
 
       const id = positiveIntParam.parse((await context.params).id);
       getExternalLinksService().delete(id);

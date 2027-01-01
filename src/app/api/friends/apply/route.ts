@@ -22,9 +22,12 @@ export const dynamic = "force-dynamic";
 function notifyFriendAppliedAsync(created: FriendLinkDto): void {
   void (async () => {
     try {
-      const { getBotService } = await import("@/server/modules/bot");
+      const { assertSafeBotWebhookTarget, getBotService } = await import(
+        "@/server/modules/bot"
+      );
       const webhook = getBotService().getRuntimeWebhookConfig();
       if (!webhook) return;
+      await assertSafeBotWebhookTarget(webhook.url);
 
       const payload = {
         event: "friend.applied",

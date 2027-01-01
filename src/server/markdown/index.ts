@@ -8,6 +8,7 @@ import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 
 import { isVideoUrl, stripVideoHintHash } from "@/lib/media-type";
+import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 import { getDb } from "@/server/db/client";
 import {
   createSiteMediaRewriter,
@@ -136,14 +137,9 @@ function preprocessVideoTags(markdown: string): string {
           const rawSrc = srcMatch?.[1];
           if (!rawSrc) return match;
           const src = rawSrc.trim();
-          if (
-            !src.startsWith("/") &&
-            !src.startsWith("https://") &&
-            !src.startsWith("http://")
-          ) {
+          if (!isSafeInternalOrHttpUrl(src)) {
             return match;
           }
-          if (src.startsWith("//")) return match;
           const target = isVideoUrl(src) ? src : `${src}#video`;
           return `\n\n![](${target})\n\n`;
         },
@@ -153,11 +149,7 @@ function preprocessVideoTags(markdown: string): string {
 }
 
 function isSafeMediaHref(src: string): boolean {
-  return (
-    src.startsWith("/") ||
-    src.startsWith("https://") ||
-    src.startsWith("http://")
-  );
+  return isSafeInternalOrHttpUrl(src);
 }
 
 function buildVideoFigureNode(src: string, caption: string): HastNode {

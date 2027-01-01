@@ -1,11 +1,16 @@
 #!/bin/sh
 set -eu
 
-if [ "${RUN_MIGRATIONS:-1}" != "0" ] && [ "${SITE_READ_ONLY:-0}" != "1" ]; then
+is_read_only=0
+case "${SITE_READ_ONLY:-0}" in
+  1|true|TRUE|True) is_read_only=1 ;;
+esac
+
+if [ "${RUN_MIGRATIONS:-1}" != "0" ] && [ "$is_read_only" -eq 0 ]; then
   echo "[folio] running SQLite migrations..."
   pnpm db:migrate
-elif [ "${SITE_READ_ONLY:-0}" = "1" ]; then
-  echo "[folio] SITE_READ_ONLY=1, skipping SQLite migrations."
+elif [ "$is_read_only" -eq 1 ]; then
+  echo "[folio] SITE_READ_ONLY=${SITE_READ_ONLY}, skipping SQLite migrations."
 fi
 
 exec ./node_modules/.bin/next start

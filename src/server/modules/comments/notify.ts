@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "node:crypto";
 import { getPublicSiteUrl } from "@/server/env";
 import { logError } from "@/server/http/logger";
+import { assertSafeBotWebhookTarget } from "@/server/modules/bot/webhook-guard";
 import type { CommentWebhookPayload } from "./contracts";
 
 const DEFAULT_TIMEOUT_MS = 5_000;
@@ -18,6 +19,11 @@ export interface CommentWebhookDeps {
   fetcher?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   nowSeconds?: () => number;
+  lookupFn?: Parameters<typeof assertSafeBotWebhookTarget>[1] extends infer T
+    ? T extends { lookupFn?: infer F }
+      ? F
+      : never
+    : never;
 }
 
 export interface CommentWebhookDeliveryResult {
@@ -59,6 +65,20 @@ export async function deliverCommentWebhook(
   const retryDelays = config.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
   const maxAttempts = retryDelays.length + 1;
   const rawBody = JSON.stringify(payload);
+
+  try {
+    await assertSafeBotWebhookTarget(config.url, {
+      skipDns: Boolean(deps.fetcher && deps.fetcher !== fetch && !deps.lookupFn),
+      lookupFn: deps.lookupFn,
+    });
+  } catch (err) {
+    return {
+      delivered: false,
+      attempts: 0,
+      status: null,
+      error: err instanceof Error ? err.message : "Bot Webhook 地址被拦截",
+    };
+  }
 
   let lastStatus: number | null = null;
   let lastError = "";

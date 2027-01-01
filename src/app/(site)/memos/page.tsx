@@ -6,6 +6,7 @@ import {
   buildPageMetadata,
   loadSafePublicSettings,
 } from "@/server/modules/settings";
+import { ProseBlurEnhancer } from "../_components/ProseBlurEnhancer";
 import { MemosTimelineClient } from "./MemosTimelineClient";
 
 export const dynamic = "force-dynamic";
@@ -61,7 +62,8 @@ export default async function MemosPage({
   const renderedHtmlById = Object.fromEntries(renderedEntries);
 
   return (
-    <div className="sheet-enter">
+    <div id="memos-page-root" className="sheet-enter">
+      <ProseBlurEnhancer containerId="memos-page-root" />
       <header className="page-head">
         <div className="page-kicker" aria-hidden="true">
           <span className="page-kicker-num">02</span>

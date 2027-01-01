@@ -766,7 +766,7 @@ function MarginRainAmbience({
 
     const themeObserver = new MutationObserver(() => {
       isDark = document.documentElement.dataset.theme === "dark";
-      if (reducedMotion) {
+      if (reducedMotion && !readingFocus && !tabHidden) {
         drawFrame(false);
       }
     });
@@ -775,21 +775,28 @@ function MarginRainAmbience({
       attributeFilter: ["data-theme"],
     });
 
-    window.addEventListener("resize", resize, { passive: true });
+    const onResize = () => {
+      resize();
+      if (reducedMotion && !readingFocus && !tabHidden) {
+        drawFrame(false);
+      }
+    };
 
-    if (reducedMotion) {
-      drawFrame(false);
-      return () => {
-        themeObserver.disconnect();
-        window.removeEventListener("resize", resize);
-      };
-    }
+    window.addEventListener("resize", onResize, { passive: true });
 
     if (readingFocus || tabHidden) {
       ctx.clearRect(0, 0, width, height);
       return () => {
         themeObserver.disconnect();
-        window.removeEventListener("resize", resize);
+        window.removeEventListener("resize", onResize);
+      };
+    }
+
+    if (reducedMotion) {
+      drawFrame(false);
+      return () => {
+        themeObserver.disconnect();
+        window.removeEventListener("resize", onResize);
       };
     }
 
@@ -809,7 +816,7 @@ function MarginRainAmbience({
     return () => {
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
       themeObserver.disconnect();
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", onResize);
     };
   }, [reducedMotion, readingFocus, tabHidden]);
 

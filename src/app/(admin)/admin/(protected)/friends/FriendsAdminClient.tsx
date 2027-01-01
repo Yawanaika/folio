@@ -127,6 +127,7 @@ export function FriendsAdminClient({
 
   async function onCreate(e: SubmitEvent) {
     e.preventDefault();
+    if (busy) return;
     setNotice(null);
     setBusy(true);
     try {

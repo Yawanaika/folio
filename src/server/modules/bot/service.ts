@@ -15,6 +15,7 @@ import {
   type BotWebhookTestResult,
 } from "./contracts";
 import { decryptBotSecret, encryptBotSecret } from "./secrets";
+import { assertSafeBotWebhookTarget } from "./webhook-guard";
 
 export const BOT_SETTINGS_KEY = "private.bot.integration";
 
@@ -254,10 +255,30 @@ export function createBotService(db: AppDatabase) {
 
 export async function testBotWebhookConnection(
   config: BotWebhookRuntimeConfig,
-  deps: { fetcher?: typeof fetch; timeoutMs?: number } = {},
+  deps: {
+    fetcher?: typeof fetch;
+    timeoutMs?: number;
+    lookupFn?: Parameters<typeof assertSafeBotWebhookTarget>[1] extends infer T
+      ? T extends { lookupFn?: infer F }
+        ? F
+        : never
+      : never;
+  } = {},
 ): Promise<BotWebhookTestResult> {
   const fetcher = deps.fetcher ?? fetch;
   const timeoutMs = deps.timeoutMs ?? 5_000;
+  try {
+    await assertSafeBotWebhookTarget(config.url, {
+      skipDns: Boolean(deps.fetcher && deps.fetcher !== fetch && !deps.lookupFn),
+      lookupFn: deps.lookupFn,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      message: err instanceof Error ? err.message : "Bot Webhook 地址被拦截",
+    };
+  }
   const timestamp = Math.floor(Date.now() / 1000);
   const rawBody = JSON.stringify({
     event: "ping",

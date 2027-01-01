@@ -28,6 +28,16 @@ export async function POST(
 
       if (contentType.includes("multipart/form-data")) {
         enforceRateLimit(request, rateLimits.upload);
+        const contentLength = request.headers.get("content-length");
+        if (contentLength) {
+          const declared = Number(contentLength);
+          if (
+            Number.isFinite(declared) &&
+            declared > MAX_MEDIA_BYTES + 2 * 1024 * 1024
+          ) {
+            throw errors.payloadTooLarge("媒体文件大小不能超过 50MB");
+          }
+        }
         const form = await request.formData();
         const file = form.get("file");
         if (!(file instanceof File) || file.size <= 0) {

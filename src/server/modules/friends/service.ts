@@ -344,16 +344,14 @@ export function createFriendsService(db: AppDatabase) {
         .select({ id: friendLink.id, url: friendLink.url, status: friendLink.status })
         .from(friendLink)
         .all();
-      const dup = existingAll.find(
+      const matches = existingAll.filter(
         (row) => normalizeFriendKey(row.url) === incomingKey,
       );
-      if (dup) {
-        if (dup.status === "pending") {
-          throw errors.conflict("该站点已在待审核队列中，请耐心等待站长审核。");
-        }
-        if (dup.status === "approved") {
-          throw errors.conflict("该站点已收录在友链名录中，无需重复申请。");
-        }
+      if (matches.some((row) => row.status === "pending")) {
+        throw errors.conflict("该站点已在待审核队列中，请耐心等待站长审核。");
+      }
+      if (matches.some((row) => row.status === "approved")) {
+        throw errors.conflict("该站点已收录在友链名录中，无需重复申请。");
       }
 
       const now = new Date();

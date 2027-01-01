@@ -58,12 +58,15 @@ describe("Cloudflare R2 backup client", () => {
 
     const encPacked = packBackupPayload(raw, "my-strong-passphrase");
     expect(encPacked.encrypted).toBe(true);
-    expect(encPacked.payload.subarray(0, 4).toString("ascii")).toBe("FLB1");
+    expect(encPacked.payload.subarray(0, 4).toString("ascii")).toBe("FLB2");
     expect(
       unpackBackupPayload(encPacked.payload, "my-strong-passphrase").equals(raw),
     ).toBe(true);
     expect(() => unpackBackupPayload(encPacked.payload)).toThrow(/加密/);
     expect(() => unpackBackupPayload(encPacked.payload, "wrong-key")).toThrow();
+    expect(() =>
+      unpackBackupPayload(plainPacked.payload, "my-strong-passphrase"),
+    ).toThrow(/未加密/);
   });
 
   it("parses S3 ListObjectsV2 XML and prunes old snapshots while preserving at least 3 latest", async () => {

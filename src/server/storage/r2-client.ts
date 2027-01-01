@@ -33,11 +33,13 @@ export interface R2UploadResult {
   prunedCount: number;
 }
 
-const ENC_MAGIC = Buffer.from("FLB1", "ascii");
+const ENC_MAGIC_V1 = Buffer.from("FLB1", "ascii");
+const ENC_MAGIC_V2 = Buffer.from("FLB2", "ascii");
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_R2_XML_BYTES = 16 * 1024 * 1024;
 const MAX_R2_OBJECT_BYTES = 512 * 1024 * 1024;
 const MAX_R2_ERROR_BYTES = 16 * 1024;
+const MAX_UNCOMPRESSED_BACKUP_BYTES = 1024 * 1024 * 1024;
 
 export function normalizeR2Prefix(raw: string | undefined): string {
   const cleaned = (raw ?? "folio-backups/")
@@ -190,11 +192,15 @@ export function buildSignedR2Headers(params: {
   return result;
 }
 
-function deriveBackupAesKey(passphrase: string): Buffer {
+function deriveBackupAesKeyV1(passphrase: string): Buffer {
   return crypto
     .createHash("sha256")
     .update(`folio-r2-backup-aes256:${passphrase}`)
     .digest();
+}
+
+function deriveBackupAesKeyV2(passphrase: string, salt: Buffer): Buffer {
+  return crypto.scryptSync(passphrase, salt, 32, { N: 16384, r: 8, p: 1 });
 }
 
 export function packBackupPayload(
@@ -205,13 +211,14 @@ export function packBackupPayload(
   if (!encryptKey || !encryptKey.trim()) {
     return { payload: compressed, encrypted: false };
   }
-  const key = deriveBackupAesKey(encryptKey.trim());
+  const salt = crypto.randomBytes(16);
+  const key = deriveBackupAesKeyV2(encryptKey.trim(), salt);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const ciphertext = Buffer.concat([cipher.update(compressed), cipher.final()]);
   const tag = cipher.getAuthTag();
   return {
-    payload: Buffer.concat([ENC_MAGIC, iv, tag, ciphertext]),
+    payload: Buffer.concat([ENC_MAGIC_V2, salt, iv, tag, ciphertext]),
     encrypted: true,
   };
 }
@@ -220,32 +227,47 @@ export function unpackBackupPayload(
   payload: Buffer,
   encryptKey?: string,
 ): Buffer {
-  const isEncrypted =
-    payload.length > ENC_MAGIC.length + 28 &&
-    payload.subarray(0, ENC_MAGIC.length).equals(ENC_MAGIC);
+  const isV2 =
+    payload.length > ENC_MAGIC_V2.length + 16 + 28 &&
+    payload.subarray(0, ENC_MAGIC_V2.length).equals(ENC_MAGIC_V2);
+  const isV1 =
+    !isV2 &&
+    payload.length > ENC_MAGIC_V1.length + 28 &&
+    payload.subarray(0, ENC_MAGIC_V1.length).equals(ENC_MAGIC_V1);
 
-  if (isEncrypted) {
+  if (isV2 || isV1) {
     if (!encryptKey || !encryptKey.trim()) {
       throw new Error(
         "该备份文件已加密，请提供 R2_ENCRYPT_KEY 后再恢复",
       );
     }
-    const key = deriveBackupAesKey(encryptKey.trim());
-    const iv = payload.subarray(4, 16);
-    const tag = payload.subarray(16, 32);
-    const ciphertext = payload.subarray(32);
+    const cleanKey = encryptKey.trim();
+    const key = isV2
+      ? deriveBackupAesKeyV2(cleanKey, payload.subarray(4, 20))
+      : deriveBackupAesKeyV1(cleanKey);
+    const iv = isV2 ? payload.subarray(20, 32) : payload.subarray(4, 16);
+    const tag = isV2 ? payload.subarray(32, 48) : payload.subarray(16, 32);
+    const ciphertext = isV2 ? payload.subarray(48) : payload.subarray(32);
     const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
     decipher.setAuthTag(tag);
     const compressed = Buffer.concat([
       decipher.update(ciphertext),
       decipher.final(),
     ]);
-    return zlib.gunzipSync(compressed);
+    return zlib.gunzipSync(compressed, {
+      maxOutputLength: MAX_UNCOMPRESSED_BACKUP_BYTES,
+    });
+  }
+
+  if (encryptKey && encryptKey.trim()) {
+    throw new Error("已配置加密口令，但备份文件未加密，已拒绝明文降级恢复");
   }
 
   // Raw gzip magic 1f 8b
   if (payload.length >= 2 && payload[0] === 0x1f && payload[1] === 0x8b) {
-    return zlib.gunzipSync(payload);
+    return zlib.gunzipSync(payload, {
+      maxOutputLength: MAX_UNCOMPRESSED_BACKUP_BYTES,
+    });
   }
 
   return payload;

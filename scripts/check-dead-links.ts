@@ -1,12 +1,14 @@
+import fs from "node:fs";
+import path from "node:path";
 import { openDatabase } from "../src/server/db/open";
 import {
   extractExternalUrlsFromMarkdown,
   probeExternalLink,
 } from "../src/server/storage/link-probe";
 
-const dbPath = process.env.DATABASE_PATH || "./data/folio.db";
-const isReadOnly =
-  process.env.SITE_READ_ONLY === "1" || process.env.SITE_READ_ONLY === "true";
+const dbPath = path.resolve(process.env.DATABASE_PATH || "./data/folio.db");
+const rawReadOnly = (process.env.SITE_READ_ONLY ?? "").trim().toLowerCase();
+const isReadOnly = rawReadOnly === "1" || rawReadOnly === "true";
 
 function parseCliScope(argv: string[]): "all" | "bookmarks" | "posts" {
   for (let i = 0; i < argv.length; i += 1) {
@@ -23,8 +25,14 @@ function parseCliScope(argv: string[]): "all" | "bookmarks" | "posts" {
 }
 
 async function main() {
+  if (!fs.existsSync(dbPath)) {
+    throw new Error(`Database not found: ${dbPath}`);
+  }
   const scope = parseCliScope(process.argv.slice(2));
-  const sqlite = openDatabase(dbPath);
+  const sqlite = openDatabase(dbPath, {
+    readonly: isReadOnly,
+    fileMustExist: true,
+  });
   try {
     const sources = new Map<
       string,

@@ -4,8 +4,14 @@ import path from "node:path";
 import { openDatabase } from "../src/server/db/open";
 
 function flagValue(name: string): string | undefined {
-  const index = process.argv.indexOf(name);
-  return index === -1 ? undefined : process.argv[index + 1];
+  const args = process.argv.slice(2);
+  const index = args.indexOf(name);
+  if (index === -1) return undefined;
+  const val = args[index + 1];
+  if (!val || val.startsWith("--")) {
+    throw new Error(`${name} requires a file path argument`);
+  }
+  return val;
 }
 
 function sha256File(file: string): string {
@@ -115,15 +121,15 @@ function main() {
     throw error;
   }
 
-  for (const extension of ["", "-wal", "-shm"]) {
-    const current = `${targetPath}${extension}`;
-    if (!fs.existsSync(current)) continue;
-    const next = `${targetPath}.pre-restore-${suffix}${extension}`;
-    fs.renameSync(current, next);
-    moved.push({ from: current, to: next });
-  }
-
   try {
+    for (const extension of ["", "-wal", "-shm"]) {
+      const current = `${targetPath}${extension}`;
+      if (!fs.existsSync(current)) continue;
+      const next = `${targetPath}.pre-restore-${suffix}${extension}`;
+      fs.renameSync(current, next);
+      moved.push({ from: current, to: next });
+    }
+
     fs.renameSync(stagedPath, targetPath);
     for (const ext of ["-wal", "-shm"]) {
       fs.rmSync(`${stagedPath}${ext}`, { force: true });
@@ -134,7 +140,7 @@ function main() {
       fs.rmSync(`${targetPath}${ext}`, { force: true });
       fs.rmSync(`${stagedPath}${ext}`, { force: true });
     }
-    for (const entry of moved) {
+    for (const entry of [...moved].reverse()) {
       if (fs.existsSync(entry.to)) {
         fs.renameSync(entry.to, entry.from);
       }

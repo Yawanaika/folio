@@ -79,6 +79,7 @@ export function reconcileDatabase(
           INNER JOIN "post" ON "post"."id" = "post_tag"."post_id"
           WHERE "post_tag"."tag_id" = "tag"."id"
             AND "post"."status" = 'published'
+            AND "post"."visibility" = 'public'
             AND "post"."kind" IN ('post', 'note')
         )
         WHERE "post_count" != (
@@ -87,6 +88,7 @@ export function reconcileDatabase(
           INNER JOIN "post" ON "post"."id" = "post_tag"."post_id"
           WHERE "post_tag"."tag_id" = "tag"."id"
             AND "post"."status" = 'published'
+            AND "post"."visibility" = 'public'
             AND "post"."kind" IN ('post', 'note')
         )
         `,
@@ -161,6 +163,15 @@ export function reconcileDatabase(
           WHERE "comment"."target_type" = 'memo'
             AND "comment"."target_id" = "memo"."id"
             AND "comment"."status" = 'approved'
+            AND (
+              "comment"."parent_id" IS NULL
+              OR EXISTS (
+                SELECT 1
+                FROM "comment" AS p
+                WHERE p."id" = "comment"."parent_id"
+                  AND p."status" = 'approved'
+              )
+            )
         )
         WHERE "comment_count" != (
           SELECT count(*)
@@ -168,6 +179,15 @@ export function reconcileDatabase(
           WHERE "comment"."target_type" = 'memo'
             AND "comment"."target_id" = "memo"."id"
             AND "comment"."status" = 'approved'
+            AND (
+              "comment"."parent_id" IS NULL
+              OR EXISTS (
+                SELECT 1
+                FROM "comment" AS p
+                WHERE p."id" = "comment"."parent_id"
+                  AND p."status" = 'approved'
+              )
+            )
         )
         `,
       )

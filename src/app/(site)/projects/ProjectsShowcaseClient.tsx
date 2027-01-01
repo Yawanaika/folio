@@ -7,6 +7,7 @@ import {
   type ProjectStatus,
 } from "@/lib/projects-meta";
 import type { ProjectDto } from "@/server/modules/projects/contracts";
+import { ProtectedImage } from "../_components/ProtectedImage";
 
 function statusClassName(status: ProjectStatus): string {
   return `project-status is-${status}`;
@@ -109,8 +110,7 @@ export function ProjectsShowcaseClient({ items }: { items: ProjectDto[] }) {
               <article key={item.id} className="project-featured-card">
                 <div className="project-featured-media">
                   {item.cover ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
+                    <ProtectedImage
                       src={item.cover}
                       alt={item.title}
                       className="project-cover-img"
@@ -183,8 +183,7 @@ export function ProjectsShowcaseClient({ items }: { items: ProjectDto[] }) {
               <article key={item.id} className="project-card">
                 {item.cover ? (
                   <div className="project-card-cover">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                    <ProtectedImage
                       src={item.cover}
                       alt={item.title}
                       className="project-cover-img"

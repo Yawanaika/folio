@@ -132,15 +132,29 @@ function buildHighlightedSnippet(
     excerpt = `${prefix}${source.slice(start, end)}${suffix}`;
   }
 
-  const escapedExcerpt = escapeHtml(excerpt);
-  if (terms.length === 0) return escapedExcerpt;
+  if (terms.length === 0) return escapeHtml(excerpt);
 
-  const escapedPattern = terms
+  const pattern = [...terms]
     .sort((a, b) => b.length - a.length)
-    .map((t) => escapeRegExp(escapeHtml(t)))
+    .map((t) => escapeRegExp(t))
     .join("|");
-  const highlightRegex = new RegExp(`(${escapedPattern})`, "gi");
-  return escapedExcerpt.replace(highlightRegex, "<mark>$1</mark>");
+  const highlightRegex = new RegExp(pattern, "gi");
+  let highlighted = "";
+  let lastIndex = 0;
+  for (const match of excerpt.matchAll(highlightRegex)) {
+    const idx = match.index ?? 0;
+    const text = match[0];
+    if (!text) continue;
+    if (idx > lastIndex) {
+      highlighted += escapeHtml(excerpt.slice(lastIndex, idx));
+    }
+    highlighted += `<mark>${escapeHtml(text)}</mark>`;
+    lastIndex = idx + text.length;
+  }
+  if (lastIndex < excerpt.length) {
+    highlighted += escapeHtml(excerpt.slice(lastIndex));
+  }
+  return highlighted;
 }
 
 function sanitizeSearchText(raw: string): string {

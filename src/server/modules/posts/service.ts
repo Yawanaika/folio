@@ -344,6 +344,7 @@ export function createPostsService(db: AppDatabase) {
           and(
             eq(postTag.tagId, tagId),
             eq(post.status, "published"),
+            eq(post.visibility, "public"),
             inArray(post.kind, ["post", "note"]),
           ),
         )

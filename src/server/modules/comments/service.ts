@@ -1,6 +1,17 @@
 import "server-only";
 import crypto from "node:crypto";
-import { and, asc, count, desc, eq, gt, inArray, isNull, ne } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  ne,
+  sql,
+} from "drizzle-orm";
 import {
   hasContentAccess,
   type ContentAccessContext,
@@ -251,6 +262,28 @@ export function createCommentsService(db: AppDatabase) {
       };
     }
     return { exists: false, visibility: "public", accessPasswordHash: "" };
+  }
+
+  function syncMemoCommentCount(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+    memoId: number,
+  ): void {
+    const totalRow = tx
+      .select({ total: count() })
+      .from(comment)
+      .where(
+        and(
+          eq(comment.targetType, "memo"),
+          eq(comment.targetId, memoId),
+          eq(comment.status, "approved"),
+          sql`(${comment.parentId} IS NULL OR EXISTS (SELECT 1 FROM "comment" AS p WHERE p."id" = ${comment.parentId} AND p."status" = 'approved'))`,
+        ),
+      )
+      .get();
+    tx.update(memo)
+      .set({ commentCount: totalRow?.total ?? 0 })
+      .where(eq(memo.id, memoId))
+      .run();
   }
 
   return {
@@ -649,21 +682,7 @@ export function createCommentsService(db: AppDatabase) {
           if (!row) throw errors.internal("提交评论失败");
 
           if (input.targetType === "memo" && status === "approved") {
-            const totalRow = tx
-              .select({ total: count() })
-              .from(comment)
-              .where(
-                and(
-                  eq(comment.targetType, "memo"),
-                  eq(comment.targetId, normalizedTargetId),
-                  eq(comment.status, "approved"),
-                ),
-              )
-              .get();
-            tx.update(memo)
-              .set({ commentCount: totalRow?.total ?? 0 })
-              .where(eq(memo.id, normalizedTargetId))
-              .run();
+            syncMemoCommentCount(tx, normalizedTargetId);
           }
 
           return row;
@@ -1145,21 +1164,7 @@ export function createCommentsService(db: AppDatabase) {
             .run();
 
           if (existing.targetType === "memo") {
-            const totalRow = tx
-              .select({ total: count() })
-              .from(comment)
-              .where(
-                and(
-                  eq(comment.targetType, "memo"),
-                  eq(comment.targetId, existing.targetId),
-                  eq(comment.status, "approved"),
-                ),
-              )
-              .get();
-            tx.update(memo)
-              .set({ commentCount: totalRow?.total ?? 0 })
-              .where(eq(memo.id, existing.targetId))
-              .run();
+            syncMemoCommentCount(tx, existing.targetId);
           }
         },
         { behavior: "immediate" },
@@ -1232,21 +1237,7 @@ export function createCommentsService(db: AppDatabase) {
           if (!row) throw errors.internal("回复失败");
 
           if (parentRow.targetType === "memo") {
-            const totalRow = tx
-              .select({ total: count() })
-              .from(comment)
-              .where(
-                and(
-                  eq(comment.targetType, "memo"),
-                  eq(comment.targetId, parentRow.targetId),
-                  eq(comment.status, "approved"),
-                ),
-              )
-              .get();
-            tx.update(memo)
-              .set({ commentCount: totalRow?.total ?? 0 })
-              .where(eq(memo.id, parentRow.targetId))
-              .run();
+            syncMemoCommentCount(tx, parentRow.targetId);
           }
           return row;
         },
@@ -1286,21 +1277,7 @@ export function createCommentsService(db: AppDatabase) {
           tx.delete(comment).where(eq(comment.id, id)).run();
 
           if (existing.targetType === "memo") {
-            const totalRow = tx
-              .select({ total: count() })
-              .from(comment)
-              .where(
-                and(
-                  eq(comment.targetType, "memo"),
-                  eq(comment.targetId, existing.targetId),
-                  eq(comment.status, "approved"),
-                ),
-              )
-              .get();
-            tx.update(memo)
-              .set({ commentCount: totalRow?.total ?? 0 })
-              .where(eq(memo.id, existing.targetId))
-              .run();
+            syncMemoCommentCount(tx, existing.targetId);
           }
         },
         { behavior: "immediate" },
@@ -1330,21 +1307,7 @@ export function createCommentsService(db: AppDatabase) {
               .where(eq(comment.status, "spam"))
               .run();
             for (const row of affectedMemos) {
-              const totalRow = tx
-                .select({ total: count() })
-                .from(comment)
-                .where(
-                  and(
-                    eq(comment.targetType, "memo"),
-                    eq(comment.targetId, row.targetId),
-                    eq(comment.status, "approved"),
-                  ),
-                )
-                .get();
-              tx.update(memo)
-                .set({ commentCount: totalRow?.total ?? 0 })
-                .where(eq(memo.id, row.targetId))
-                .run();
+              syncMemoCommentCount(tx, row.targetId);
             }
             return { action: input.action, affected: deleted.changes };
           }
@@ -1398,21 +1361,7 @@ export function createCommentsService(db: AppDatabase) {
           }
 
           for (const memoId of memoIds) {
-            const totalRow = tx
-              .select({ total: count() })
-              .from(comment)
-              .where(
-                and(
-                  eq(comment.targetType, "memo"),
-                  eq(comment.targetId, memoId),
-                  eq(comment.status, "approved"),
-                ),
-              )
-              .get();
-            tx.update(memo)
-              .set({ commentCount: totalRow?.total ?? 0 })
-              .where(eq(memo.id, memoId))
-              .run();
+            syncMemoCommentCount(tx, memoId);
           }
 
           return { action: input.action, affected: targets.length };

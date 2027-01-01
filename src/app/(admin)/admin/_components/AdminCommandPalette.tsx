@@ -187,6 +187,7 @@ function AdminCommandPaletteBody({
   }
 
   function onInputKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (entries.length > 0) {

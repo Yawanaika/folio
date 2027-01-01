@@ -22,6 +22,17 @@ export async function POST(request: Request) {
         throw errors.badRequest("请使用 multipart/form-data 上传媒体文件");
       }
 
+      const contentLength = request.headers.get("content-length");
+      if (contentLength) {
+        const declared = Number(contentLength);
+        if (
+          Number.isFinite(declared) &&
+          declared > MAX_MEDIA_BYTES + 2 * 1024 * 1024
+        ) {
+          throw errors.payloadTooLarge("媒体文件大小不能超过 50MB");
+        }
+      }
+
       let form: FormData;
       try {
         form = await request.formData();

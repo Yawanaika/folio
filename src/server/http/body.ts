@@ -17,14 +17,40 @@ export async function parseJsonBody<T extends z.ZodType>(
   }
 
   let rawText: string;
-  try {
-    rawText = await request.text();
-  } catch {
-    throw errors.badRequest("无法读取请求体");
-  }
-
-  if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
-    throw errors.payloadTooLarge();
+  if (request.body) {
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw errors.payloadTooLarge();
+        }
+        chunks.push(value);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AppError") {
+        throw err;
+      }
+      throw errors.badRequest("无法读取请求体");
+    } finally {
+      reader.releaseLock();
+    }
+    rawText = Buffer.concat(chunks, totalBytes).toString("utf8");
+  } else {
+    try {
+      rawText = await request.text();
+    } catch {
+      throw errors.badRequest("无法读取请求体");
+    }
+    if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
+      throw errors.payloadTooLarge();
+    }
   }
 
   let parsed: unknown;

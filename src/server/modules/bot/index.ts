@@ -8,3 +8,4 @@ export function getBotService() {
 
 export * from "./contracts";
 export { createBotService, testBotWebhookConnection } from "./service";
+export { assertSafeBotWebhookTarget } from "./webhook-guard";

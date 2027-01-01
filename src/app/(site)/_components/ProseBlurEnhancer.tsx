@@ -56,23 +56,20 @@ export function useProseBlurEnhancer(containerId: string) {
 
   useEffect(() => {
     const root = document.getElementById(containerId);
-    const proseEl = root?.querySelector<HTMLElement>(".prose") ?? root;
-    if (!proseEl) return;
-
-    const blurredImgs = proseEl.querySelectorAll<HTMLImageElement>(
-      'img[data-folio-blur="1"]',
-    );
-    if (blurredImgs.length === 0) return;
-
-    // Eagerly check auth status once when a prose page actually contains blurred images
-    void ensureLoaded();
+    if (!root) return;
 
     const cleanups: Array<() => void> = [];
+    let authChecked = false;
 
-    blurredImgs.forEach((img) => {
+    const enhanceImg = (img: HTMLImageElement) => {
       if (img.dataset.folioBlurEnhanced === "1") return;
       const mediaId = Number(img.dataset.folioBlurId);
       if (!Number.isInteger(mediaId) || mediaId <= 0) return;
+
+      if (!authChecked) {
+        authChecked = true;
+        void ensureLoaded();
+      }
 
       img.dataset.folioBlurEnhanced = "1";
       img.dataset.folioRevealed = "0";
@@ -259,9 +256,29 @@ export function useProseBlurEnhancer(containerId: string) {
           frame.remove();
         }
       });
+    };
+
+    const scanAndEnhance = () => {
+      const imgs = root.querySelectorAll<HTMLImageElement>(
+        'img[data-folio-blur="1"]:not([data-folio-blur-enhanced="1"])',
+      );
+      imgs.forEach(enhanceImg);
+    };
+
+    scanAndEnhance();
+
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if (m.addedNodes.length > 0) {
+          scanAndEnhance();
+          return;
+        }
+      }
     });
+    observer.observe(root, { childList: true, subtree: true });
 
     return () => {
+      observer.disconnect();
       for (const fn of cleanups) {
         fn();
       }

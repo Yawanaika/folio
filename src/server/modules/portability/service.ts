@@ -1,5 +1,6 @@
 import "server-only";
 import { asc, desc, eq } from "drizzle-orm";
+import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 import { invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import { isSqliteUniqueError } from "@/server/db/errors";
@@ -357,10 +358,16 @@ export function createPortabilityService(db: AppDatabase) {
                 .get()
             : undefined;
 
+          const rawCover = (meta.cover ?? "").trim();
+          if (rawCover && !isSafeInternalOrHttpUrl(rawCover)) {
+            throw errors.validation("文章封面地址必须以 / 或 http(s):// 开头");
+          }
+
           // Never leak previously password-protected posts as public on import
           const requestedVisibility = meta.visibility ?? "public";
           const canKeepPassword =
             requestedVisibility === "password" &&
+            input.conflictStrategy === "overwrite" &&
             Boolean(existing?.accessPasswordHash);
           const safeVisibility =
             requestedVisibility === "password" && !canKeepPassword
@@ -396,7 +403,7 @@ export function createPortabilityService(db: AppDatabase) {
                 title,
                 summary: meta.summary ?? "",
                 content: body,
-                cover: meta.cover ?? "",
+                cover: rawCover,
                 categoryId: categoryId ?? null,
                 seriesId: seriesId ?? null,
                 seriesOrder: meta.seriesOrder ?? 0,
@@ -420,7 +427,7 @@ export function createPortabilityService(db: AppDatabase) {
             slug: existing ? "" : requestedSlug,
             summary: meta.summary ?? "",
             content: body,
-            cover: meta.cover ?? "",
+            cover: rawCover,
             categoryId: categoryId ?? null,
             seriesId: seriesId ?? null,
             seriesOrder: meta.seriesOrder ?? 0,

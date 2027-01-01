@@ -300,6 +300,7 @@ export function PostEditorClient({
   }
 
   function onTextareaKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (!wikiSuggest) return;
     if (e.key === "Escape") {
       e.preventDefault();

@@ -184,11 +184,17 @@ export function createNewsletterService(db: AppDatabase) {
       const row = db
         .select()
         .from(newsletterSubscriber)
-        .where(eq(newsletterSubscriber.confirmTokenHash, hashed))
+        .where(
+          and(
+            eq(newsletterSubscriber.confirmTokenHash, hashed),
+            eq(newsletterSubscriber.status, "pending"),
+          ),
+        )
         .get();
       if (!row) return { ok: false };
       const now = new Date();
-      db.update(newsletterSubscriber)
+      const updated = db
+        .update(newsletterSubscriber)
         .set({
           status: "active",
           confirmTokenHash: "",
@@ -196,8 +202,14 @@ export function createNewsletterService(db: AppDatabase) {
           unsubscribedAt: null,
           updatedAt: now,
         })
-        .where(eq(newsletterSubscriber.id, row.id))
+        .where(
+          and(
+            eq(newsletterSubscriber.id, row.id),
+            eq(newsletterSubscriber.status, "pending"),
+          ),
+        )
         .run();
+      if (updated.changes === 0) return { ok: false };
       invalidateDbCache(db, ["newsletter"]);
       return { ok: true, email: row.email };
     },
@@ -215,6 +227,7 @@ export function createNewsletterService(db: AppDatabase) {
       db.update(newsletterSubscriber)
         .set({
           status: "unsubscribed",
+          confirmTokenHash: "",
           unsubscribedAt: now,
           updatedAt: now,
         })
