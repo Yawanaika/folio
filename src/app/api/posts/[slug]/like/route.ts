@@ -1,3 +1,4 @@
+import { getRequestContentAccessContext } from "@/server/auth/content-unlock";
 import { handle } from "@/server/http/handler";
 import { buildVisitorKey } from "@/server/http/ip";
 import { assertSameOrigin } from "@/server/http/origin";
@@ -15,7 +16,18 @@ export async function GET(
     async () => {
       const { slug } = await context.params;
       const visitorKey = buildVisitorKey(request);
-      return getReactionsService().getPostLikeStatus(slug, visitorKey);
+      const accessCtx = await getRequestContentAccessContext(request);
+      const status = getReactionsService().getPostLikeStatus(
+        slug,
+        visitorKey,
+        accessCtx,
+      );
+      return Response.json(status, {
+        headers: {
+          "Cache-Control": "private, no-store",
+          Vary: "Cookie",
+        },
+      });
     },
     { request },
   );
@@ -33,7 +45,8 @@ export async function POST(
 
       const { slug } = await context.params;
       const visitorKey = buildVisitorKey(request);
-      return getReactionsService().likePost(slug, visitorKey);
+      const accessCtx = await getRequestContentAccessContext(request);
+      return getReactionsService().likePost(slug, visitorKey, accessCtx);
     },
     { request },
   );
@@ -51,7 +64,8 @@ export async function DELETE(
 
       const { slug } = await context.params;
       const visitorKey = buildVisitorKey(request);
-      return getReactionsService().unlikePost(slug, visitorKey);
+      const accessCtx = await getRequestContentAccessContext(request);
+      return getReactionsService().unlikePost(slug, visitorKey, accessCtx);
     },
     { request },
   );

@@ -57,10 +57,10 @@ if command -v flock >/dev/null 2>&1; then
   flock -n 9 || { echo "[folio-maintenance] another maintenance run is active, skipping."; exit 0; }
 fi
 
+# `pnpm db:backup` automatically resolves R2 sync from Admin UI (`private.backup.r2`,
+# decrypted via AUTH_SECRET) or env (`R2_BACKUP_ENABLED=1` + R2_* variables), while
+# respecting explicit disable switches (`enabled: false` / `R2_BACKUP_ENABLED=0`).
 BACKUP_ARGS=("--prune")
-if [[ -n "${R2_BUCKET:-}" && -n "${R2_ACCESS_KEY_ID:-}" && -n "${R2_SECRET_ACCESS_KEY:-}" ]]; then
-  BACKUP_ARGS+=("--r2")
-fi
 
 echo "[folio-maintenance] starting backup (${BACKUP_ARGS[*]})..."
 DATABASE_PATH="$DATABASE_PATH" BACKUP_DIR="$BACKUP_DIR" pnpm db:backup "${BACKUP_ARGS[@]}"

@@ -32,7 +32,7 @@ function registerGracefulShutdown(): void {
   if (globalForDb.__folioShutdownHookRegistered) return;
   globalForDb.__folioShutdownHookRegistered = true;
 
-  const closeCleanly = (signal: NodeJS.Signals) => {
+  const closeCleanly = () => {
     const conn = globalForDb.__folioSqlite ?? sqliteInstance;
     if (conn && conn.open) {
       try {
@@ -46,13 +46,11 @@ function registerGracefulShutdown(): void {
         // Ignore double-close errors.
       }
     }
-    // Re-signal so the process exits cleanly with the expected status.
-    process.off(signal, closeCleanly);
-    process.kill(process.pid, signal);
   };
 
-  process.once("SIGTERM", closeCleanly);
-  process.once("SIGINT", closeCleanly);
+  // Let Next.js handle SIGTERM/SIGINT and drain in-flight HTTP requests first;
+  // checkpoint and close SQLite synchronously only when Node is exiting.
+  process.once("exit", closeCleanly);
 }
 
 function open(): Database.Database {

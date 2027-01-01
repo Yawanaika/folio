@@ -1,8 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type Database from "better-sqlite3";
 import { hashPassword } from "../src/server/auth/password";
 import { runMigrations } from "../src/server/db/migrate";
 import { openDatabase } from "../src/server/db/open";
+
+export function upsertAdminUser(
+  db: Database.Database,
+  params: {
+    username: string;
+    passwordHash: string;
+    displayName: string;
+    now?: number;
+  },
+): "updated" | "created" {
+  const now = params.now ?? Date.now();
+  const existing = db
+    .prepare('SELECT "id" FROM "user" WHERE "username" = ?')
+    .get(params.username) as { id: number } | undefined;
+
+  if (existing) {
+    db.prepare(
+      'UPDATE "user" SET "password_hash" = ?, "display_name" = ?, "is_admin" = 1, "token_version" = "token_version" + 1, "failed_login_count" = 0, "locked_until" = NULL, "updated_at" = ? WHERE "id" = ?',
+    ).run(params.passwordHash, params.displayName, now, existing.id);
+    return "updated";
+  }
+
+  db.prepare(
+    'INSERT INTO "user" ("username", "password_hash", "display_name", "avatar", "is_admin", "created_at", "updated_at") VALUES (?, ?, ?, ?, 1, ?, ?)',
+  ).run(params.username, params.passwordHash, params.displayName, "", now, now);
+  return "created";
+}
 
 function readAdminFallbackFromEnvLocal(): Record<string, string> {
   const envPath = path.resolve(".env.local");
@@ -60,20 +89,16 @@ async function main() {
   const db = openDatabase(dbPath);
   try {
     runMigrations(db);
-    const now = Date.now();
-    const existing = db
-      .prepare('SELECT "id" FROM "user" WHERE "username" = ?')
-      .get(username) as { id: number } | undefined;
-
-    if (existing) {
-      db.prepare(
-        'UPDATE "user" SET "password_hash" = ?, "display_name" = ?, "is_admin" = 1, "updated_at" = ? WHERE "id" = ?',
-      ).run(passwordHash, displayName, now, existing.id);
-      console.log(`Updated admin password for "${username}" in ${dbPath}`);
+    const action = upsertAdminUser(db, {
+      username,
+      passwordHash,
+      displayName,
+    });
+    if (action === "updated") {
+      console.log(
+        `Updated admin password (revoked active sessions & cleared lockout) for "${username}" in ${dbPath}`,
+      );
     } else {
-      db.prepare(
-        'INSERT INTO "user" ("username", "password_hash", "display_name", "avatar", "is_admin", "created_at", "updated_at") VALUES (?, ?, ?, ?, 1, ?, ?)',
-      ).run(username, passwordHash, displayName, "", now, now);
       console.log(`Created admin user "${username}" in ${dbPath}`);
     }
   } finally {
@@ -81,7 +106,13 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+const isDirectEntry =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

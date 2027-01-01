@@ -12,7 +12,10 @@ import {
   verifyOAuthStateToken,
   verifyOAuthToken,
 } from "@/server/auth/session";
-import { acknowledgeDbWrite } from "@/server/cache/runtime-cache";
+import {
+  acknowledgeDbWrite,
+  invalidateDbCache,
+} from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
 import {
   githubUser,
@@ -354,6 +357,11 @@ export function createOAuthService(
         .where(eq(oauthAccount.id, account.id))
         .returning()
         .get();
+      if (account.provider === "steam") {
+        invalidateDbCache(db, ["games"]);
+      } else {
+        acknowledgeDbWrite(db);
+      }
       return {
         intent: "bind_admin",
         user: toPublicUser(updated ?? account),
@@ -514,6 +522,11 @@ export function createOAuthService(
         callbackUrl,
       };
       writeAllStored(all);
+      if (provider === "steam") {
+        invalidateDbCache(db, ["games"]);
+      } else {
+        acknowledgeDbWrite(db);
+      }
 
       return toView(provider, all[provider]);
     },
@@ -757,8 +770,8 @@ export function createOAuthService(
         .map(toAdminBindingDto);
     },
 
-    unbindAdminAccount(adminUserId: number, accountId: number): void {
-      const res = db
+    unbindAdminAccount(adminUserId: number, accountId: number) {
+      const updated = db
         .update(oauthAccount)
         .set({ adminUserId: null, updatedAt: new Date() })
         .where(
@@ -767,10 +780,17 @@ export function createOAuthService(
             eq(oauthAccount.adminUserId, adminUserId),
           ),
         )
-        .run();
-      if (res.changes === 0) {
+        .returning({ provider: oauthAccount.provider })
+        .get();
+      if (!updated) {
         throw errors.notFound("未找到对应的管理员绑定记录");
       }
+      if (updated.provider === "steam") {
+        invalidateDbCache(db, ["games"]);
+      } else {
+        acknowledgeDbWrite(db);
+      }
+      return { provider: updated.provider };
     },
 
     /**

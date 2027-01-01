@@ -4,9 +4,9 @@ import path from "node:path";
 import {
   r2GetObject,
   r2ListObjects,
-  resolveR2ConfigFromEnv,
   unpackBackupPayload,
 } from "../src/server/storage/r2-client";
+import { resolveR2ConfigForRestore } from "../src/server/storage/r2-config";
 
 function parseArg(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);
@@ -15,12 +15,17 @@ function parseArg(flag: string): string | undefined {
 }
 
 async function main() {
-  const config = resolveR2ConfigFromEnv(process.env);
-  if (!config) {
+  const dbPath = path.resolve(process.env.DATABASE_PATH || "./data/folio.db");
+  const resolved = resolveR2ConfigForRestore({
+    dbPath,
+    envSource: process.env,
+  });
+  if (!resolved) {
     throw new Error(
-      "R2 configuration incomplete. Set R2_ACCOUNT_ID (or R2_ENDPOINT), R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.",
+      "R2 configuration incomplete. Configure R2 in Admin UI (with AUTH_SECRET set) or set R2_ACCOUNT_ID (or R2_ENDPOINT), R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.",
     );
   }
+  const { config } = resolved;
 
   const objects = await r2ListObjects(config);
   const dbObjects = objects.filter((o) =>

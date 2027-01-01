@@ -312,6 +312,7 @@ export function createMusicService(db: AppDatabase) {
         .run();
 
       clearNeteaseResolveCache();
+      invalidateDbCache(db, ["music"]);
 
       return {
         trialPolicy: nextStored.trialPolicy,
@@ -352,6 +353,7 @@ export function createMusicService(db: AppDatabase) {
           .where(eq(musicPlaylist.id, first.id))
           .run();
       }, { behavior: "immediate" });
+      invalidateDbCache(db, ["music"]);
       return parsed;
     },
 
@@ -582,6 +584,7 @@ export function createMusicService(db: AppDatabase) {
         .returning()
         .get();
       if (!created) throw errors.internal("创建曲目失败");
+      invalidateDbCache(db, ["music"]);
       return toTrackDto(created);
     },
 

@@ -96,13 +96,35 @@ function buildDaySeries(days: number, now: Date): string[] {
 }
 
 export function createReactionsService(db: AppDatabase) {
-  function findPublishedPostBySlug(slug: string) {
+  function findPublishedPostBySlug(
+    slug: string,
+    accessCtx?: ContentAccessContext,
+  ) {
     const row = db
-      .select({ id: post.id, views: post.views, likes: post.likes })
+      .select({
+        id: post.id,
+        views: post.views,
+        likes: post.likes,
+        visibility: post.visibility,
+        accessPasswordHash: post.accessPasswordHash,
+      })
       .from(post)
       .where(and(eq(post.slug, slug), eq(post.status, "published")))
       .get();
     if (!row) throw errors.notFound("文章不存在");
+    if (
+      row.visibility !== "public" &&
+      (!accessCtx ||
+        !hasContentAccess({
+          targetType: "post",
+          id: row.id,
+          visibility: row.visibility,
+          accessPasswordHash: row.accessPasswordHash,
+          context: accessCtx,
+        }))
+    ) {
+      throw errors.forbidden("该文章已加密或仅登录可见，请先解锁后再互动");
+    }
     return row;
   }
 
@@ -110,8 +132,13 @@ export function createReactionsService(db: AppDatabase) {
     /**
      * Records at most one view per (post, visitorKey, UTC day).
      */
-    recordPostView(slug: string, visitorKey: string, now = new Date()): ViewResult {
-      const target = findPublishedPostBySlug(slug);
+    recordPostView(
+      slug: string,
+      visitorKey: string,
+      now = new Date(),
+      accessCtx?: ContentAccessContext,
+    ): ViewResult {
+      const target = findPublishedPostBySlug(slug, accessCtx);
       const day = utcDayKey(now);
 
       const result = db.transaction((tx) => {
@@ -151,8 +178,12 @@ export function createReactionsService(db: AppDatabase) {
       return result;
     },
 
-    getPostLikeStatus(slug: string, visitorKey: string): LikeResult {
-      const target = findPublishedPostBySlug(slug);
+    getPostLikeStatus(
+      slug: string,
+      visitorKey: string,
+      accessCtx?: ContentAccessContext,
+    ): LikeResult {
+      const target = findPublishedPostBySlug(slug, accessCtx);
       const existing = db
         .select({ id: likeRecord.id })
         .from(likeRecord)
@@ -167,8 +198,12 @@ export function createReactionsService(db: AppDatabase) {
       return { likes: target.likes, liked: Boolean(existing) };
     },
 
-    likePost(slug: string, visitorKey: string): LikeResult {
-      const target = findPublishedPostBySlug(slug);
+    likePost(
+      slug: string,
+      visitorKey: string,
+      accessCtx?: ContentAccessContext,
+    ): LikeResult {
+      const target = findPublishedPostBySlug(slug, accessCtx);
 
       const { result, changed } = db.transaction((tx) => {
         const inserted = tx
@@ -210,8 +245,12 @@ export function createReactionsService(db: AppDatabase) {
       return result;
     },
 
-    unlikePost(slug: string, visitorKey: string): LikeResult {
-      const target = findPublishedPostBySlug(slug);
+    unlikePost(
+      slug: string,
+      visitorKey: string,
+      accessCtx?: ContentAccessContext,
+    ): LikeResult {
+      const target = findPublishedPostBySlug(slug, accessCtx);
 
       const { result, changed } = db.transaction((tx) => {
         const deleted = tx

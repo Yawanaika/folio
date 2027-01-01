@@ -813,7 +813,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
         params.kind === "bookmark"
           ? (["bookmarks"] as const)
           : params.kind === "memo"
-            ? (["memos"] as const)
+            ? (["memos", "media"] as const)
             : params.kind === "project"
               ? (["projects"] as const)
               : params.kind === "anime"
@@ -829,7 +829,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
                         : params.kind === "article" ||
                             params.kind === "post" ||
                             params.kind === "note"
-                          ? (["posts"] as const)
+                          ? (["posts", "media"] as const)
                           : ([
                               "posts",
                               "bookmarks",
@@ -840,6 +840,7 @@ export function createSearchService(sqlite: DatabaseConnection) {
                               "games",
                               "books",
                               "series",
+                              "media",
                             ] as const);
 
       const cacheKey = `search:${params.kind ?? "all"}:${params.limit}:${cleanQ}`;

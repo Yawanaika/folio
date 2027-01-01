@@ -3,10 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { openDatabase } from "../src/server/db/open";
 import { sendOpsAlert } from "../src/server/storage/alert";
-import {
-  resolveR2ConfigFromEnv,
-  uploadDatabaseBackupToR2,
-} from "../src/server/storage/r2-client";
+import { uploadDatabaseBackupToR2 } from "../src/server/storage/r2-client";
+import { resolveR2BackupPlan } from "../src/server/storage/r2-config";
 
 interface BackupGroup {
   stamp: string;
@@ -224,24 +222,23 @@ async function main() {
     console.log(`pruned ${removed} old backup file(s)`);
   }
 
-  const wantsR2 =
-    process.argv.includes("--r2") ||
-    process.env.R2_BACKUP_ENABLED === "1" ||
-    process.env.R2_BACKUP_ENABLED === "true";
+  const localOnly = process.argv.includes("--local-only");
+  const explicitR2 = process.argv.includes("--r2");
+  const r2Plan = resolveR2BackupPlan({
+    dbPath: destination,
+    envSource: process.env,
+    explicitR2,
+    localOnly,
+  });
 
-  if (wantsR2) {
-    const r2Config = resolveR2ConfigFromEnv(process.env);
-    if (!r2Config) {
-      throw new Error(
-        "R2 backup requested but R2_BUCKET / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / (R2_ACCOUNT_ID or R2_ENDPOINT) are incomplete",
-      );
-    }
+  if (r2Plan.shouldUpload && r2Plan.config) {
     const r2Result = await uploadDatabaseBackupToR2(
-      r2Config,
+      r2Plan.config,
       destination,
       metadata,
       { prune: true },
     );
+    console.log(`r2_source: ${r2Plan.source}`);
     console.log(`r2_key: ${r2Result.dataKey}`);
     console.log(
       `r2_size: ${r2Result.uploadedBytes} bytes (encrypted=${r2Result.encrypted}, pruned=${r2Result.prunedCount})`,

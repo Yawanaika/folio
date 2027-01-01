@@ -1,3 +1,4 @@
+import { getRequestContentAccessContext } from "@/server/auth/content-unlock";
 import { handle } from "@/server/http/handler";
 import { buildVisitorKey, isBotUserAgent } from "@/server/http/ip";
 import { assertSameOrigin } from "@/server/http/origin";
@@ -23,7 +24,13 @@ export async function POST(
 
       const { slug } = await context.params;
       const visitorKey = buildVisitorKey(request);
-      return getReactionsService().recordPostView(slug, visitorKey);
+      const accessCtx = await getRequestContentAccessContext(request);
+      return getReactionsService().recordPostView(
+        slug,
+        visitorKey,
+        new Date(),
+        accessCtx,
+      );
     },
     { request },
   );

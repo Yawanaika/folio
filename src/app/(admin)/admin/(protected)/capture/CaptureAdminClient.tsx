@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import {
   Bookmark,
   Copy,
@@ -72,12 +72,22 @@ export function CaptureAdminClient({
 
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
+  const bookmarkletBookmarkRef = useRef<HTMLAnchorElement | null>(null);
+  const bookmarkletMemoRef = useRef<HTMLAnchorElement | null>(null);
 
   const origin = siteUrl.replace(/\/+$/, "");
+  const originLiteral = JSON.stringify(origin);
 
-  const bookmarkletBookmark = `javascript:void(function(){var s=window.getSelection?String(window.getSelection()).trim():'';var u='${origin}/admin/capture?mode=bookmark&url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title)+(s?'&text='+encodeURIComponent(s.slice(0,500)):'');window.open(u,'_blank','noopener');})();`;
+  const bookmarkletBookmark = `javascript:void(function(){var s=window.getSelection?String(window.getSelection()).trim():'';var u=${originLiteral}+'/admin/capture?mode=bookmark&url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title)+(s?'&text='+encodeURIComponent(s.slice(0,500)):'');window.open(u,'_blank','noopener');})();`;
 
-  const bookmarkletMemo = `javascript:void(function(){var s=window.getSelection?String(window.getSelection()).trim():'';var u='${origin}/admin/capture?mode=memo&url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title)+(s?'&text='+encodeURIComponent(s.slice(0,1200)):'');window.open(u,'_blank','noopener');})();`;
+  const bookmarkletMemo = `javascript:void(function(){var s=window.getSelection?String(window.getSelection()).trim():'';var u=${originLiteral}+'/admin/capture?mode=memo&url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title)+(s?'&text='+encodeURIComponent(s.slice(0,1200)):'');window.open(u,'_blank','noopener');})();`;
+
+  useEffect(() => {
+    // React 19 blocks javascript: href props during reconciliation; assign
+    // imperatively so dragging the bookmarklet to the bookmarks bar still works.
+    bookmarkletBookmarkRef.current?.setAttribute("href", bookmarkletBookmark);
+    bookmarkletMemoRef.current?.setAttribute("href", bookmarkletMemo);
+  }, [bookmarkletBookmark, bookmarkletMemo]);
 
   const iosBookmarkPayload = JSON.stringify(
     {
@@ -378,7 +388,9 @@ export function CaptureAdminClient({
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 18 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 6 }}>
               <a
-                href={bookmarkletBookmark}
+                ref={bookmarkletBookmarkRef}
+                href="#"
+                draggable
                 className="admin-btn admin-btn-sm admin-btn-primary"
                 onClick={(e) => e.preventDefault()}
                 title="拖动到浏览器书签栏"
@@ -401,7 +413,9 @@ export function CaptureAdminClient({
 
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 6 }}>
               <a
-                href={bookmarkletMemo}
+                ref={bookmarkletMemoRef}
+                href="#"
+                draggable
                 className="admin-btn admin-btn-sm"
                 onClick={(e) => e.preventDefault()}
                 title="拖动到浏览器书签栏"

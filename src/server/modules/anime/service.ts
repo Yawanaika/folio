@@ -675,6 +675,7 @@ export function createAnimeService(
         })
         .where(eq(animeItem.subjectId, subjectId))
         .run();
+      invalidateDbCache(db, ["anime"]);
 
       const updated = db
         .select()

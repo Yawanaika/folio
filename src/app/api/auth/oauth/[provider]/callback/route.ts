@@ -15,6 +15,7 @@ import { AppError, errors } from "@/server/http/errors";
 import { handle } from "@/server/http/handler";
 import { assertSameOrigin } from "@/server/http/origin";
 import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
+import { revalidateGames } from "@/server/http/revalidate";
 import { assertWritable } from "@/server/http/write-guard";
 import {
   getOAuthService,
@@ -172,6 +173,9 @@ export async function GET(
         stateCookieToken: stateCookie,
         currentAdminId: admin?.id ?? null,
       });
+      if (outcome.intent === "bind_admin") {
+        revalidateGames();
+      }
 
       return buildOAuthOutcomeResponse(outcome, "steam");
     }

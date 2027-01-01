@@ -204,7 +204,7 @@ docker compose exec -T folio pnpm db:restore:r2 --list
 docker compose exec -T folio pnpm db:restore:r2 --latest
 ```
 
-配置好 R2 后，每日定时执行的 `./scripts/maintenance.sh` 会自动追加 `--r2` 完成异地同步；任务失败或 `auto-update.sh` 触发回滚时会立即发送告警通知。
+配置好 R2 后（无论是管理后台加密保存且启用，还是 `.env` 中设置 `R2_BACKUP_ENABLED=1` 与 `R2_*` 变量），每日定时执行的 `./scripts/maintenance.sh` 与 `pnpm db:backup` 会自动完成异地同步（`pnpm db:backup --local-only` 可显式跳过云端上传）；任务失败或 `auto-update.sh` 触发回滚时会立即发送告警通知。使用后台配置执行 `db:backup` / `db:restore:r2` 时，容器/命令行需提供同一 `AUTH_SECRET` 以解密密钥。
 
 ### 冷备与恢复
 

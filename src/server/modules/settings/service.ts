@@ -38,6 +38,20 @@ const CORE_KEYS = new Set([
   "site.hero",
 ]);
 
+const MODULE_OWNED_KEYS = new Set([
+  "comment.moderation",
+  "site.games",
+  "site.now",
+  "site.anime",
+  "music.config",
+  "external_links.menu",
+]);
+
+function isReservedSettingKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return lower.startsWith("private.") || MODULE_OWNED_KEYS.has(lower);
+}
+
 function normalizeSiteAssetUrl(value: unknown): string {
   if (typeof value !== "string") return "";
   const trimmed = value.trim();
@@ -88,6 +102,7 @@ export function createSettingsService(db: AppDatabase) {
         .where(notLike(siteSetting.key, "private.%"))
         .orderBy(asc(siteSetting.key))
         .all()
+        .filter((row) => !isReservedSettingKey(row.key))
         .map((row) => ({
           key: row.key,
           value: row.valueJson,
@@ -133,11 +148,15 @@ export function createSettingsService(db: AppDatabase) {
           const hero: HomeHeroConfig = {
             ...rawHero,
             avatar: rawHero.avatar ? rewriteMedia(rawHero.avatar) : "",
+            socials: rawHero.socials.map((item) => ({
+              ...item,
+              qrImage: item.qrImage ? rewriteMedia(item.qrImage) : "",
+            })),
           };
 
           const extra: Record<string, unknown> = {};
           for (const [k, v] of map.entries()) {
-            if (!CORE_KEYS.has(k)) {
+            if (!CORE_KEYS.has(k) && !isReservedSettingKey(k)) {
               extra[k] = v;
             }
           }
@@ -166,7 +185,7 @@ export function createSettingsService(db: AppDatabase) {
     upsertMany(input: UpsertSettingsInput): SiteSettingItem[] {
       const validatedEntries: Array<[string, unknown]> = [];
       for (const [key, value] of Object.entries(input.settings)) {
-        if (key.toLowerCase().startsWith("private.")) {
+        if (isReservedSettingKey(key)) {
           throw errors.validation("系统内部配置键不可通过通用设置接口修改");
         }
         if (key === "site.navTabs") {

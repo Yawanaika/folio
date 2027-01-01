@@ -164,6 +164,34 @@ validate_interval() {
     [[ "$INTERVAL" =~ ^[1-9][0-9]*$ ]] || die "INTERVAL must be a positive integer (minutes), got: $INTERVAL"
 }
 
+validate_systemd_value() {
+    local label="$1" val="$2"
+    case "$val" in
+        *$'\n'*|*$'\r'*|*\"*)
+            die "$label contains unsupported newline or quote characters for systemd unit: $val"
+            ;;
+    esac
+}
+
+rollback_after_failure() {
+    local image="$1" old_id="$2" backup_path="$3" reason="$4"
+    log "$reason, last logs:"
+    compose logs --tail=30 "$APP_SERVICE" 2>&1 | while IFS= read -r line; do log "  $line"; done
+    local rollback_note="no previous image to roll back to"
+    if [[ -n "$old_id" ]]; then
+        log "rolling back $image to previous healthy image $old_id"
+        if docker tag "$old_id" "$image" >/dev/null 2>&1 && compose up -d >/dev/null 2>&1; then
+            rollback_note="rolled back image to $old_id"
+        else
+            rollback_note="FAILED to roll back image to $old_id"
+        fi
+    fi
+    if [[ -n "$backup_path" ]]; then
+        rollback_note="${rollback_note}; if new DB migrations already ran, stop service and restore pre-update backup: pnpm db:restore ${backup_path}"
+    fi
+    die "${reason} (${rollback_note})"
+}
+
 cmd_run() {
     require_compose
     local lock_file="$COMPOSE_DIR/.auto-update.lock"
@@ -188,13 +216,19 @@ cmd_run() {
         exit 0
     fi
 
-    # Pre-update online hot backup while the previous container is still healthy
+    # Pre-update local-only online hot backup while the previous container is still healthy
     load_alert_env
+    local backup_path=""
     if compose ps --status running --services 2>/dev/null | grep -qx "$APP_SERVICE"; then
-        if ! compose exec -T "$APP_SERVICE" pnpm db:backup >/dev/null 2>&1; then
+        local backup_out=""
+        if backup_out="$(compose exec -T "$APP_SERVICE" pnpm db:backup --local-only 2>&1)"; then
+            backup_path="$(printf '%s\n' "$backup_out" | awk '/^backup: / { sub(/^backup: /, ""); print; exit }')"
+            log "pre-update backup ready: ${backup_path:-<unknown>}"
+        else
             if [[ "${ALLOW_BACKUP_FAILURE:-0}" == "1" ]]; then
                 log "warning: pre-update backup failed (continuing because ALLOW_BACKUP_FAILURE=1)"
             else
+                log "pre-update backup output: $backup_out"
                 die "pre-update backup failed; aborting upgrade to avoid unbacked migrations (set ALLOW_BACKUP_FAILURE=1 to override)"
             fi
         fi
@@ -202,20 +236,13 @@ cmd_run() {
 
     log "updating $image: ${old_id:-<absent>} -> $new_id"
     if ! compose up -d; then
-        die "docker compose up failed"
+        rollback_after_failure "$image" "$old_id" "$backup_path" "docker compose up failed for $APP_SERVICE"
     fi
 
     # 启动时会自动执行 SQLite 迁移，轮询 /api/health 确认服务就绪。
     sleep 3
     if ! wait_healthy; then
-        log "container is not healthy after update, last logs:"
-        compose logs --tail=30 "$APP_SERVICE" 2>&1 | while IFS= read -r line; do log "  $line"; done
-        if [[ -n "$old_id" ]]; then
-            log "rolling back $image to previous healthy image $old_id"
-            docker tag "$old_id" "$image" >/dev/null 2>&1 || true
-            compose up -d >/dev/null 2>&1 || true
-        fi
-        die "$APP_SERVICE failed healthcheck after update"
+        rollback_after_failure "$image" "$old_id" "$backup_path" "$APP_SERVICE failed healthcheck after update"
     fi
 
     log "update done: $image"
@@ -225,6 +252,10 @@ cmd_run() {
 
 write_units() {
     local dir="$1" interval="$2" self="$3" compose_dir="$4" compose_file="$5" log_file="$6"
+    validate_systemd_value "SELF" "$self"
+    validate_systemd_value "COMPOSE_DIR" "$compose_dir"
+    validate_systemd_value "COMPOSE_FILE" "$compose_file"
+    validate_systemd_value "LOG_FILE" "$log_file"
     cat > "$dir/$SERVICE_NAME.service" <<EOF
 [Unit]
 Description=folio image auto update
@@ -235,8 +266,8 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-WorkingDirectory="$compose_dir"
-EnvironmentFile=-"$compose_dir/.env"
+WorkingDirectory=$compose_dir
+EnvironmentFile=-$compose_dir/.env
 Environment="COMPOSE_DIR=$compose_dir"
 Environment="COMPOSE_FILE=$compose_file"
 Environment="LOG_FILE=$log_file"
@@ -270,10 +301,15 @@ cmd_install() {
     systemctl start "$SERVICE_NAME.service" \
         || log "warning: first check failed, see: journalctl -u $SERVICE_NAME.service -n 50"
 
-    # 服务以 root 运行，日志文件会变成 root 所有；交回给执行 sudo 的用户，
+    # 服务以 root 运行，日志文件与锁文件会变成 root 所有；交回给执行 sudo 的用户，
     # 这样之后普通用户手动 ./auto-update.sh run 也能写。
-    if [[ -n "${SUDO_USER:-}" && -f "$LOG_FILE" ]]; then
-        chown "$SUDO_USER": "$LOG_FILE" 2>/dev/null || true
+    if [[ -n "${SUDO_USER:-}" ]]; then
+        if [[ -f "$LOG_FILE" ]]; then
+            chown "$SUDO_USER": "$LOG_FILE" 2>/dev/null || true
+        fi
+        if [[ -f "$COMPOSE_DIR/.auto-update.lock" ]]; then
+            chown "$SUDO_USER": "$COMPOSE_DIR/.auto-update.lock" 2>/dev/null || true
+        fi
     fi
 
     log "installed $SERVICE_NAME.timer (every ${INTERVAL}m) for $COMPOSE_DIR/$COMPOSE_FILE"

@@ -41,7 +41,8 @@ import {
   type PublicCommentDto,
 } from "./contracts";
 
-const COMMENT_SETTINGS_KEY = "comment.moderation";
+const COMMENT_SETTINGS_KEY = "private.comment.moderation";
+const LEGACY_COMMENT_SETTINGS_KEY = "comment.moderation";
 
 function hashEmail(email: string): string {
   const clean = email.trim().toLowerCase();
@@ -256,11 +257,17 @@ export function createCommentsService(db: AppDatabase) {
     getTargetAccessMeta,
 
     getModerationSettings(): CommentModerationSettings {
-      const row = db
-        .select()
-        .from(siteSetting)
-        .where(eq(siteSetting.key, COMMENT_SETTINGS_KEY))
-        .get();
+      const row =
+        db
+          .select()
+          .from(siteSetting)
+          .where(eq(siteSetting.key, COMMENT_SETTINGS_KEY))
+          .get() ??
+        db
+          .select()
+          .from(siteSetting)
+          .where(eq(siteSetting.key, LEGACY_COMMENT_SETTINGS_KEY))
+          .get();
       if (!row) return commentModerationSettingsSchema.parse({});
       const parsed = commentModerationSettingsSchema.safeParse(row.valueJson);
       return parsed.success
@@ -277,13 +284,26 @@ export function createCommentsService(db: AppDatabase) {
         ...input,
       });
       const now = new Date();
-      db.insert(siteSetting)
-        .values({ key: COMMENT_SETTINGS_KEY, valueJson: parsed, updatedAt: now })
-        .onConflictDoUpdate({
-          target: siteSetting.key,
-          set: { valueJson: parsed, updatedAt: now },
-        })
-        .run();
+      db.transaction(
+        (tx) => {
+          tx.insert(siteSetting)
+            .values({
+              key: COMMENT_SETTINGS_KEY,
+              valueJson: parsed,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: siteSetting.key,
+              set: { valueJson: parsed, updatedAt: now },
+            })
+            .run();
+          tx.delete(siteSetting)
+            .where(eq(siteSetting.key, LEGACY_COMMENT_SETTINGS_KEY))
+            .run();
+        },
+        { behavior: "immediate" },
+      );
+      invalidateDbCache(db, ["comments"]);
       return parsed;
     },
 

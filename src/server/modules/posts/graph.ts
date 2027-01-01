@@ -76,7 +76,7 @@ export function getPublicPostPreview(
   if (!slug) return null;
   createPostsService(db).publishDueScheduledPosts();
   return getDbCache(db).getOrCompute(
-    ["posts", "taxonomy"],
+    ["posts", "taxonomy", "media"],
     `posts:preview:${slug}`,
     () => {
       const row = db
