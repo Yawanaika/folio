@@ -154,7 +154,12 @@ export function NowAdminClient({
           </p>
         </div>
         <div className="admin-actions">
-          <Link href="/now" target="_blank" className="admin-btn">
+          <Link
+            href="/now"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="admin-btn"
+          >
             <span>查看 /now 页面</span>
             <ArrowUpRight size={14} />
           </Link>

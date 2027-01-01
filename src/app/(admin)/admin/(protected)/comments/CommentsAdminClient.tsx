@@ -880,6 +880,7 @@ export function CommentsAdminClient({
                       <Link
                         href={item.targetHref}
                         target="_blank"
+                        rel="noopener noreferrer"
                         className="admin-help"
                         style={{ textDecoration: "underline" }}
                       >

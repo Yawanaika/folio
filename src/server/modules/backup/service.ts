@@ -429,15 +429,22 @@ export function createBackupService(db: AppDatabase) {
         // Skip SQLite status writes under SITE_READ_ONLY=1 so emergency backups still work.
         if (!env.SITE_READ_ONLY) {
           const latest = readStored();
-          if (latest) {
-            writeStored({
-              ...latest,
-              lastSyncedAt: new Date().toISOString(),
-              lastSyncKey: result.dataKey,
-              lastSyncBytes: result.uploadedBytes,
-              lastSyncError: null,
-            });
-          }
+          writeStored({
+            enabled: latest?.enabled ?? false,
+            accountId: latest?.accountId ?? "",
+            endpoint: latest?.endpoint ?? "",
+            bucket: latest?.bucket ?? "",
+            accessKeyEnc: latest?.accessKeyEnc ?? "",
+            accessKeyHint: latest?.accessKeyHint ?? "",
+            secretKeyEnc: latest?.secretKeyEnc ?? "",
+            encryptKeyEnc: latest?.encryptKeyEnc ?? "",
+            prefix: latest?.prefix ?? config.prefix,
+            retentionDays: latest?.retentionDays ?? config.retentionDays,
+            lastSyncedAt: new Date().toISOString(),
+            lastSyncKey: result.dataKey,
+            lastSyncBytes: result.uploadedBytes,
+            lastSyncError: null,
+          });
         }
         return { ...result, sha256: snapshot.meta.sha256 };
       } catch (err) {
@@ -445,9 +452,22 @@ export function createBackupService(db: AppDatabase) {
         logError("R2 backup upload failed", err);
         if (!env.SITE_READ_ONLY) {
           const latest = readStored();
-          if (latest) {
-            writeStored({ ...latest, lastSyncError: msg });
-          }
+          writeStored({
+            enabled: latest?.enabled ?? false,
+            accountId: latest?.accountId ?? "",
+            endpoint: latest?.endpoint ?? "",
+            bucket: latest?.bucket ?? "",
+            accessKeyEnc: latest?.accessKeyEnc ?? "",
+            accessKeyHint: latest?.accessKeyHint ?? "",
+            secretKeyEnc: latest?.secretKeyEnc ?? "",
+            encryptKeyEnc: latest?.encryptKeyEnc ?? "",
+            prefix: latest?.prefix ?? config.prefix,
+            retentionDays: latest?.retentionDays ?? config.retentionDays,
+            lastSyncedAt: latest?.lastSyncedAt ?? null,
+            lastSyncKey: latest?.lastSyncKey ?? null,
+            lastSyncBytes: latest?.lastSyncBytes ?? null,
+            lastSyncError: msg,
+          });
         }
         throw errors.upstream(`上传备份到 R2 失败：${msg}`);
       } finally {

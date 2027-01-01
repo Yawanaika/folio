@@ -14,6 +14,7 @@ import {
   encryptTotpSecret,
   generateRecoveryCodes,
   generateTotpSecret,
+  verifyAndConsumeTotpCode,
   verifyTotpCode,
 } from "@/server/auth/totp";
 import type { AppDatabase } from "@/server/db/client";
@@ -126,7 +127,15 @@ export function createAuthService(db: AppDatabase) {
   ): boolean {
     if (!account.totpSecretEnc) return false;
     const secret = decryptTotpSecret(account.totpSecretEnc);
-    if (verifyTotpCode(secret, code, nowMs)) {
+    if (
+      verifyAndConsumeTotpCode({
+        userId: account.id,
+        secretBase32: secret,
+        rawCode: code,
+        timestampMs: nowMs,
+        scopeKey: db,
+      })
+    ) {
       return true;
     }
     // Atomically verify & consume one-time recovery code inside an immediate tx
@@ -409,7 +418,15 @@ export function createAuthService(db: AppDatabase) {
         throw errors.badRequest("请先开启两步验证");
       }
       const secret = decryptTotpSecret(account.totpSecretEnc);
-      if (!verifyTotpCode(secret, input.code, nowMs)) {
+      if (
+        !verifyAndConsumeTotpCode({
+          userId: account.id,
+          secretBase32: secret,
+          rawCode: input.code,
+          timestampMs: nowMs,
+          scopeKey: db,
+        })
+      ) {
         throw errors.validation("当前 6 位动态验证码不正确");
       }
 

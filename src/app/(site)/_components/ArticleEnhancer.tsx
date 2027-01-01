@@ -257,22 +257,26 @@ export function ArticleEnhancer({
       }
     };
 
-    const onScroll = () => {
+    let needsMeasure = false;
+
+    const scheduleFrame = (measure: boolean) => {
+      if (measure) needsMeasure = true;
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = 0;
-        syncScroll(true);
+        const shouldMeasure = needsMeasure;
+        needsMeasure = false;
+        if (shouldMeasure) {
+          measureGeometry();
+          syncScroll(false);
+        } else {
+          syncScroll(true);
+        }
       });
     };
 
-    const onResize = () => {
-      if (rafId) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-        measureGeometry();
-        syncScroll(false);
-      });
-    };
+    const onScroll = () => scheduleFrame(false);
+    const onResize = () => scheduleFrame(true);
 
     measureGeometry();
     syncScroll(false);

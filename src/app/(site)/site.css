@@ -11262,6 +11262,12 @@ html[data-reading-focus="true"] .site-footer:has(.site-ambience.open) {
 
 html[data-reading-focus="true"] .study-ambience-root {
   opacity: 0;
+  visibility: hidden;
+}
+
+html[data-reading-focus="true"] .study-ambience-root,
+html[data-reading-focus="true"] .study-ambience-root * {
+  animation-play-state: paused !important;
 }
 
 .ambience-layer {

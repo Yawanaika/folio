@@ -496,6 +496,7 @@ export function createAnimeService(
         },
       })
       .run();
+    invalidateDbCache(db, ["anime"]);
   }
 
   async function executeSync(params: {

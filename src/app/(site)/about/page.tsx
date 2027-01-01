@@ -3,7 +3,9 @@ import {
   getServerContentAccessContext,
   hasContentAccess,
 } from "@/server/auth/content-unlock";
+import { getDb } from "@/server/db/client";
 import { getRequestPublicPostBySlug } from "@/server/loaders";
+import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import { getPostsService } from "@/server/modules/posts";
 import {
   buildPageMetadata,
@@ -20,11 +22,15 @@ export async function generateMetadata(): Promise<Metadata> {
   if (aboutPost && aboutPost.kind === "page") {
     const isRestricted =
       Boolean(aboutPost.visibility) && aboutPost.visibility !== "public";
+    const db = getDb();
+    const safeDescription = isRestricted
+      ? "此页面已设置访问权限"
+      : redactBlurredUrlsInText(aboutPost.summary, db) ||
+        extractPlainExcerpt(redactBlurredUrlsInText(aboutPost.content, db)) ||
+        undefined;
     return buildPageMetadata({
       title: aboutPost.title || "关于",
-      description: isRestricted
-        ? "此页面已设置访问权限"
-        : aboutPost.summary || extractPlainExcerpt(aboutPost.content) || undefined,
+      description: safeDescription,
       path: "/about",
       image: isRestricted ? undefined : aboutPost.cover,
       imageAlt: aboutPost.title || "关于",

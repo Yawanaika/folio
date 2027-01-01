@@ -4,7 +4,9 @@ import {
   getServerContentAccessContext,
   hasContentAccess,
 } from "@/server/auth/content-unlock";
+import { getDb } from "@/server/db/client";
 import { getRequestPublicPostBySlug } from "@/server/loaders";
+import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import { getPostsService, postSlugSchema } from "@/server/modules/posts";
 import {
   buildPageMetadata,
@@ -38,11 +40,15 @@ export async function generateMetadata({
   }
 
   const isRestricted = page.visibility && page.visibility !== "public";
+  const db = getDb();
+  const safeDescription = isRestricted
+    ? "此页面已设置访问权限"
+    : redactBlurredUrlsInText(page.summary, db) ||
+      extractPlainExcerpt(redactBlurredUrlsInText(page.content, db)) ||
+      undefined;
   return buildPageMetadata({
     title: page.title,
-    description: isRestricted
-      ? "此页面已设置访问权限"
-      : page.summary || extractPlainExcerpt(page.content) || undefined,
+    description: safeDescription,
     path: `/${encodeURIComponent(page.slug)}`,
     image: isRestricted ? undefined : page.cover,
     imageAlt: page.title,

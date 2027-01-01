@@ -4,11 +4,13 @@ import {
   getServerContentAccessContext,
   hasContentAccess,
 } from "@/server/auth/content-unlock";
+import { getDb } from "@/server/db/client";
 import { getPublicSiteUrl } from "@/server/env";
 import { getRequestPublicPostBySlug } from "@/server/loaders";
 import { renderMarkdownWithTocCached } from "@/server/markdown";
 import { getBooksService } from "@/server/modules/books";
 import { getCommentsService } from "@/server/modules/comments";
+import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import {
   getPostsService,
   getPublicKnowledgeGraphFromDefaultDb,
@@ -46,11 +48,14 @@ export async function generateMetadata({
   }
   const settings = loadSafePublicSettings();
   const isRestricted = note.visibility && note.visibility !== "public";
+  const db = getDb();
+  const safeDescription = isRestricted
+    ? "此篇笔记已设置访问权限"
+    : redactBlurredUrlsInText(note.summary, db) ||
+      extractPlainExcerpt(redactBlurredUrlsInText(note.content, db));
   return buildPageMetadata({
     title: note.title,
-    description: isRestricted
-      ? "此篇笔记已设置访问权限"
-      : note.summary || extractPlainExcerpt(note.content),
+    description: safeDescription,
     path: `/notes/${encodeURIComponent(note.slug)}`,
     image: isRestricted ? undefined : note.cover,
     imageAlt: note.title,
@@ -128,13 +133,17 @@ export default async function NoteDetailPage({
   const settings = loadSafePublicSettings();
   const siteUrl = getPublicSiteUrl();
   const pageUrl = `${siteUrl}/notes/${encodeURIComponent(note.slug)}`;
+  const db = getDb();
+  const safeJsonLdDescription =
+    redactBlurredUrlsInText(note.summary, db) ||
+    extractPlainExcerpt(redactBlurredUrlsInText(note.content, db));
   const jsonLd = {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "BlogPosting",
         headline: note.title,
-        description: note.summary || extractPlainExcerpt(note.content),
+        description: safeJsonLdDescription,
         url: pageUrl,
         datePublished: note.publishedAt ?? note.createdAt,
         dateModified: note.updatedAt,

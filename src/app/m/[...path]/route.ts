@@ -2,8 +2,14 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
+import { eq, inArray } from "drizzle-orm";
+import {
+  getRequestContentAccessContext,
+  hasContentAccess,
+} from "@/server/auth/content-unlock";
 import { getAdminSession } from "@/server/auth/guard";
 import { getDb } from "@/server/db/client";
+import { album, photo } from "@/server/db/schema";
 import { AppError } from "@/server/http/errors";
 import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
 import {
@@ -112,6 +118,10 @@ async function proxyMediaRequest(
     })
     .join("/")
     .replace(/^\/+/, "");
+  const pathCandidates =
+    decodedRemotePath !== rawRemotePath
+      ? [rawRemotePath, decodedRemotePath]
+      : [rawRemotePath];
   const isBlurredProtected =
     isRemotePathBlurred(db, rawRemotePath) ||
     (decodedRemotePath !== rawRemotePath &&
@@ -129,6 +139,47 @@ async function proxyMediaRequest(
           Vary: "Cookie",
         },
       });
+    }
+  }
+
+  let isAlbumAccessRestricted = false;
+  const albumPhotos = db
+    .select({
+      albumId: album.id,
+      isPublic: album.isPublic,
+      visibility: album.visibility,
+      accessPasswordHash: album.accessPasswordHash,
+    })
+    .from(photo)
+    .innerJoin(album, eq(photo.albumId, album.id))
+    .where(inArray(photo.remotePath, pathCandidates))
+    .all();
+  if (albumPhotos.length > 0) {
+    const hasOpenPublicAlbum = albumPhotos.some(
+      (row) => row.isPublic && row.visibility === "public",
+    );
+    if (!hasOpenPublicAlbum) {
+      isAlbumAccessRestricted = true;
+      const accessCtx = await getRequestContentAccessContext(request);
+      const allowed = albumPhotos.some((row) => {
+        if (!row.isPublic) return accessCtx.isAdmin;
+        return hasContentAccess({
+          targetType: "album",
+          id: row.albumId,
+          visibility: row.visibility,
+          accessPasswordHash: row.accessPasswordHash,
+          context: accessCtx,
+        });
+      });
+      if (!allowed) {
+        return new Response("Forbidden", {
+          status: 403,
+          headers: {
+            "Cache-Control": "no-store",
+            Vary: "Cookie",
+          },
+        });
+      }
     }
   }
 
@@ -278,7 +329,7 @@ async function proxyMediaRequest(
           headers.set("Content-Disposition", "attachment");
           headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
         }
-        if (isBlurredProtected) {
+        if (isBlurredProtected || isAlbumAccessRestricted) {
           headers.set("Cache-Control", "private, no-store");
           headers.set("Vary", "Cookie");
         } else if (!headers.has("cache-control")) {

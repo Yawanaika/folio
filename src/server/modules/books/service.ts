@@ -5,6 +5,7 @@ import type { AppDatabase } from "@/server/db/client";
 import { book, post, type BookStatus } from "@/server/db/schema";
 import { errors } from "@/server/http/errors";
 import { createPublicMediaRewriter } from "@/server/modules/imagebed/public-url";
+import { sendPinnedHttpRequest } from "@/server/storage/pinned-http";
 import { createSiteMediaRewriter } from "@/server/modules/media/blur";
 import type {
   BookDto,
@@ -221,21 +222,27 @@ export function createBooksService(db: AppDatabase) {
       }
       const key = `ISBN:${isbn}`;
       const endpoint = `https://openlibrary.org/api/books?bibkeys=${encodeURIComponent(key)}&format=json&jscmd=data`;
-      const res = await fetch(endpoint, {
-        signal: AbortSignal.timeout(7_000),
-        redirect: "error",
-        headers: { Accept: "application/json", "User-Agent": "Folio-Bookshelf/1.0" },
-      }).catch(() => {
+      const res = await sendPinnedHttpRequest({
+        url: new URL(endpoint),
+        method: "GET",
+        timeoutMs: 7_000,
+        maxResponseBytes: 512 * 1024,
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "Folio-Bookshelf/1.0",
+        },
+        label: "OpenLibrary 书目接口",
+      }).catch((err) => {
+        const msg = err instanceof Error ? err.message : "";
+        if (msg.includes("上限")) {
+          throw errors.upstream("书目响应过大");
+        }
         throw errors.upstream("连接 OpenLibrary 书目接口失败，请手动填写");
       });
       if (!res.ok) {
         throw errors.upstream(`书目接口返回 HTTP ${res.status}`);
       }
-      const rawText = await res.text();
-      if (rawText.length > 512 * 1024) {
-        throw errors.upstream("书目响应过大");
-      }
-      const payload = JSON.parse(rawText) as Record<
+      let payload: Record<
         string,
         {
           title?: string;
@@ -245,6 +252,11 @@ export function createBooksService(db: AppDatabase) {
           url?: string;
         }
       >;
+      try {
+        payload = JSON.parse(res.body.toString("utf8")) as typeof payload;
+      } catch {
+        throw errors.upstream("书目接口返回数据格式无效，请手动填写");
+      }
       const entry = payload[key];
       if (!entry?.title) {
         throw errors.notFound("未在 OpenLibrary 查到该 ISBN 书目，请手动录入");

@@ -204,7 +204,12 @@ export function SeriesAdminClient({
             将多篇长文或笔记编纂为有序系列，文章页将自动展示连载目录与上下章导航
           </p>
         </div>
-        <Link href="/series" target="_blank" className="admin-btn admin-btn-sm">
+        <Link
+          href="/series"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="admin-btn admin-btn-sm"
+        >
           <BookOpen size={14} />
           <span>预览前台专栏</span>
         </Link>

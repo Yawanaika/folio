@@ -177,7 +177,12 @@ export function BooksAdminClient({ initialItems }: { initialItems: BookDto[] }) 
             管理案头书架、阅读进度、摘录与站内读书笔记双链；在读书籍会自动同步展示至 /now
           </p>
         </div>
-        <Link href="/books" target="_blank" className="admin-btn admin-btn-sm">
+        <Link
+          href="/books"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="admin-btn admin-btn-sm"
+        >
           <BookMarked size={14} />
           <span>预览前台书单</span>
         </Link>

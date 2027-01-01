@@ -561,6 +561,15 @@ export function createFriendsService(db: AppDatabase) {
         .returning()
         .get();
       if (!updated) throw errors.notFound("友链不存在");
+      if (
+        !updated.rssUrl.trim() ||
+        !updated.isVisible ||
+        updated.status !== "approved"
+      ) {
+        db.delete(friendFeedItem)
+          .where(eq(friendFeedItem.friendId, id))
+          .run();
+      }
       invalidateDbCache(db, ["friends"]);
       return toDto(updated);
     },

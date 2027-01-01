@@ -362,10 +362,10 @@ cmd_daemon() {
     setsid bash -c '
         echo $$ > "$1"
         while true; do
-            "$2" run || true
+            "$2" run >/dev/null 2>&1 || true
             sleep $(( $3 * 60 ))
         done
-    ' _ "$PID_FILE" "$SELF" "$INTERVAL" >>"$LOG_FILE" 2>&1 < /dev/null &
+    ' _ "$PID_FILE" "$SELF" "$INTERVAL" >/dev/null 2>&1 < /dev/null &
     sleep 1
     log "daemon started (pid $(cat "$PID_FILE" 2>/dev/null || echo unknown))"
 }

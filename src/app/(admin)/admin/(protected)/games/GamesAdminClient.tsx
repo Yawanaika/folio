@@ -200,7 +200,12 @@ export function GamesAdminClient({
             />
             <span>{syncing ? "正在同步…" : "立即同步 Steam"}</span>
           </button>
-          <Link href="/games" target="_blank" className="admin-btn">
+          <Link
+            href="/games"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="admin-btn"
+          >
             <span>查看 /games 页面</span>
             <ArrowUpRight size={14} />
           </Link>

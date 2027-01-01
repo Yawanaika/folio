@@ -89,12 +89,14 @@ jobs:
           provenance: false
 
       - name: Summary
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           {
             echo "### Image published"
             echo
             echo '```'
-            echo "${{ steps.meta.outputs.tags }}"
+            printf '%s\n' "$IMAGE_TAGS"
             echo '```'
             echo
             echo '服务器更新：`docker compose pull && docker compose up -d`'

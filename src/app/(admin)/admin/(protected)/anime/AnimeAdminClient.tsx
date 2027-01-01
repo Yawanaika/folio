@@ -234,7 +234,12 @@ export function AnimeAdminClient({
             />
             <span>{syncing ? "正在同步…" : "立即同步 Bangumi"}</span>
           </button>
-          <Link href="/anime" target="_blank" className="admin-btn">
+          <Link
+            href="/anime"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="admin-btn"
+          >
             <span>查看 /anime 页面</span>
             <ArrowUpRight size={14} />
           </Link>

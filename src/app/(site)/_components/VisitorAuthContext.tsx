@@ -200,15 +200,19 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!loginModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setLoginModalOpen(false);
-        setLoginModalFeedback(null);
+        closeLoginModal();
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [loginModalOpen]);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [loginModalOpen, closeLoginModal]);
 
   const isSignedIn = Boolean(oauthUser || adminUser);
 

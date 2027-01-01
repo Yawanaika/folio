@@ -4,11 +4,13 @@ import {
   getServerContentAccessContext,
   hasContentAccess,
 } from "@/server/auth/content-unlock";
+import { getDb } from "@/server/db/client";
 import { getPublicSiteUrl } from "@/server/env";
 import { getRequestPublicPostBySlug } from "@/server/loaders";
 import { renderMarkdownWithTocCached } from "@/server/markdown";
 import { getBooksService } from "@/server/modules/books";
 import { getCommentsService } from "@/server/modules/comments";
+import { redactBlurredUrlsInText } from "@/server/modules/media/blur";
 import {
   getPostsService,
   getPublicKnowledgeGraphFromDefaultDb,
@@ -47,11 +49,14 @@ export async function generateMetadata({
   const settings = loadSafePublicSettings();
   const canonicalPrefix = post.kind === "note" ? "/notes/" : "/posts/";
   const isRestricted = post.visibility && post.visibility !== "public";
+  const db = getDb();
+  const safeDescription = isRestricted
+    ? "此篇内容已设置访问权限"
+    : redactBlurredUrlsInText(post.summary, db) ||
+      extractPlainExcerpt(redactBlurredUrlsInText(post.content, db));
   return buildPageMetadata({
     title: post.title,
-    description: isRestricted
-      ? "此篇内容已设置访问权限"
-      : post.summary || extractPlainExcerpt(post.content),
+    description: safeDescription,
     path: `${canonicalPrefix}${encodeURIComponent(post.slug)}`,
     image: isRestricted ? undefined : post.cover,
     imageAlt: post.title,
@@ -132,13 +137,17 @@ export default async function PostDetailPage({
   const settings = loadSafePublicSettings();
   const siteUrl = getPublicSiteUrl();
   const pageUrl = `${siteUrl}/posts/${encodeURIComponent(post.slug)}`;
+  const db = getDb();
+  const safeJsonLdDescription =
+    redactBlurredUrlsInText(post.summary, db) ||
+    extractPlainExcerpt(redactBlurredUrlsInText(post.content, db));
   const jsonLd = {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "BlogPosting",
         headline: post.title,
-        description: post.summary || extractPlainExcerpt(post.content),
+        description: safeJsonLdDescription,
         url: pageUrl,
         datePublished: post.publishedAt ?? post.createdAt,
         dateModified: post.updatedAt,

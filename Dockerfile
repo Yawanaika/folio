@@ -58,7 +58,9 @@ COPY --from=builder --chown=node:node /app/src/server/auth/password.ts ./src/ser
 COPY --from=builder --chown=node:node /app/scripts ./scripts
 COPY --chown=node:node docker-entrypoint.sh ./docker-entrypoint.sh
 
-RUN chmod +x ./docker-entrypoint.sh ./scripts/maintenance.sh \
+RUN rm -f ./scripts/seed-demo.ts \
+  && find ./src ./scripts -name '*.test.ts' -delete \
+  && chmod +x ./docker-entrypoint.sh ./scripts/maintenance.sh \
   && mkdir -p /data /backups \
   && chown -R node:node /data /backups
 

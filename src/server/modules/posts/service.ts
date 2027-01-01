@@ -966,9 +966,6 @@ export function createPostsService(db: AppDatabase) {
       const tagFilter = opts.tag?.trim().toLowerCase() ?? "";
       const categoryFilter = opts.category?.trim().toLowerCase() ?? "";
       const seriesFilter = opts.series?.trim().toLowerCase() ?? "";
-      const hasNarrowFilter = Boolean(
-        kindFilter || tagFilter || categoryFilter || seriesFilter,
-      );
 
       return getDbCache(db).getOrCompute(
         ["posts", "taxonomy", "series", "media"],
@@ -981,49 +978,38 @@ export function createPostsService(db: AppDatabase) {
               ? eq(post.kind, kindFilter)
               : inArray(post.kind, ["post", "note"]),
           ];
+          if (categoryFilter) {
+            conditions.push(
+              sql`EXISTS (SELECT 1 FROM "category" c WHERE c."id" = ${post.categoryId} AND (lower(c."slug") = ${categoryFilter} OR lower(c."name") = ${categoryFilter}))`,
+            );
+          }
+          if (seriesFilter) {
+            conditions.push(
+              sql`EXISTS (SELECT 1 FROM "series" s WHERE s."id" = ${post.seriesId} AND (lower(s."slug") = ${seriesFilter} OR lower(s."title") = ${seriesFilter}))`,
+            );
+          }
+          if (tagFilter) {
+            conditions.push(
+              sql`EXISTS (SELECT 1 FROM "post_tag" pt INNER JOIN "tag" t ON t."id" = pt."tag_id" WHERE pt."post_id" = ${post.id} AND (lower(t."slug") = ${tagFilter} OR lower(t."name") = ${tagFilter}))`,
+            );
+          }
           const rows = db
             .select()
             .from(post)
             .where(and(...conditions))
             .orderBy(desc(post.publishedAt), desc(post.id))
-            .limit(hasNarrowFilter ? 500 : safeLimit)
+            .limit(safeLimit)
             .all();
 
           const summaries = hydrateSummaries(rows, { protectBlurred: true });
-          const out: PostDetailDto[] = [];
-          for (let i = 0; i < summaries.length; i += 1) {
-            const summary = summaries[i]!;
-            if (categoryFilter) {
-              const catMatch =
-                summary.category?.slug.toLowerCase() === categoryFilter ||
-                summary.category?.name.toLowerCase() === categoryFilter;
-              if (!catMatch) continue;
-            }
-            if (seriesFilter) {
-              const seriesMatch =
-                summary.series?.slug.toLowerCase() === seriesFilter ||
-                summary.series?.title.toLowerCase() === seriesFilter;
-              if (!seriesMatch) continue;
-            }
-            if (tagFilter) {
-              const tagMatch = summary.tags.some(
-                (t) =>
-                  t.slug.toLowerCase() === tagFilter ||
-                  t.name.toLowerCase() === tagFilter,
-              );
-              if (!tagMatch) continue;
-            }
-            out.push({
-              ...summary,
-              content: rows[i]?.content ?? "",
-              outboundLinks: [],
-              backlinks: [],
-              prev: null,
-              next: null,
-            });
-            if (out.length >= safeLimit) break;
-          }
-          return out;
+          return summaries.map((summary, i) => ({
+            ...summary,
+            content: rows[i]?.content ?? "",
+            outboundLinks: [],
+            backlinks: [],
+            prev: null,
+            next: null,
+          }));
         },
       );
     },

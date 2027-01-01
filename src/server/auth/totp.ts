@@ -5,6 +5,20 @@ import { createSecretBox } from "@/server/crypto/secret-box";
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const TOTP_STEP_SECONDS = 30;
 const TOTP_DIGITS = 6;
+const MAX_TOTP_REPLAY_ENTRIES = 2048;
+
+const replayStores = new WeakMap<object, Map<string, number>>();
+const defaultReplayStore = new Map<string, number>();
+
+function getReplayStore(scopeKey?: object): Map<string, number> {
+  if (!scopeKey) return defaultReplayStore;
+  let store = replayStores.get(scopeKey);
+  if (!store) {
+    store = new Map<string, number>();
+    replayStores.set(scopeKey, store);
+  }
+  return store;
+}
 
 const totpSecretBox = createSecretBox({
   namespace: "folio-totp",
@@ -84,30 +98,93 @@ export function generateTotpCode(
   return String(binary % 10 ** TOTP_DIGITS).padStart(TOTP_DIGITS, "0");
 }
 
-export function verifyTotpCode(
+export function findMatchingTotpStep(
   secretBase32: string,
   rawCode: string,
   timestampMs = Date.now(),
   windowSteps = 1,
-): boolean {
+): number | null {
   const normalized = rawCode.replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(normalized)) return false;
+  if (!/^\d{6}$/.test(normalized)) return null;
 
+  const baseStep = Math.floor(timestampMs / 1000 / TOTP_STEP_SECONDS);
   const targetBuf = Buffer.from(normalized, "utf8");
   for (let offset = -windowSteps; offset <= windowSteps; offset += 1) {
+    const step = baseStep + offset;
     const candidate = generateTotpCode(
       secretBase32,
-      timestampMs + offset * TOTP_STEP_SECONDS * 1000,
+      step * TOTP_STEP_SECONDS * 1000,
     );
     const candidateBuf = Buffer.from(candidate, "utf8");
     if (
       candidateBuf.length === targetBuf.length &&
       crypto.timingSafeEqual(candidateBuf, targetBuf)
     ) {
-      return true;
+      return step;
     }
   }
-  return false;
+  return null;
+}
+
+export function verifyTotpCode(
+  secretBase32: string,
+  rawCode: string,
+  timestampMs = Date.now(),
+  windowSteps = 1,
+): boolean {
+  return (
+    findMatchingTotpStep(secretBase32, rawCode, timestampMs, windowSteps) !==
+    null
+  );
+}
+
+/**
+ * Verifies a 6-digit TOTP code and prevents replay of the same `(userId, timeStep)`
+ * within the acceptance window. Scoped per database instance so isolated tests
+ * and separate stores never collide.
+ */
+export function verifyAndConsumeTotpCode(
+  params: {
+    userId: number;
+    secretBase32: string;
+    rawCode: string;
+    timestampMs?: number;
+    windowSteps?: number;
+    scopeKey?: object;
+  },
+): boolean {
+  const timestampMs = params.timestampMs ?? Date.now();
+  const windowSteps = params.windowSteps ?? 1;
+  const matchedStep = findMatchingTotpStep(
+    params.secretBase32,
+    params.rawCode,
+    timestampMs,
+    windowSteps,
+  );
+  if (matchedStep === null) return false;
+
+  const store = getReplayStore(params.scopeKey);
+  const key = `${params.userId}:${matchedStep}`;
+  const existingExp = store.get(key);
+  if (existingExp !== undefined && existingExp > timestampMs) {
+    return false;
+  }
+
+  // Prune expired entries opportunistically and enforce bounded map size
+  if (store.size >= MAX_TOTP_REPLAY_ENTRIES) {
+    for (const [k, exp] of store.entries()) {
+      if (exp <= timestampMs) store.delete(k);
+    }
+    while (store.size >= MAX_TOTP_REPLAY_ENTRIES) {
+      const oldest = store.keys().next().value;
+      if (oldest === undefined) break;
+      store.delete(oldest);
+    }
+  }
+
+  const expiresAt = (matchedStep + windowSteps + 2) * TOTP_STEP_SECONDS * 1000;
+  store.set(key, expiresAt);
+  return true;
 }
 
 export function buildOtpAuthUri(params: {

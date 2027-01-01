@@ -28,7 +28,11 @@ notify_failure() {
         title: "Folio 日常维护失败",
         message: `exit=${exitCode} · ${failedCmd}`,
         details: { exitCode, failedCmd },
-      }).catch(() => {});
+      }).then((res) => {
+        if (res.sent === 0 && res.failed > 0) process.exit(1);
+      }).catch(() => {
+        process.exit(1);
+      });
     ' >/dev/null 2>&1; then
     return 0
   fi

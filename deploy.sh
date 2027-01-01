@@ -63,6 +63,13 @@ ensure_env() {
     fi
 }
 
+ensure_dirs() {
+    local data_dir backup_dir
+    data_dir="$(read_env_value FOLIO_DATA_DIR)"
+    backup_dir="$(read_env_value FOLIO_BACKUP_DIR)"
+    mkdir -p "${data_dir:-./data}" "${backup_dir:-./backups}"
+}
+
 compose() {
     local -a files=()
     local f
@@ -96,7 +103,7 @@ case "$command_name" in
         ;;
     up)
         ensure_env
-        mkdir -p "$(read_env_value FOLIO_DATA_DIR || echo ./data)" "$(read_env_value FOLIO_BACKUP_DIR || echo ./backups)" 2>/dev/null || mkdir -p ./data ./backups
+        ensure_dirs
         compose config -q
         compose up -d --build
         echo "folio is running in the background. Use './deploy.sh logs' to follow logs."
@@ -106,7 +113,7 @@ case "$command_name" in
         ;;
     restart)
         ensure_env
-        mkdir -p "$(read_env_value FOLIO_DATA_DIR || echo ./data)" "$(read_env_value FOLIO_BACKUP_DIR || echo ./backups)" 2>/dev/null || mkdir -p ./data ./backups
+        ensure_dirs
         compose config -q
         compose up -d --build --force-recreate
         ;;

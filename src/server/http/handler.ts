@@ -139,6 +139,29 @@ function parseAdminResource(pathname: string): {
   return { resourceType, resourceId };
 }
 
+function parseAuditedAuthResource(pathname: string): {
+  resourceType: string;
+  resourceId: string;
+} {
+  if (pathname === "/api/auth/change-password") {
+    return { resourceType: "auth", resourceId: "password" };
+  }
+  if (pathname === "/api/auth/totp" || pathname.startsWith("/api/auth/totp/")) {
+    return { resourceType: "auth", resourceId: "totp" };
+  }
+  if (
+    pathname === "/api/auth/passkey/register" ||
+    pathname.startsWith("/api/auth/passkey/register/")
+  ) {
+    return { resourceType: "auth", resourceId: "passkey" };
+  }
+  if (pathname.startsWith("/api/auth/oauth/")) {
+    const provider = pathname.split("/")[4] || "oauth";
+    return { resourceType: "oauth", resourceId: provider };
+  }
+  return parseAdminResource(pathname);
+}
+
 async function recordAdminMutationAudit(params: {
   request?: Request;
   response: Response;
@@ -152,13 +175,18 @@ async function recordAdminMutationAudit(params: {
   const pathname = new URL(request.url).pathname;
   const isAuditedAdminPath =
     pathname.startsWith("/api/admin/") ||
-    pathname === "/api/auth/change-password";
+    pathname === "/api/auth/change-password" ||
+    pathname === "/api/auth/totp" ||
+    pathname.startsWith("/api/auth/totp/") ||
+    pathname === "/api/auth/passkey/register" ||
+    pathname.startsWith("/api/auth/passkey/register/") ||
+    (pathname.startsWith("/api/auth/oauth/") &&
+      pathname.endsWith("/callback"));
   if (!isAuditedAdminPath) return;
 
-  const { resourceType, resourceId } =
-    pathname === "/api/auth/change-password"
-      ? { resourceType: "auth", resourceId: "password" }
-      : parseAdminResource(pathname);
+  const { resourceType, resourceId } = pathname.startsWith("/api/admin/")
+    ? parseAdminResource(pathname)
+    : parseAuditedAuthResource(pathname);
   try {
     const { getAuditService } = await import("@/server/modules/audit");
     getAuditService().record({
