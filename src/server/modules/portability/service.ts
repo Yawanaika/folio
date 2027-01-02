@@ -1,5 +1,6 @@
 import "server-only";
-import { asc, desc, eq } from "drizzle-orm";
+import type { Readable } from "node:stream";
+import { asc, count, desc, eq, gt, inArray } from "drizzle-orm";
 import { isSafeInternalOrHttpUrl } from "@/lib/safe-url";
 import { invalidateDbCache } from "@/server/cache/runtime-cache";
 import type { AppDatabase } from "@/server/db/client";
@@ -16,6 +17,12 @@ import {
 import { errors } from "@/server/http/errors";
 import { createBookmarkInput } from "@/server/modules/bookmarks/contracts";
 import { fallbackTitleFromUrl } from "@/server/modules/bookmarks/metadata";
+import {
+  createPostInput,
+  postSlugSchema,
+  updatePostInput,
+} from "@/server/modules/posts/contracts";
+import { isReservedStandalonePageSlug } from "@/server/modules/posts/reserved-routes";
 import { createPostsService } from "@/server/modules/posts/service";
 import {
   importBookmarksInput,
@@ -29,16 +36,36 @@ import {
   parseMarkdownWithFrontmatter,
   serializeMarkdownWithFrontmatter,
 } from "./frontmatter";
-import { createTarGzBuffer, type TarEntry } from "./tar";
+import {
+  createTarGzBuffer,
+  createTarGzStream,
+  type TarEntry,
+} from "./tar";
 
-function toAsciiSlug(raw: string): string {
-  const cleaned = raw
+const EXPORT_BATCH_SIZE = 200;
+const MAX_BOOKMARK_IMPORT_ITEMS = 10_000;
+const BOOKMARK_INSERT_BATCH_SIZE = 500;
+
+function toAsciiSlug(raw: string, maxLength = 160): string {
+  return raw
     .toLowerCase()
-    .replace(/\.md$/i, "")
+    .replace(/\.(md|markdown)$/i, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 100);
-  return cleaned;
+    .slice(0, maxLength)
+    .replace(/^-+|-+$/g, "");
+}
+
+function normalizeBookmarkUrlKey(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  try {
+    const parsed = new URL(trimmed);
+    // URL normalizes scheme, host (case-insensitive), and default ports (:80/:443)
+    // while preserving path, query string, and hash case sensitivity.
+    return parsed.href;
+  } catch {
+    return trimmed;
+  }
 }
 
 function escapeHtml(value: string): string {
@@ -67,6 +94,18 @@ function inferTitleFromBodyOrFilename(body: string, filename: string): string {
     ?.replace(/\.(md|markdown)$/i, "")
     .trim();
   return (base || "未命名文档").slice(0, 200);
+}
+
+function formatZodValidationIssues(
+  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>,
+): string {
+  return issues
+    .slice(0, 3)
+    .map((issue) => {
+      const field = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+      return `${field}${issue.message}`;
+    })
+    .join("；");
 }
 
 export function parseNetscapeBookmarksHtml(html: string): Array<{
@@ -139,7 +178,7 @@ export function createPortabilityService(db: AppDatabase) {
       .get();
     if (byName) return byName.id;
 
-    const baseSlug = toAsciiSlug(cleanName) || `cat-${Date.now().toString(36)}`;
+    const baseSlug = toAsciiSlug(cleanName, 100) || `cat-${Date.now().toString(36)}`;
     let candidate = baseSlug;
     let suffix = 2;
     while (
@@ -196,7 +235,7 @@ export function createPortabilityService(db: AppDatabase) {
       .get();
     if (byTitle) return byTitle.id;
 
-    const baseSlug = toAsciiSlug(clean) || `series-${Date.now().toString(36)}`;
+    const baseSlug = toAsciiSlug(clean, 100) || `series-${Date.now().toString(36)}`;
     let candidate = baseSlug;
     let suffix = 2;
     while (
@@ -240,34 +279,43 @@ export function createPortabilityService(db: AppDatabase) {
     }
   }
 
-  return {
-    exportMarkdownArchive(): { filename: string; buffer: Buffer; count: number } {
-      const rows = db
+  function* iterateMarkdownArchiveEntries(): Generator<TarEntry> {
+    const categories = new Map(
+      db
+        .select({ id: category.id, name: category.name })
+        .from(category)
+        .all()
+        .map((c) => [c.id, c.name]),
+    );
+
+    const seriesMap = new Map(
+      db
+        .select({ id: series.id, slug: series.slug })
+        .from(series)
+        .all()
+        .map((s) => [s.id, s.slug]),
+    );
+
+    const seenPaths = new Set<string>();
+    let lastId = 0;
+
+    while (true) {
+      const batch = db
         .select()
         .from(post)
-        .orderBy(desc(post.publishedAt), desc(post.createdAt))
+        .where(gt(post.id, lastId))
+        .orderBy(asc(post.id))
+        .limit(EXPORT_BATCH_SIZE)
         .all();
+      if (batch.length === 0) break;
+      lastId = batch[batch.length - 1]!.id;
 
-      const categories = new Map(
-        db
-          .select({ id: category.id, name: category.name })
-          .from(category)
-          .all()
-          .map((c) => [c.id, c.name]),
-      );
-
-      const seriesMap = new Map(
-        db
-          .select({ id: series.id, slug: series.slug })
-          .from(series)
-          .all()
-          .map((s) => [s.id, s.slug]),
-      );
-
+      const batchIds = batch.map((row) => row.id);
       const tagRows = db
         .select({ postId: postTag.postId, tagName: tag.name })
         .from(postTag)
         .innerJoin(tag, eq(tag.id, postTag.tagId))
+        .where(inArray(postTag.postId, batchIds))
         .all();
       const tagsByPost = new Map<number, string[]>();
       for (const row of tagRows) {
@@ -276,7 +324,7 @@ export function createPortabilityService(db: AppDatabase) {
         tagsByPost.set(row.postId, list);
       }
 
-      const entries: TarEntry[] = rows.map((row) => {
+      for (const row of batch) {
         const folder =
           row.kind === "note" ? "notes" : row.kind === "page" ? "pages" : "posts";
         const md = serializeMarkdownWithFrontmatter(
@@ -304,18 +352,46 @@ export function createPortabilityService(db: AppDatabase) {
           },
           row.content,
         );
-        return {
-          name: `folio-export/${folder}/${row.slug}.md`,
+
+        let entryPath = `folio-export/${folder}/${row.slug}.md`;
+        if (seenPaths.has(entryPath)) {
+          entryPath = `folio-export/${folder}/${row.slug}-${row.id}.md`;
+        }
+        seenPaths.add(entryPath);
+
+        yield {
+          name: entryPath,
           content: Buffer.from(md, "utf8"),
           mtime: row.updatedAt,
         };
-      });
+      }
+    }
+  }
 
+  return {
+    exportMarkdownArchive(): { filename: string; buffer: Buffer; count: number } {
+      const totalRow = db.select({ total: count() }).from(post).get();
+      const total = Number(totalRow?.total ?? 0);
       const stamp = new Date().toISOString().slice(0, 10);
       return {
         filename: `folio-markdown-${stamp}.tar.gz`,
-        buffer: createTarGzBuffer(entries),
-        count: rows.length,
+        buffer: createTarGzBuffer(iterateMarkdownArchiveEntries()),
+        count: total,
+      };
+    },
+
+    exportMarkdownArchiveStream(): {
+      filename: string;
+      stream: Readable;
+      count: number;
+    } {
+      const totalRow = db.select({ total: count() }).from(post).get();
+      const total = Number(totalRow?.total ?? 0);
+      const stamp = new Date().toISOString().slice(0, 10);
+      return {
+        filename: `folio-markdown-${stamp}.tar.gz`,
+        stream: createTarGzStream(iterateMarkdownArchiveEntries()),
+        count: total,
       };
     },
 
@@ -328,12 +404,26 @@ export function createPortabilityService(db: AppDatabase) {
         failed: [],
       };
 
+      type PreparedImport = {
+        filename: string;
+        meta: ReturnType<typeof parseMarkdownWithFrontmatter>["meta"];
+        body: string;
+        title: string;
+        inferredKind: PostKind;
+        requestedSlug: string;
+        isLossyDerivedSlug: boolean;
+        rawCover: string;
+      };
+
+      const prepared: PreparedImport[] = [];
+      const slugOccurrences = new Map<string, string[]>();
+
+      // Phase 1: Parse, validate slugs, and detect intra-batch slug collisions before writing.
       for (const file of input.files) {
         try {
           const { meta, body } = parseMarkdownWithFrontmatter(file.content);
-          const title = (
-            meta.title?.trim() || inferTitleFromBodyOrFilename(body, file.filename)
-          ).slice(0, 200);
+          const title =
+            meta.title?.trim() || inferTitleFromBodyOrFilename(body, file.filename);
           const inferredKind: PostKind =
             meta.kind ??
             (file.filename.toLowerCase().includes("notes/")
@@ -342,11 +432,92 @@ export function createPortabilityService(db: AppDatabase) {
                 ? "page"
                 : "post");
 
-          const requestedSlug = meta.slug
-            ? toAsciiSlug(meta.slug)
-            : toAsciiSlug(file.filename.split(/[\\/]/).pop() ?? "");
+          let requestedSlug = "";
+          let isLossyDerivedSlug = false;
 
-          const existing = requestedSlug
+          if (meta.slug !== undefined && meta.slug.trim() !== "") {
+            const rawSlug = meta.slug.trim();
+            const parsedSlug = postSlugSchema.safeParse(rawSlug);
+            if (!parsedSlug.success) {
+              throw errors.validation(
+                `Frontmatter slug 无效：${parsedSlug.error.issues[0]?.message ?? "格式不正确"}`,
+              );
+            }
+            requestedSlug = parsedSlug.data;
+          } else {
+            const rawBase = (file.filename.split(/[\\/]/).pop() ?? "")
+              .replace(/\.(md|markdown)$/i, "")
+              .trim();
+            const exactBase = postSlugSchema.safeParse(rawBase);
+            if (exactBase.success) {
+              requestedSlug = exactBase.data;
+            } else {
+              const derived = toAsciiSlug(rawBase, 160);
+              requestedSlug = derived;
+              isLossyDerivedSlug = Boolean(
+                derived && derived !== rawBase.toLowerCase(),
+              );
+            }
+          }
+
+          if (
+            inferredKind === "page" &&
+            requestedSlug &&
+            isReservedStandalonePageSlug(requestedSlug)
+          ) {
+            throw errors.validation(
+              `独立页面 Slug "${requestedSlug}" 与系统内置路由冲突，已被保留`,
+            );
+          }
+
+          const rawCover = (meta.cover ?? "").trim();
+          if (rawCover && !isSafeInternalOrHttpUrl(rawCover)) {
+            throw errors.validation("文章封面地址必须以 / 或 http(s):// 开头");
+          }
+
+          if (requestedSlug) {
+            const list = slugOccurrences.get(requestedSlug) ?? [];
+            list.push(file.filename);
+            slugOccurrences.set(requestedSlug, list);
+          }
+
+          prepared.push({
+            filename: file.filename,
+            meta,
+            body,
+            title,
+            inferredKind,
+            requestedSlug,
+            isLossyDerivedSlug,
+            rawCover,
+          });
+        } catch (err) {
+          summary.failed.push({
+            filename: file.filename,
+            reason: err instanceof Error ? err.message : "解析失败",
+          });
+        }
+      }
+
+      const duplicateBatchSlugs = new Set<string>();
+      if (input.conflictStrategy !== "duplicate") {
+        for (const [slugKey, filenames] of slugOccurrences.entries()) {
+          if (filenames.length > 1) {
+            duplicateBatchSlugs.add(slugKey);
+          }
+        }
+      }
+
+      // Phase 2: Validate full post payload before creating categories/series or writing posts.
+      for (const item of prepared) {
+        try {
+          if (item.requestedSlug && duplicateBatchSlugs.has(item.requestedSlug)) {
+            throw errors.validation(
+              `导入批次内存在重复 Slug "${item.requestedSlug}"，已中止写入以防互相覆盖`,
+            );
+          }
+
+          const existing = item.requestedSlug
             ? db
                 .select({
                   id: post.id,
@@ -354,17 +525,22 @@ export function createPortabilityService(db: AppDatabase) {
                   accessPasswordHash: post.accessPasswordHash,
                 })
                 .from(post)
-                .where(eq(post.slug, requestedSlug))
+                .where(eq(post.slug, item.requestedSlug))
                 .get()
             : undefined;
 
-          const rawCover = (meta.cover ?? "").trim();
-          if (rawCover && !isSafeInternalOrHttpUrl(rawCover)) {
-            throw errors.validation("文章封面地址必须以 / 或 http(s):// 开头");
+          if (
+            existing &&
+            item.isLossyDerivedSlug &&
+            input.conflictStrategy === "overwrite"
+          ) {
+            throw errors.validation(
+              `文件名推导的 Slug "${item.requestedSlug}" 经过有损转换并与已有文章冲突，请在 Frontmatter 中显式填写 slug`,
+            );
           }
 
           // Never leak previously password-protected posts as public on import
-          const requestedVisibility = meta.visibility ?? "public";
+          const requestedVisibility = item.meta.visibility ?? "public";
           const canKeepPassword =
             requestedVisibility === "password" &&
             input.conflictStrategy === "overwrite" &&
@@ -376,73 +552,104 @@ export function createPortabilityService(db: AppDatabase) {
           const safeStatus =
             requestedVisibility === "password" && !canKeepPassword
               ? "draft"
-              : meta.status === "scheduled"
+              : item.meta.status === "scheduled"
                 ? "draft"
-                : (meta.status ?? "draft");
+                : (item.meta.status ?? "draft");
 
           if (existing && input.conflictStrategy === "skip") {
             summary.skipped += 1;
             continue;
           }
 
-          const categoryId = meta.category
-            ? ensureCategoryId(meta.category)
-            : undefined;
-          const seriesId = meta.series
-            ? ensureSeriesId(meta.series)
-            : undefined;
-
-          if (existing) {
-            if (input.conflictStrategy === "overwrite") {
-              postsService.update(existing.id, {
-                kind: inferredKind,
-                maturity:
-                  inferredKind === "note"
-                    ? (meta.maturity ?? "seedling")
-                    : null,
-                title,
-                summary: meta.summary ?? "",
-                content: body,
-                cover: rawCover,
-                categoryId: categoryId ?? null,
-                seriesId: seriesId ?? null,
-                seriesOrder: meta.seriesOrder ?? 0,
-                tags: meta.tags ?? [],
-                status: safeStatus,
-                visibility: safeVisibility,
-                accessHint: meta.accessHint ?? "",
-                isPinned: Boolean(meta.isPinned),
-                publishedAt: meta.publishedAt ?? undefined,
-              });
-              summary.updated += 1;
-              continue;
+          if (existing && input.conflictStrategy === "overwrite") {
+            const candidateUpdate = {
+              kind: item.inferredKind,
+              maturity:
+                item.inferredKind === "note"
+                  ? (item.meta.maturity ?? "seedling")
+                  : null,
+              title: item.title,
+              summary: item.meta.summary ?? "",
+              content: item.body,
+              cover: item.rawCover,
+              categoryId: null,
+              seriesId: null,
+              seriesOrder: item.meta.seriesOrder ?? 0,
+              tags: item.meta.tags ?? [],
+              status: safeStatus,
+              visibility: safeVisibility,
+              accessHint: item.meta.accessHint ?? "",
+              isPinned: Boolean(item.meta.isPinned),
+              publishedAt: item.meta.publishedAt ?? undefined,
+            };
+            const validated = updatePostInput.safeParse(candidateUpdate);
+            if (!validated.success) {
+              throw errors.validation(
+                `文章字段校验失败：${formatZodValidationIssues(validated.error.issues)}`,
+              );
             }
+
+            const categoryId = item.meta.category
+              ? ensureCategoryId(item.meta.category)
+              : null;
+            const seriesId = item.meta.series
+              ? ensureSeriesId(item.meta.series)
+              : null;
+
+            postsService.update(existing.id, {
+              ...validated.data,
+              categoryId,
+              seriesId,
+            });
+            summary.updated += 1;
+            continue;
           }
 
-          postsService.create({
-            kind: inferredKind,
+          const candidateCreate = {
+            kind: item.inferredKind,
             maturity:
-              inferredKind === "note" ? (meta.maturity ?? "seedling") : null,
-            title,
-            slug: existing ? "" : requestedSlug,
-            summary: meta.summary ?? "",
-            content: body,
-            cover: rawCover,
-            categoryId: categoryId ?? null,
-            seriesId: seriesId ?? null,
-            seriesOrder: meta.seriesOrder ?? 0,
-            tags: meta.tags ?? [],
+              item.inferredKind === "note"
+                ? (item.meta.maturity ?? "seedling")
+                : null,
+            title: item.title,
+            slug: existing ? "" : item.requestedSlug,
+            summary: item.meta.summary ?? "",
+            content: item.body,
+            cover: item.rawCover,
+            categoryId: null,
+            seriesId: null,
+            seriesOrder: item.meta.seriesOrder ?? 0,
+            tags: item.meta.tags ?? [],
             status: safeStatus,
             visibility: safeVisibility,
-            accessHint: meta.accessHint ?? "",
-            isPinned: Boolean(meta.isPinned),
-            publishedAt: meta.publishedAt ?? undefined,
+            accessHint: item.meta.accessHint ?? "",
+            isPinned: Boolean(item.meta.isPinned),
+            publishedAt: item.meta.publishedAt ?? undefined,
             scheduledAt: null,
+          };
+          const validated = createPostInput.safeParse(candidateCreate);
+          if (!validated.success) {
+            throw errors.validation(
+              `文章字段校验失败：${formatZodValidationIssues(validated.error.issues)}`,
+            );
+          }
+
+          const categoryId = item.meta.category
+            ? ensureCategoryId(item.meta.category)
+            : null;
+          const seriesId = item.meta.series
+            ? ensureSeriesId(item.meta.series)
+            : null;
+
+          postsService.create({
+            ...validated.data,
+            categoryId,
+            seriesId,
           });
           summary.created += 1;
         } catch (err) {
           summary.failed.push({
-            filename: file.filename,
+            filename: item.filename,
             reason: err instanceof Error ? err.message : "解析或保存失败",
           });
         }
@@ -542,7 +749,7 @@ export function createPortabilityService(db: AppDatabase) {
           : input.format;
 
       let parsedItems: Array<{
-        title: string;
+        title?: string;
         url: string;
         description?: string;
         category?: string;
@@ -552,6 +759,7 @@ export function createPortabilityService(db: AppDatabase) {
         isVisible?: boolean;
         sortOrder?: number;
       }> = [];
+      let malformedCount = 0;
 
       if (format === "json") {
         let json: unknown;
@@ -567,16 +775,41 @@ export function createPortabilityService(db: AppDatabase) {
               Array.isArray((json as { items?: unknown[] }).items)
             ? (json as { items: unknown[] }).items
             : [];
-        parsedItems = arr.filter(
-          (item): item is { title: string; url: string } =>
-            Boolean(
-              item &&
-                typeof item === "object" &&
-                typeof (item as { url?: unknown }).url === "string",
-            ),
-        );
+        if (arr.length > MAX_BOOKMARK_IMPORT_ITEMS) {
+          throw errors.validation(
+            `单次最多导入 ${MAX_BOOKMARK_IMPORT_ITEMS} 条书签（当前 ${arr.length} 条），请分批导入`,
+          );
+        }
+        for (const entry of arr) {
+          if (
+            entry &&
+            typeof entry === "object" &&
+            typeof (entry as { url?: unknown }).url === "string"
+          ) {
+            parsedItems.push(
+              entry as {
+                title?: string;
+                url: string;
+                description?: string;
+                category?: string;
+                icon?: string;
+                tags?: string;
+                isFeatured?: boolean;
+                isVisible?: boolean;
+                sortOrder?: number;
+              },
+            );
+          } else {
+            malformedCount += 1;
+          }
+        }
       } else {
         parsedItems = parseNetscapeBookmarksHtml(trimmed);
+        if (parsedItems.length > MAX_BOOKMARK_IMPORT_ITEMS) {
+          throw errors.validation(
+            `单次最多导入 ${MAX_BOOKMARK_IMPORT_ITEMS} 条书签（当前 ${parsedItems.length} 条），请分批导入`,
+          );
+        }
       }
 
       const existingUrls = new Set(
@@ -584,16 +817,16 @@ export function createPortabilityService(db: AppDatabase) {
           .select({ url: bookmark.url })
           .from(bookmark)
           .all()
-          .map((row) => row.url.trim().toLowerCase()),
+          .map((row) => normalizeBookmarkUrlKey(row.url)),
       );
 
       let created = 0;
       let skipped = 0;
-      let failed = 0;
+      let failed = malformedCount;
 
       const validatedToInsert: Array<ReturnType<typeof createBookmarkInput.parse>> = [];
-      for (const item of parsedItems.slice(0, 1000)) {
-        const normalizedUrl = item.url.trim().toLowerCase();
+      for (const item of parsedItems) {
+        const normalizedUrl = normalizeBookmarkUrlKey(item.url);
         if (existingUrls.has(normalizedUrl)) {
           skipped += 1;
           continue;
@@ -622,29 +855,32 @@ export function createPortabilityService(db: AppDatabase) {
 
       if (validatedToInsert.length > 0) {
         const now = new Date();
-        db.transaction(
-          (tx) => {
-            for (const entry of validatedToInsert) {
-              tx.insert(bookmark)
-                .values({
-                  title: entry.title.trim() || fallbackTitleFromUrl(entry.url),
-                  url: entry.url,
-                  description: entry.description,
-                  category: entry.category,
-                  icon: entry.icon,
-                  tags: entry.tags,
-                  isFeatured: entry.isFeatured,
-                  sortOrder: entry.sortOrder,
-                  isVisible: entry.isVisible,
-                  createdAt: now,
-                  updatedAt: now,
-                })
-                .run();
-              created += 1;
-            }
-          },
-          { behavior: "immediate" },
-        );
+        for (let i = 0; i < validatedToInsert.length; i += BOOKMARK_INSERT_BATCH_SIZE) {
+          const chunk = validatedToInsert.slice(i, i + BOOKMARK_INSERT_BATCH_SIZE);
+          db.transaction(
+            (tx) => {
+              for (const entry of chunk) {
+                tx.insert(bookmark)
+                  .values({
+                    title: entry.title.trim() || fallbackTitleFromUrl(entry.url),
+                    url: entry.url,
+                    description: entry.description,
+                    category: entry.category,
+                    icon: entry.icon,
+                    tags: entry.tags,
+                    isFeatured: entry.isFeatured,
+                    sortOrder: entry.sortOrder,
+                    isVisible: entry.isVisible,
+                    createdAt: now,
+                    updatedAt: now,
+                  })
+                  .run();
+                created += 1;
+              }
+            },
+            { behavior: "immediate" },
+          );
+        }
         invalidateDbCache(db, ["bookmarks"]);
       }
 

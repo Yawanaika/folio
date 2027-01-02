@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
+import { MAX_SEARCH_QUERY_LENGTH } from "@/lib/search-constants";
 import type { SearchResult } from "@/server/modules/search/contracts";
 import { formatEditorialDate, hostnameOf, postHref } from "../_components/format";
 
@@ -48,18 +49,20 @@ export function SearchClient({
   initialQuery,
   initialKind = "",
   initialResult = null,
+  initialError = null,
 }: {
   initialQuery: string;
   initialKind?: SearchFilterKind;
   initialResult?: SearchResult | null;
+  initialError?: string | null;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [kind, setKind] = useState<SearchFilterKind>(initialKind);
   const [result, setResult] = useState<SearchResult | null>(initialResult);
   const [loading, setLoading] = useState(
-    () => Boolean(initialQuery.trim()) && !initialResult,
+    () => Boolean(initialQuery.trim()) && !initialResult && !initialError,
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -72,12 +75,19 @@ export function SearchClient({
   const runSearch = useCallback(
     async (term: string, filterKind: SearchFilterKind) => {
       abortRef.current?.abort();
-      const cleaned = term.trim();
+      const cleaned = term.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
       if (!cleaned) {
         abortRef.current = null;
         setLoading(false);
         setError(null);
         setResult(null);
+        return;
+      }
+      if (cleaned.length > MAX_SEARCH_QUERY_LENGTH) {
+        abortRef.current = null;
+        setLoading(false);
+        setResult(null);
+        setError(`搜索关键词不能超过 ${MAX_SEARCH_QUERY_LENGTH} 个字符`);
         return;
       }
 
@@ -93,7 +103,18 @@ export function SearchClient({
         });
         if (!res.ok) {
           if (!controller.signal.aborted) {
-            setError("搜索服务暂时不可用");
+            setResult(null);
+            if (res.status === 400 || res.status === 422) {
+              const errBody = (await res.json().catch(() => null)) as {
+                error?: { message?: string };
+              } | null;
+              setError(
+                errBody?.error?.message ||
+                  `搜索关键词不能超过 ${MAX_SEARCH_QUERY_LENGTH} 个字符`,
+              );
+            } else {
+              setError("搜索服务暂时不可用");
+            }
           }
           return;
         }
@@ -104,6 +125,7 @@ export function SearchClient({
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         if (!controller.signal.aborted) {
+          setResult(null);
           setError(err instanceof Error ? err.message : "搜索失败");
         }
       } finally {
@@ -117,16 +139,31 @@ export function SearchClient({
   );
 
   useEffect(() => {
-    const cleaned = initialQuery.trim();
-    if (!cleaned || initialResult) return;
+    const cleaned = initialQuery.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+    if (!cleaned || initialResult || initialError) return;
+    if (cleaned.length > MAX_SEARCH_QUERY_LENGTH) {
+      return;
+    }
     const controller = new AbortController();
     abortRef.current = controller;
     const params = new URLSearchParams({ q: cleaned, limit: "30" });
+    if (initialKind) params.set("kind", initialKind);
     void fetch(`/api/search?${params.toString()}`, {
       signal: controller.signal,
     })
-      .then((res) => {
-        if (!res.ok) throw new Error("搜索服务暂时不可用");
+      .then(async (res) => {
+        if (!res.ok) {
+          if (res.status === 400 || res.status === 422) {
+            const errBody = (await res.json().catch(() => null)) as {
+              error?: { message?: string };
+            } | null;
+            throw new Error(
+              errBody?.error?.message ||
+                `搜索关键词不能超过 ${MAX_SEARCH_QUERY_LENGTH} 个字符`,
+            );
+          }
+          throw new Error("搜索服务暂时不可用");
+        }
         return res.json() as Promise<SearchResult>;
       })
       .then((data) => {
@@ -135,6 +172,7 @@ export function SearchClient({
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
         if (!controller.signal.aborted) {
+          setResult(null);
           setError(err instanceof Error ? err.message : "搜索失败");
         }
       })
@@ -149,7 +187,7 @@ export function SearchClient({
         abortRef.current = null;
       }
     };
-  }, [initialQuery, initialResult]);
+  }, [initialError, initialKind, initialQuery, initialResult]);
 
   function syncSearchUrl(term: string, filterKind: SearchFilterKind) {
     if (typeof window === "undefined") return;
@@ -173,9 +211,7 @@ export function SearchClient({
   function onSwitchKind(nextKind: SearchFilterKind) {
     setKind(nextKind);
     syncSearchUrl(query, nextKind);
-    if (query.trim()) {
-      void runSearch(query, nextKind);
-    }
+    void runSearch(query, nextKind);
   }
 
   return (
@@ -185,6 +221,7 @@ export function SearchClient({
           type="search"
           className="search-input"
           placeholder="输入关键词检索文章、笔记、碎碎念、书签、项目、动漫与相册…"
+          maxLength={MAX_SEARCH_QUERY_LENGTH}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           aria-label="站内搜索"

@@ -4,6 +4,7 @@ import { getDb } from "@/server/db/client";
 import { getPublicSiteUrl } from "@/server/env";
 import { getAlbumsService } from "@/server/modules/albums";
 import { getPostsService } from "@/server/modules/posts";
+import { RESERVED_STANDALONE_PAGE_SLUGS } from "@/server/modules/posts/reserved-routes";
 import { getSeriesService } from "@/server/modules/series";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
 
@@ -56,35 +57,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
             priority: 0.7,
           }));
 
-        const reservedSlugs = new Set([
-          "about",
-          "admin",
-          "anime",
-          "api",
-          "archive",
-          "bookmarks",
-          "books",
-          "categories",
-          "friends",
-          "games",
-          "go",
-          "graph",
-          "guestbook",
-          "m",
-          "memos",
-          "music",
-          "notes",
-          "now",
-          "photos",
-          "posts",
-          "projects",
-          "search",
-          "series",
-          "tags",
-        ]);
         const standalonePages = postsService.listPublishedPages(100);
         const pageEntries: MetadataRoute.Sitemap = standalonePages
-          .filter((item) => !reservedSlugs.has(item.slug))
+          .filter(
+            (item) =>
+              item.slug !== "about" &&
+              !RESERVED_STANDALONE_PAGE_SLUGS.has(item.slug),
+          )
           .map((item) => ({
             url: `${siteUrl}/${encodeURIComponent(item.slug)}`,
             lastModified: new Date(item.updatedAt),

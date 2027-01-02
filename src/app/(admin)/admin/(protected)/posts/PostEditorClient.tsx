@@ -168,6 +168,7 @@ export function PostEditorClient({
   });
 
   const [saving, setSaving] = useState(false);
+  const [discardingDraft, setDiscardingDraft] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [draftState, setDraftState] = useState<string>("");
   const [pendingDraft, setPendingDraft] = useState<PostDraftDto | null>(
@@ -175,6 +176,7 @@ export function PostEditorClient({
   );
   const [notice, setNotice] = useState<AdminNotice>(null);
   const savingRef = useRef(false);
+  const discardingDraftRef = useRef(false);
   const uploadingRef = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autosaveSeqRef = useRef(0);
@@ -818,16 +820,24 @@ export function PostEditorClient({
   }
 
   async function discardDraft() {
-    if (!initialPost) return;
+    if (!initialPost || discardingDraftRef.current) return;
+    discardingDraftRef.current = true;
+    setDiscardingDraft(true);
     try {
       await adminApi.delete(`/api/admin/posts/${initialPost.id}/draft`);
-      lastCleanSnapshotRef.current = JSON.stringify(buildSnapshot());
+      // Keep lastCleanSnapshotRef pointing to the server-loaded saved state so
+      // edits typed before or during draft deletion still trigger beforeunload
+      // warnings and schedule a fresh autosave once pendingDraft clears.
       setPendingDraft(null);
+      setDraftState("");
     } catch (err) {
       setNotice({
         type: "error",
         text: getApiErrorMessage(err, "丢弃草稿失败"),
       });
+    } finally {
+      discardingDraftRef.current = false;
+      setDiscardingDraft(false);
     }
   }
 
@@ -943,9 +953,10 @@ export function PostEditorClient({
             <button
               type="button"
               className="admin-btn admin-btn-sm"
+              disabled={discardingDraft}
               onClick={() => void discardDraft()}
             >
-              丢弃
+              {discardingDraft ? "丢弃中…" : "丢弃"}
             </button>
           </div>
         </div>

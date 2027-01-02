@@ -66,6 +66,7 @@ export const post = sqliteTable(
     readingTime: integer("reading_time").notNull().default(0),
     publishedAt: integer("published_at", { mode: "timestamp_ms" }),
     scheduledAt: integer("scheduled_at", { mode: "timestamp_ms" }),
+    linksIndexed: booleanColumn("links_indexed", false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -83,6 +84,13 @@ export const post = sqliteTable(
       t.isPinned,
       t.publishedAt,
       t.id,
+    ),
+    index("idx_post_status_pinned_published_id_kind").on(
+      t.status,
+      t.isPinned,
+      t.publishedAt,
+      t.id,
+      t.kind,
     ),
     index("idx_post_status_kind_updated_id").on(
       t.status,
@@ -155,5 +163,19 @@ export const postLink = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.sourcePostId, t.targetPostId] }),
     index("idx_post_link_target").on(t.targetPostId),
+  ],
+);
+
+export const postLinkTarget = sqliteTable(
+  "post_link_target",
+  {
+    sourcePostId: integer("source_post_id")
+      .notNull()
+      .references(() => post.id, { onDelete: "cascade" }),
+    targetSlug: text("target_slug").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sourcePostId, t.targetSlug] }),
+    index("idx_post_link_target_slug").on(t.targetSlug, t.sourcePostId),
   ],
 );

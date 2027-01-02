@@ -98,10 +98,7 @@ export async function GET(request: Request) {
                     siteUrl,
                   )
                 : "";
-              const categoriesXml = memo.tags
-                .split(/[,，\s]+/)
-                .map((t) => t.replace(/^#/, "").trim())
-                .filter(Boolean)
+              const categoriesXml = memo.tagList
                 .map((t) => `<category>${escapeXml(t)}</category>`)
                 .join("");
 

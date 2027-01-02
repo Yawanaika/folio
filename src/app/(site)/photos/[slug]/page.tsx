@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { normalizeRouteSlugParam } from "@/lib/route-slug";
 import { getServerContentAccessContext } from "@/server/auth/content-unlock";
 import { getAlbumsService } from "@/server/modules/albums";
 import { buildPageMetadata } from "@/server/modules/settings";
@@ -14,7 +15,8 @@ export async function generateMetadata({
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
+  const slug = normalizeRouteSlugParam(rawSlug);
   const detail = getAlbumsService().getPublicAlbumBySlug(slug);
   if (!detail) {
     return buildPageMetadata({
@@ -43,7 +45,8 @@ export default async function AlbumStandalonePage({
 }: {
   params: Promise<{ slug: string }>;
 }) {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
+  const slug = normalizeRouteSlugParam(rawSlug);
   const accessCtx = await getServerContentAccessContext();
   const detail = getAlbumsService().getPublicAlbumBySlug(slug, accessCtx);
   if (!detail) notFound();

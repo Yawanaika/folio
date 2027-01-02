@@ -232,6 +232,10 @@ export interface AdminCommentDto {
 export interface CommentListResult {
   items: PublicCommentDto[];
   total: number;
+  rootTotal?: number;
+  page?: number;
+  size?: number;
+  totalPages?: number;
   turnstileSiteKey?: string;
 }
 

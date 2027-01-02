@@ -6,6 +6,7 @@ export type CacheDomain =
   | "settings"
   | "media"
   | "posts"
+  | "postStats"
   | "taxonomy"
   | "memos"
   | "albums"
@@ -28,6 +29,7 @@ const ALL_DOMAINS: readonly CacheDomain[] = [
   "settings",
   "media",
   "posts",
+  "postStats",
   "taxonomy",
   "memos",
   "albums",
@@ -134,6 +136,10 @@ export class DbRuntimeCache {
    * - `number`: earliest scheduled timestamp in ms
    */
   public nextScheduledAt: number | null | undefined = undefined;
+  /** True once verified that no `memo` rows have `tags_indexed = 0`. */
+  public memoTagsSynced = false;
+  /** True once verified that no `post` rows have `links_indexed = 0`. */
+  public postLinksSynced = false;
 
   constructor(sqlite: Database.Database | null) {
     this.sqlite = sqlite;
@@ -210,6 +216,8 @@ export class DbRuntimeCache {
     }
     this.entries.clear();
     this.nextScheduledAt = undefined;
+    this.memoTagsSynced = false;
+    this.postLinksSynced = false;
   }
 
   public getEpoch(domain: CacheDomain): number {
@@ -258,6 +266,51 @@ export class DbRuntimeCache {
     if (changes !== null) {
       this.lastKnownChanges = changes;
     }
+  }
+
+  public peek<T>(domains: readonly CacheDomain[], key: string): T | undefined {
+    const now = Date.now();
+    this.syncExternalWrites(now);
+    const existing = this.entries.get(key);
+    if (!existing) return undefined;
+    if (existing.expiresAt !== 0 && existing.expiresAt <= now) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    if (existing.domains.length !== domains.length) return undefined;
+    for (let i = 0; i < existing.domains.length; i++) {
+      if (
+        existing.domains[i] !== domains[i] ||
+        (this.epochs.get(existing.domains[i]!) ?? 1) !== existing.epochs[i]
+      ) {
+        this.entries.delete(key);
+        return undefined;
+      }
+    }
+    return existing.value as T;
+  }
+
+  public set<T>(
+    domains: readonly CacheDomain[],
+    key: string,
+    value: T,
+    options?: { ttlMs?: number; maxEntries?: number },
+  ): void {
+    const now = Date.now();
+    const maxEntries = options?.maxEntries ?? DEFAULT_MAX_ENTRIES;
+    while (this.entries.size >= maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+    const capturedEpochs = domains.map((d) => this.epochs.get(d) ?? 1);
+    const ttlMs = options?.ttlMs ?? 0;
+    this.entries.set(key, {
+      value,
+      domains,
+      epochs: capturedEpochs,
+      expiresAt: ttlMs > 0 ? now + ttlMs : 0,
+    });
   }
 
   public getOrCompute<T>(

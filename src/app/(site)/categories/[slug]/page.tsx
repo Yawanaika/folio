@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { normalizeRouteSlugParam } from "@/lib/route-slug";
 import { getPostsService } from "@/server/modules/posts";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { getTaxonomyService } from "@/server/modules/taxonomy";
@@ -17,7 +18,8 @@ export async function generateMetadata({
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
+  const slug = normalizeRouteSlugParam(rawSlug);
   const cat = getTaxonomyService().getCategoryBySlug(slug);
   if (!cat) {
     return buildPageMetadata({
@@ -40,7 +42,8 @@ export default async function CategoryDetailPage({
   params: Promise<{ slug: string }>;
   searchParams: Promise<{ page?: string }>;
 }) {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
+  const slug = normalizeRouteSlugParam(rawSlug);
   const sp = await searchParams;
   const page = Math.max(1, Number(sp.page) || 1);
   const cat = getTaxonomyService().getCategoryBySlug(slug);

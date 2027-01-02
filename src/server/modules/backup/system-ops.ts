@@ -26,7 +26,7 @@ import {
   siteSetting,
   tag,
 } from "@/server/db/schema";
-import { env } from "@/server/env";
+import { env, getPublicSiteUrl } from "@/server/env";
 import { errors } from "@/server/http/errors";
 import { createAnimeService } from "@/server/modules/anime/service";
 import { getLastDeadLinkReport } from "@/server/modules/bookmarks/dead-links";
@@ -41,6 +41,7 @@ import {
   reconcileDatabase,
   type ReconcileSummary,
 } from "@/server/storage/reconcile-core";
+import { parseMemoTags } from "@/server/storage/memo-tags";
 import type {
   OnlineReconcileResult,
   ReadableArchiveCounts,
@@ -378,7 +379,7 @@ export function runOnlineReconcile(
   }
 
   const startedAt = Date.now();
-  const summary = reconcileDatabase(sqlite);
+  const summary = reconcileDatabase(sqlite, { siteUrl: getPublicSiteUrl() });
   try {
     sqlite.pragma("wal_checkpoint(PASSIVE)");
   } catch {
@@ -880,18 +881,21 @@ export function exportReadableSiteArchive(
   const memosMd = [
     "# 碎碎念归档",
     "",
-    ...payload.memos.flatMap((m) => [
-      `## #${m.id} · ${m.createdAt.slice(0, 16).replace("T", " ")}${m.mood ? ` · ${m.mood}` : ""}${m.visibility !== "public" ? ` (${m.visibility})` : ""}`,
-      "",
-      m.content,
-      m.tags ? `\n标签：${m.tags}` : "",
-      m.images.length > 0
-        ? `\n${m.images.map((u, idx) => `![配图 ${idx + 1}](${u})`).join("\n")}`
-        : "",
-      "",
-      "---",
-      "",
-    ]),
+    ...payload.memos.flatMap((m) => {
+      const mergedTags = parseMemoTags(m.tags, m.content).join(", ");
+      return [
+        `## #${m.id} · ${m.createdAt.slice(0, 16).replace("T", " ")}${m.mood ? ` · ${m.mood}` : ""}${m.visibility !== "public" ? ` (${m.visibility})` : ""}`,
+        "",
+        m.content,
+        mergedTags ? `\n标签：${mergedTags}` : "",
+        m.images.length > 0
+          ? `\n${m.images.map((u, idx) => `![配图 ${idx + 1}](${u})`).join("\n")}`
+          : "",
+        "",
+        "---",
+        "",
+      ];
+    }),
   ].join("\n");
   entries.push({
     name: "folio-archive/memos.md",

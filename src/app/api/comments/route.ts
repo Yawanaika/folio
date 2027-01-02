@@ -39,6 +39,16 @@ export async function GET(request: Request) {
       if (!Number.isInteger(rawTargetId) || rawTargetId < 0) {
         throw errors.badRequest("评论目标 ID 无效");
       }
+      const rawPage = url.searchParams.get("page");
+      const rawSize = url.searchParams.get("size");
+      const page = rawPage ? Number(rawPage) : 1;
+      const size = rawSize ? Number(rawSize) : 50;
+      if (!Number.isInteger(page) || page < 1) {
+        throw errors.badRequest("评论页码无效");
+      }
+      if (!Number.isInteger(size) || size < 1 || size > 100) {
+        throw errors.badRequest("每页评论条数无效");
+      }
       const commentsService = getCommentsService();
       const targetType = parsedType.data;
       const targetMeta = commentsService.getTargetAccessMeta(
@@ -71,7 +81,10 @@ export async function GET(request: Request) {
         }
       }
 
-      const result = commentsService.listPublic(targetType, rawTargetId);
+      const result = commentsService.listPublic(targetType, rawTargetId, {
+        page,
+        size,
+      });
       const moderation = commentsService.getModerationSettings();
       const turnstileSiteKey =
         moderation.turnstileEnabled && moderation.turnstileSiteKey.trim()

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { MAX_SEARCH_QUERY_LENGTH } from "@/lib/search-constants";
 import { getSearchService } from "@/server/modules/search";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { SearchClient } from "./SearchClient";
@@ -43,20 +44,27 @@ export default async function SearchPage({
   searchParams: Promise<{ q?: string; kind?: string }>;
 }) {
   const sp = await searchParams;
-  const initialQuery = (sp.q ?? "").trim().slice(0, 120);
+  const initialQuery = (sp.q ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .trim();
   const rawKind = (sp.kind ?? "").trim();
   const initialKind: InitialSearchKind = VALID_SEARCH_KINDS.has(
     rawKind as Exclude<InitialSearchKind, "">,
   )
     ? (rawKind as InitialSearchKind)
     : "";
-  const initialResult = initialQuery
-    ? getSearchService().search({
-        q: initialQuery,
-        ...(initialKind ? { kind: initialKind } : {}),
-        limit: 30,
-      })
-    : null;
+  const initialError =
+    initialQuery.length > MAX_SEARCH_QUERY_LENGTH
+      ? `搜索关键词不能超过 ${MAX_SEARCH_QUERY_LENGTH} 个字符`
+      : null;
+  const initialResult =
+    initialQuery && !initialError
+      ? getSearchService().search({
+          q: initialQuery,
+          ...(initialKind ? { kind: initialKind } : {}),
+          limit: 30,
+        })
+      : null;
 
   return (
     <div className="sheet-enter">
@@ -76,6 +84,7 @@ export default async function SearchPage({
         initialQuery={initialQuery}
         initialKind={initialKind}
         initialResult={initialResult}
+        initialError={initialError}
       />
     </div>
   );

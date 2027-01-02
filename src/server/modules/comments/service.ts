@@ -343,16 +343,26 @@ export function createCommentsService(db: AppDatabase) {
     listPublic(
       targetType: CommentTargetType,
       targetId = 0,
+      options: { page?: number; size?: number } = {},
     ): CommentListResult {
       const normalizedTargetId = targetType === "guestbook" ? 0 : targetId;
-      const cacheKey = `comments:public:${targetType}:${normalizedTargetId}`;
+      const page = Math.max(1, Math.trunc(options.page ?? 1));
+      const size = Math.min(100, Math.max(1, Math.trunc(options.size ?? 50)));
+      const cacheKey = `comments:public:${targetType}:${normalizedTargetId}:${page}:${size}`;
 
       return getDbCache(db).getOrCompute(
         ["comments", "settings", "media", "posts", "memos", "albums"],
         cacheKey,
         () => {
           if (!isTargetPublic(targetType, normalizedTargetId)) {
-            return { items: [], total: 0 };
+            return {
+              items: [],
+              total: 0,
+              rootTotal: 0,
+              page,
+              size,
+              totalPages: 0,
+            };
           }
 
           const owner = resolveOwnerProfile();
@@ -392,103 +402,95 @@ export function createCommentsService(db: AppDatabase) {
             };
           };
 
-          // Guestbook displays newest top-level greetings first: query newest 500
-          // roots directly so entries beyond #500 are never silently truncated.
-          if (targetType === "guestbook") {
-            const rootRows = db
-              .select()
-              .from(comment)
-              .where(
-                and(
-                  eq(comment.targetType, "guestbook"),
-                  eq(comment.targetId, 0),
-                  eq(comment.status, "approved"),
-                  isNull(comment.parentId),
-                ),
-              )
-              .orderBy(desc(comment.createdAt), desc(comment.id))
-              .limit(500)
-              .all();
-
-            const roots: PublicCommentDto[] = [];
-            const rootById = new Map<number, PublicCommentDto>();
-            for (const row of rootRows) {
-              const dto = toPublicDto(row);
-              roots.push(dto);
-              rootById.set(dto.id, dto);
-            }
-
-            let visibleCount = roots.length;
-            const rootIds = roots.map((r) => r.id);
-            for (let i = 0; i < rootIds.length; i += 500) {
-              const replyRows = db
-                .select()
-                .from(comment)
-                .where(
-                  and(
-                    eq(comment.targetType, "guestbook"),
-                    eq(comment.targetId, 0),
-                    eq(comment.status, "approved"),
-                    inArray(comment.parentId, rootIds.slice(i, i + 500)),
-                  ),
-                )
-                .orderBy(asc(comment.createdAt), asc(comment.id))
-                .all();
-              for (const replyRow of replyRows) {
-                const parentDto = replyRow.parentId
-                  ? rootById.get(replyRow.parentId)
-                  : undefined;
-                if (parentDto) {
-                  parentDto.replies.push(toPublicDto(replyRow));
-                  visibleCount += 1;
-                }
-              }
-            }
-
-            return {
-              items: roots,
-              total: visibleCount,
-            };
-          }
-
-          const rows = db
-            .select()
+          const rootCountRow = db
+            .select({ count: sql<number>`count(*)` })
             .from(comment)
             .where(
               and(
                 eq(comment.targetType, targetType),
                 eq(comment.targetId, normalizedTargetId),
                 eq(comment.status, "approved"),
+                isNull(comment.parentId),
               ),
             )
-            .orderBy(asc(comment.createdAt), asc(comment.id))
-            .limit(500)
-            .all();
+            .get();
+          const rootTotal = Number(rootCountRow?.count ?? 0);
+          const totalPages = rootTotal === 0 ? 0 : Math.ceil(rootTotal / size);
 
-          const byId = new Map<number, PublicCommentDto>();
+          const visibleCountRow = db
+            .select({ count: sql<number>`count(*)` })
+            .from(comment)
+            .where(
+              and(
+                eq(comment.targetType, targetType),
+                eq(comment.targetId, normalizedTargetId),
+                eq(comment.status, "approved"),
+                sql`(${comment.parentId} IS NULL OR EXISTS (SELECT 1 FROM "comment" p WHERE p."id" = ${comment.parentId} AND p."target_type" = ${targetType} AND p."target_id" = ${normalizedTargetId} AND p."status" = 'approved'))`,
+              ),
+            )
+            .get();
+          const visibleTotal = Number(visibleCountRow?.count ?? 0);
+
+          const offset = (page - 1) * size;
+          const rootRows =
+            rootTotal === 0 || offset >= rootTotal
+              ? []
+              : db
+                  .select()
+                  .from(comment)
+                  .where(
+                    and(
+                      eq(comment.targetType, targetType),
+                      eq(comment.targetId, normalizedTargetId),
+                      eq(comment.status, "approved"),
+                      isNull(comment.parentId),
+                    ),
+                  )
+                  .orderBy(desc(comment.createdAt), desc(comment.id))
+                  .limit(size)
+                  .offset(offset)
+                  .all();
+
           const roots: PublicCommentDto[] = [];
-          for (const row of rows) {
-            byId.set(row.id, toPublicDto(row));
+          const rootById = new Map<number, PublicCommentDto>();
+          for (const row of rootRows) {
+            const dto = toPublicDto(row);
+            roots.push(dto);
+            rootById.set(dto.id, dto);
           }
 
-          let visibleCount = 0;
-          for (const dto of byId.values()) {
-            if (dto.parentId) {
-              const parentDto = byId.get(dto.parentId);
+          const rootIds = roots.map((r) => r.id);
+          if (rootIds.length > 0) {
+            const replyRows = db
+              .select()
+              .from(comment)
+              .where(
+                and(
+                  eq(comment.targetType, targetType),
+                  eq(comment.targetId, normalizedTargetId),
+                  eq(comment.status, "approved"),
+                  inArray(comment.parentId, rootIds),
+                ),
+              )
+              .orderBy(asc(comment.createdAt), asc(comment.id))
+              .all();
+            for (const replyRow of replyRows) {
+              const parentDto = replyRow.parentId
+                ? rootById.get(replyRow.parentId)
+                : undefined;
               if (parentDto) {
-                parentDto.replies.push(dto);
-                visibleCount += 1;
+                parentDto.replies.push(toPublicDto(replyRow));
               }
-              // Skip orphaned replies whose parent is pending/spam/deleted.
-            } else {
-              roots.push(dto);
-              visibleCount += 1;
             }
           }
 
           return {
             items: roots,
-            total: visibleCount,
+            total: visibleTotal,
+            rootTotal,
+            page,
+            size,
+            totalPages,
           };
         },
       );

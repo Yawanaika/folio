@@ -1,3 +1,4 @@
+import { normalizeRouteSlugParam } from "@/lib/route-slug";
 import {
   getRequestContentAccessContext,
   hasContentAccess,
@@ -18,7 +19,8 @@ export async function GET(
 ) {
   return handle(
     async () => {
-      const { slug } = await context.params;
+      const { slug: rawSlug } = await context.params;
+      const slug = normalizeRouteSlugParam(rawSlug);
       const posts = getPostsService();
       const post = posts.getPublicBySlug(slug);
       if (!post) throw errors.notFound("文章不存在");

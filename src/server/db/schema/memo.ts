@@ -1,4 +1,10 @@
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core";
 import { booleanColumn, createdAt, updatedAt } from "./columns";
 import type { ContentVisibility } from "./post";
 
@@ -23,6 +29,7 @@ export const memo = sqliteTable(
     accessHint: text("access_hint").notNull().default(""),
     likes: integer("likes").notNull().default(0),
     commentCount: integer("comment_count").notNull().default(0),
+    tagsIndexed: booleanColumn("tags_indexed", false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -32,5 +39,28 @@ export const memo = sqliteTable(
       t.isPinned,
       t.createdAt,
     ),
+    index("idx_memo_public_vis_pinned_created_id").on(
+      t.isPublic,
+      t.visibility,
+      t.isPinned,
+      t.createdAt,
+      t.id,
+    ),
+  ],
+);
+
+export const memoTag = sqliteTable(
+  "memo_tag",
+  {
+    tag: text("tag").notNull(),
+    tagLower: text("tag_lower").notNull(),
+    memoId: integer("memo_id")
+      .notNull()
+      .references(() => memo.id, { onDelete: "cascade" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.tag, t.memoId] }),
+    index("idx_memo_tag_lower_memo").on(t.tagLower, t.memoId),
+    index("idx_memo_tag_memo_id").on(t.memoId),
   ],
 );

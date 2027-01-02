@@ -1,6 +1,7 @@
 import "server-only";
 import { desc } from "drizzle-orm";
 import { getDb, type AppDatabase } from "@/server/db/client";
+import { getPublicSiteUrl } from "@/server/env";
 import {
   post,
   postLink,
@@ -76,11 +77,12 @@ export function getDigitalGardenHealth(
 
   const existingSlugs = new Set(allPosts.map((p) => p.slug.toLowerCase()));
 
+  const siteUrl = getPublicSiteUrl();
   // 1. Dangling [[wikilinks]] & broken internal post/note references
   const danglingMap = new Map<string, DanglingWikilinkEntry["sources"]>();
   for (const row of allPosts) {
     if (row.status === "archived") continue;
-    const targets = extractInternalLinks(row.content);
+    const targets = extractInternalLinks(row.content, { siteUrl });
     for (const targetSlug of targets) {
       const norm = targetSlug.trim().toLowerCase();
       if (!norm || existingSlugs.has(norm)) continue;

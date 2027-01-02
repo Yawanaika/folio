@@ -25,7 +25,7 @@ import {
 import { hashContentPasswordSync } from "@/server/auth/content-unlock";
 import type { AppDatabase } from "@/server/db/client";
 import { escapeLikePattern, isSqliteUniqueError } from "@/server/db/errors";
-import { env } from "@/server/env";
+import { env, getPublicSiteUrl } from "@/server/env";
 import {
   category,
   comment,
@@ -33,6 +33,7 @@ import {
   post,
   postDraft,
   postLink,
+  postLinkTarget,
   postRevision,
   postTag,
   redirectRule,
@@ -49,6 +50,7 @@ import {
 import { computeTextMetrics, extractInternalLinks } from "@/server/markdown";
 import {
   batchPostsInput,
+  postSlugSchema,
   postSnapshotSchema,
   type AdminPostListQuery,
   type BatchPostsInput,
@@ -67,15 +69,37 @@ import {
   type PublicPostListQuery,
   type UpdatePostInput,
 } from "./contracts";
+import {
+  isReservedAutoRedirectSourcePath,
+  isReservedStandalonePageSlug,
+} from "./reserved-routes";
+
+const AUTO_REDIRECT_NOTE_PREFIX = "文章改名自动重定向（#";
+
+function buildAutoRedirectNote(postId: number): string {
+  return `${AUTO_REDIRECT_NOTE_PREFIX}${postId}）`;
+}
+
+function assertAllowedPostSlug(kind: PostKind, slug: string): void {
+  if (kind === "page" && isReservedStandalonePageSlug(slug)) {
+    throw errors.conflict(
+      `独立页面 Slug "${slug}" 与系统内置路由冲突，已被保留，请更换其他地址`,
+    );
+  }
+}
 
 function slugifyTagName(name: string): string {
   const normalized = name
     .trim()
     .toLowerCase()
+    .replace(/\+/g, "-plus-")
+    .replace(/#/g, "-sharp-")
     .replace(/[^\p{L}\p{N}\s-]/gu, "")
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120)
+    .replace(/^-+|-+$/g, "");
   return normalized || `tag-${Date.now().toString(36)}`;
 }
 
@@ -106,10 +130,11 @@ function buildFallbackPostSlugBase(
     .replace(/[^a-z0-9\s-]/g, " ")
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 80);
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80)
+    .replace(/^-+|-+$/g, "");
 
-  if (ascii.length >= 3) {
+  if (ascii.length >= 3 && postSlugSchema.safeParse(ascii).success) {
     return { base: ascii, appendSuffixByDefault: false };
   }
 
@@ -126,6 +151,7 @@ function resolveUniquePostSlug(
 ): string {
   const explicit = rawSlug?.trim();
   if (explicit) {
+    assertAllowedPostSlug(kind, explicit);
     return explicit;
   }
 
@@ -135,7 +161,8 @@ function resolveUniquePostSlug(
     now,
   );
 
-  if (!appendSuffixByDefault) {
+  const baseAllowed = !(kind === "page" && isReservedStandalonePageSlug(base));
+  if (!appendSuffixByDefault && baseAllowed && postSlugSchema.safeParse(base).success) {
     const taken = tx
       .select({ id: post.id })
       .from(post)
@@ -146,7 +173,13 @@ function resolveUniquePostSlug(
 
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const suffix = crypto.randomBytes(3).toString("hex");
-    const candidate = `${base}-${suffix}`.slice(0, 160);
+    const safePrefix =
+      base
+        .slice(0, 160 - 1 - suffix.length)
+        .replace(/^-+|-+$/g, "") || kind;
+    const candidate = `${safePrefix}-${suffix}`;
+    if (!postSlugSchema.safeParse(candidate).success) continue;
+    if (kind === "page" && isReservedStandalonePageSlug(candidate)) continue;
     const taken = tx
       .select({ id: post.id })
       .from(post)
@@ -180,6 +213,7 @@ const POST_SUMMARY_COLUMNS = {
   readingTime: post.readingTime,
   publishedAt: post.publishedAt,
   scheduledAt: post.scheduledAt,
+  linksIndexed: post.linksIndexed,
   createdAt: post.createdAt,
   updatedAt: post.updatedAt,
 } as const;
@@ -356,6 +390,18 @@ export function createPostsService(db: AppDatabase) {
     }
   }
 
+  function fetchLivePostCounters(
+    ids: number[],
+  ): Map<number, { views: number; likes: number }> {
+    if (ids.length === 0) return new Map();
+    const rows = db
+      .select({ id: post.id, views: post.views, likes: post.likes })
+      .from(post)
+      .where(inArray(post.id, ids))
+      .all();
+    return new Map(rows.map((r) => [r.id, { views: r.views, likes: r.likes }]));
+  }
+
   function resolveOrCreateTagIds(
     tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
     tagNamesOrSlugs: string[],
@@ -367,16 +413,56 @@ export function createPostsService(db: AppDatabase) {
 
     const ids: number[] = [];
     for (const raw of cleaned) {
-      const candidateSlug = slugifyTagName(raw);
+      const lowerRaw = raw.toLowerCase();
+      // Match existing tags by exact (case-insensitive) name or exact slug only,
+      // avoiding silent lossy merges (e.g. C / C++ / C#).
       const existing = tx
         .select({ id: tag.id })
         .from(tag)
-        .where(or(eq(tag.slug, raw.toLowerCase()), eq(tag.name, raw), eq(tag.slug, candidateSlug)))
+        .where(
+          or(sql`lower(${tag.name}) = ${lowerRaw}`, eq(tag.slug, lowerRaw)),
+        )
         .get();
 
       if (existing) {
         ids.push(existing.id);
       } else {
+        let candidateSlug = slugifyTagName(raw);
+        if (
+          tx
+            .select({ id: tag.id })
+            .from(tag)
+            .where(eq(tag.slug, candidateSlug))
+            .get()
+        ) {
+          const hash = crypto
+            .createHash("sha256")
+            .update(lowerRaw)
+            .digest("hex")
+            .slice(0, 6);
+          const basePrefix =
+            candidateSlug
+              .slice(0, Math.max(1, 120 - hash.length - 1))
+              .replace(/-+$/g, "") || "tag";
+          candidateSlug = `${basePrefix}-${hash}`;
+          let attempt = 2;
+          while (
+            tx
+              .select({ id: tag.id })
+              .from(tag)
+              .where(eq(tag.slug, candidateSlug))
+              .get()
+          ) {
+            const suffix = `-${hash}-${attempt}`;
+            const p =
+              basePrefix
+                .slice(0, Math.max(1, 120 - suffix.length))
+                .replace(/-+$/g, "") || "tag";
+            candidateSlug = `${p}${suffix}`;
+            attempt += 1;
+          }
+        }
+
         const created = tx
           .insert(tag)
           .values({ name: raw, slug: candidateSlug })
@@ -393,9 +479,26 @@ export function createPostsService(db: AppDatabase) {
     sourcePostId: number,
     content: string,
   ) {
+    tx.delete(postLinkTarget)
+      .where(eq(postLinkTarget.sourcePostId, sourcePostId))
+      .run();
     tx.delete(postLink).where(eq(postLink.sourcePostId, sourcePostId)).run();
-    const targetSlugs = extractInternalLinks(content);
+    tx.update(post)
+      .set({ linksIndexed: true })
+      .where(eq(post.id, sourcePostId))
+      .run();
+
+    const targetSlugs = extractInternalLinks(content, {
+      siteUrl: getPublicSiteUrl(),
+    });
     if (targetSlugs.length === 0) return;
+
+    for (const targetSlug of targetSlugs) {
+      tx.insert(postLinkTarget)
+        .values({ sourcePostId, targetSlug })
+        .onConflictDoNothing()
+        .run();
+    }
 
     const targets = tx
       .select({ id: post.id })
@@ -409,6 +512,88 @@ export function createPostsService(db: AppDatabase) {
         .onConflictDoNothing()
         .run();
     }
+  }
+
+  /**
+   * Lazily indexes any unindexed posts (e.g. upgraded DB or direct SQL inserts)
+   * into `post_link_target` using the partial index `WHERE links_indexed = 0`.
+   * Steady-state cost is a single empty partial-index probe (<0.01ms).
+   */
+  function ensurePostLinkTargetsIndexed(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+  ) {
+    const siteUrl = getPublicSiteUrl();
+    while (true) {
+      const batch = tx
+        .select({ id: post.id, content: post.content })
+        .from(post)
+        .where(eq(post.linksIndexed, false))
+        .limit(500)
+        .all();
+      if (batch.length === 0) break;
+
+      for (const row of batch) {
+        tx.delete(postLinkTarget)
+          .where(eq(postLinkTarget.sourcePostId, row.id))
+          .run();
+        const slugs = extractInternalLinks(row.content, { siteUrl });
+        for (const targetSlug of slugs) {
+          tx.insert(postLinkTarget)
+            .values({ sourcePostId: row.id, targetSlug })
+            .onConflictDoNothing()
+            .run();
+        }
+      }
+      tx.update(post)
+        .set({ linksIndexed: true })
+        .where(
+          inArray(
+            post.id,
+            batch.map((r) => r.id),
+          ),
+        )
+        .run();
+    }
+  }
+
+  function linkIncomingTargetsToPost(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+    targetPostId: number,
+    targetSlug: string,
+  ) {
+    ensurePostLinkTargetsIndexed(tx);
+    const sources = tx
+      .select({ sourcePostId: postLinkTarget.sourcePostId })
+      .from(postLinkTarget)
+      .where(
+        and(
+          eq(postLinkTarget.targetSlug, targetSlug.toLowerCase()),
+          ne(postLinkTarget.sourcePostId, targetPostId),
+        ),
+      )
+      .all();
+    for (const src of sources) {
+      tx.insert(postLink)
+        .values({ sourcePostId: src.sourcePostId, targetPostId })
+        .onConflictDoNothing()
+        .run();
+    }
+  }
+
+  function clearAutoRedirectForPath(
+    tx: Parameters<Parameters<AppDatabase["transaction"]>[0]>[0],
+    sourcePath: string,
+  ): boolean {
+    const cleared = tx
+      .delete(redirectRule)
+      .where(
+        and(
+          eq(redirectRule.sourcePath, sourcePath.toLowerCase()),
+          sql`${redirectRule.note} LIKE ${`${AUTO_REDIRECT_NOTE_PREFIX}%`}`,
+        ),
+      )
+      .run();
+    return cleared.changes > 0;
   }
 
   function buildSnapshotFromRow(
@@ -443,19 +628,13 @@ export function createPostsService(db: AppDatabase) {
     };
   }
 
-  function queryPostIdsByTag(tagSlug: string): number[] {
+  function queryTagId(tagSlug: string): number | null {
     const tagRow = db
       .select({ id: tag.id })
       .from(tag)
       .where(or(eq(tag.slug, tagSlug), eq(tag.name, tagSlug)))
       .get();
-    if (!tagRow) return [];
-    return db
-      .select({ postId: postTag.postId })
-      .from(postTag)
-      .where(eq(postTag.tagId, tagRow.id))
-      .all()
-      .map((r) => r.postId);
+    return tagRow?.id ?? null;
   }
 
   function queryCategoryId(categorySlug: string): number | null {
@@ -488,9 +667,11 @@ export function createPostsService(db: AppDatabase) {
       conditions.push(eq(post.categoryId, catId));
     }
     if (tagFilter) {
-      const taggedPostIds = queryPostIdsByTag(tagFilter);
-      if (taggedPostIds.length === 0) return false;
-      conditions.push(inArray(post.id, taggedPostIds));
+      const tagId = queryTagId(tagFilter);
+      if (tagId === null) return false;
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM "post_tag" pt WHERE pt."post_id" = ${post.id} AND pt."tag_id" = ${tagId})`,
+      );
     }
     return true;
   }
@@ -637,16 +818,9 @@ export function createPostsService(db: AppDatabase) {
             if (res.changes > 0) {
               dueIds.push(item.id);
               affectedCategoryIds.add(item.categoryId);
-              const cleared = tx
-                .delete(redirectRule)
-                .where(
-                  eq(
-                    redirectRule.sourcePath,
-                    toPublicPostPath(item.kind, item.slug).toLowerCase(),
-                  ),
-                )
-                .run();
-              if (cleared.changes > 0) redirectTouched = true;
+              if (clearAutoRedirectForPath(tx, toPublicPostPath(item.kind, item.slug))) {
+                redirectTouched = true;
+              }
             }
           }
 
@@ -690,8 +864,9 @@ export function createPostsService(db: AppDatabase) {
     listPublic(query: PublicPostListQuery): PaginatedPostsDto {
       this.publishDueScheduledPosts();
       const cacheKey = `posts:listPublic:${query.kind ?? ""}:${query.maturity ?? ""}:${query.category ?? ""}:${query.tag ?? ""}:${query.page}:${query.size}`;
+      const cache = getDbCache(db);
 
-      return getDbCache(db).getOrCompute(
+      const entry = cache.getOrCompute(
         ["posts", "taxonomy", "media"],
         cacheKey,
         () => {
@@ -713,7 +888,10 @@ export function createPostsService(db: AppDatabase) {
           if (
             !appendTaxonomyConditions(conditions, query.category, query.tag)
           ) {
-            return emptyPaginatedPosts(query.page, query.size);
+            return {
+              result: emptyPaginatedPosts(query.page, query.size),
+              statsEpoch: cache.getEpoch("postStats"),
+            };
           }
 
           const whereClause = and(...conditions);
@@ -742,23 +920,45 @@ export function createPostsService(db: AppDatabase) {
                   .all();
 
           return {
-            items: hydrateSummaries(rows, {
-              protectBlurred: true,
-              redactRestricted: true,
-            }),
-            total,
-            page: query.page,
-            size: query.size,
-            totalPages: total === 0 ? 0 : Math.ceil(total / query.size),
+            result: {
+              items: hydrateSummaries(rows, {
+                protectBlurred: true,
+                redactRestricted: true,
+              }),
+              total,
+              page: query.page,
+              size: query.size,
+              totalPages: total === 0 ? 0 : Math.ceil(total / query.size),
+            },
+            statsEpoch: cache.getEpoch("postStats"),
           };
         },
       );
+
+      const currentStatsEpoch = cache.getEpoch("postStats");
+      if (
+        entry.statsEpoch !== currentStatsEpoch &&
+        entry.result.items.length > 0
+      ) {
+        const live = fetchLivePostCounters(entry.result.items.map((i) => i.id));
+        entry.result = {
+          ...entry.result,
+          items: entry.result.items.map((item) => {
+            const c = live.get(item.id);
+            return c ? { ...item, views: c.views, likes: c.likes } : item;
+          }),
+        };
+        entry.statsEpoch = currentStatsEpoch;
+      }
+
+      return entry.result;
     },
 
     getPublicBySlug(slug: string): PostDetailDto | null {
       this.publishDueScheduledPosts();
+      const cache = getDbCache(db);
 
-      return getDbCache(db).getOrCompute(
+      const entry = cache.getOrCompute(
         ["posts", "taxonomy", "media"],
         `posts:slug:${slug}`,
         () => {
@@ -767,13 +967,17 @@ export function createPostsService(db: AppDatabase) {
             .from(post)
             .where(and(eq(post.slug, slug), eq(post.status, "published")))
             .get();
-          if (!row) return null;
+          if (!row) {
+            return { result: null as PostDetailDto | null, statsEpoch: cache.getEpoch("postStats") };
+          }
 
           const [summary] = hydrateSummaries([row], {
             protectBlurred: true,
             redactRestricted: false,
           });
-          if (!summary) return null;
+          if (!summary) {
+            return { result: null as PostDetailDto | null, statsEpoch: cache.getEpoch("postStats") };
+          }
 
           const outboundRows = queryRelatedPublishedPosts("outbound", row.id);
           const backlinkRows = queryRelatedPublishedPosts("backlink", row.id);
@@ -855,7 +1059,10 @@ export function createPostsService(db: AppDatabase) {
 
             if (currentTagIds.length > 0) {
               const sharedTagRows = db
-                .select({ postId: postTag.postId })
+                .select({
+                  postId: postTag.postId,
+                  sharedCount: sql<number>`count(*)`,
+                })
                 .from(postTag)
                 .innerJoin(post, eq(postTag.postId, post.id))
                 .where(
@@ -867,10 +1074,20 @@ export function createPostsService(db: AppDatabase) {
                     ne(post.id, row.id),
                   ),
                 )
+                .groupBy(postTag.postId)
+                .orderBy(
+                  desc(sql`count(*)`),
+                  desc(post.publishedAt),
+                  desc(post.id),
+                )
+                .limit(30)
                 .all();
               for (const tr of sharedTagRows) {
                 if (excludeIds.has(tr.postId)) continue;
-                scores.set(tr.postId, (scores.get(tr.postId) ?? 0) + 3);
+                scores.set(
+                  tr.postId,
+                  (scores.get(tr.postId) ?? 0) + Number(tr.sharedCount) * 3,
+                );
               }
             }
 
@@ -935,16 +1152,36 @@ export function createPostsService(db: AppDatabase) {
           }
 
           return {
-            ...summary,
-            content: row.content,
-            outboundLinks: outboundRows.map(toLinkRef),
-            backlinks: backlinkRows.map(toLinkRef),
-            related,
-            prev,
-            next,
+            result: {
+              ...summary,
+              content: row.content,
+              outboundLinks: outboundRows.map(toLinkRef),
+              backlinks: backlinkRows.map(toLinkRef),
+              related,
+              prev,
+              next,
+            },
+            statsEpoch: cache.getEpoch("postStats"),
           };
         },
       );
+
+      const currentStatsEpoch = cache.getEpoch("postStats");
+      if (entry.result && entry.statsEpoch !== currentStatsEpoch) {
+        const live = fetchLivePostCounters([entry.result.id]).get(
+          entry.result.id,
+        );
+        if (live) {
+          entry.result = {
+            ...entry.result,
+            views: live.views,
+            likes: live.likes,
+          };
+        }
+        entry.statsEpoch = currentStatsEpoch;
+      }
+
+      return entry.result;
     },
 
     listAllPublishedForFeeds(
@@ -1049,8 +1286,9 @@ export function createPostsService(db: AppDatabase) {
 
     listPublishedPages(limit = 100): PostSummaryDto[] {
       this.publishDueScheduledPosts();
+      const cache = getDbCache(db);
 
-      return getDbCache(db).getOrCompute(
+      const entry = cache.getOrCompute(
         ["posts", "taxonomy", "media"],
         `posts:pages:${limit}`,
         () => {
@@ -1068,9 +1306,24 @@ export function createPostsService(db: AppDatabase) {
             .limit(limit)
             .all();
 
-          return hydrateSummaries(rows, { protectBlurred: true });
+          return {
+            result: hydrateSummaries(rows, { protectBlurred: true }),
+            statsEpoch: cache.getEpoch("postStats"),
+          };
         },
       );
+
+      const currentStatsEpoch = cache.getEpoch("postStats");
+      if (entry.statsEpoch !== currentStatsEpoch && entry.result.length > 0) {
+        const live = fetchLivePostCounters(entry.result.map((i) => i.id));
+        entry.result = entry.result.map((item) => {
+          const c = live.get(item.id);
+          return c ? { ...item, views: c.views, likes: c.likes } : item;
+        });
+        entry.statsEpoch = currentStatsEpoch;
+      }
+
+      return entry.result;
     },
 
     listAdmin(query: AdminPostListQuery): PaginatedPostsDto {
@@ -1238,6 +1491,7 @@ export function createPostsService(db: AppDatabase) {
               readingTime: metrics.readingTime,
               publishedAt,
               scheduledAt,
+              linksIndexed: true,
               createdAt: now,
               updatedAt: now,
             })
@@ -1252,41 +1506,17 @@ export function createPostsService(db: AppDatabase) {
           }
 
           syncInternalLinks(tx, inserted.id, inserted.content);
-          // Re-sync any existing posts that already referenced `[[resolvedSlug]]`
-          // or markdown links `/posts/resolvedSlug` / `/notes/resolvedSlug`.
-          const escapedSlug = escapeLikePattern(resolvedSlug);
-          const referencingRows = tx
-            .select({ id: post.id, content: post.content })
-            .from(post)
-            .where(
-              and(
-                ne(post.id, inserted.id),
-                or(
-                  sql`${post.content} LIKE ${`%[[${escapedSlug}%`} ESCAPE '\\'`,
-                  sql`${post.content} LIKE ${`%/posts/${escapedSlug}%`} ESCAPE '\\'`,
-                  sql`${post.content} LIKE ${`%/notes/${escapedSlug}%`} ESCAPE '\\'`,
-                ),
-              ),
-            )
-            .all();
-          for (const ref of referencingRows) {
-            syncInternalLinks(tx, ref.id, ref.content);
-          }
+          // Resolve any pre-existing posts that already linked to `resolvedSlug`
+          // via the indexed `post_link_target` table instead of scanning bodies.
+          linkIncomingTargetsToPost(tx, inserted.id, resolvedSlug);
           recalculateCategoryCounts(tx, [inserted.categoryId]);
           recalculateTagCounts(tx, tagIds);
 
           let redirectTouched = false;
           if (inserted.status === "published") {
-            const cleared = tx
-              .delete(redirectRule)
-              .where(
-                eq(
-                  redirectRule.sourcePath,
-                  toPublicPostPath(inserted.kind, inserted.slug).toLowerCase(),
-                ),
-              )
-              .run();
-            if (cleared.changes > 0) redirectTouched = true;
+            if (clearAutoRedirectForPath(tx, toPublicPostPath(inserted.kind, inserted.slug))) {
+              redirectTouched = true;
+            }
           }
 
           const snapshot = buildSnapshotFromRow(tx, inserted);
@@ -1355,6 +1585,16 @@ export function createPostsService(db: AppDatabase) {
           }
           if (nextVisibility === "password" && !nextPasswordHash) {
             throw errors.validation("暗号保护模式必须设置访问暗号");
+          }
+
+          const nextKind = input.kind ?? existing.kind;
+          const nextSlug = input.slug ?? existing.slug;
+          if (
+            nextKind === "page" &&
+            isReservedStandalonePageSlug(nextSlug) &&
+            (existing.kind !== "page" || existing.slug !== nextSlug)
+          ) {
+            assertAllowedPostSlug(nextKind, nextSlug);
           }
 
           const nextStatus = input.status ?? existing.status;
@@ -1445,43 +1685,16 @@ export function createPostsService(db: AppDatabase) {
           }
 
           if (updated.slug !== existing.slug) {
-            // Re-sync posts referencing either the old or new slug so backlinks stay accurate.
-            const escapedOld = escapeLikePattern(existing.slug);
-            const escapedNew = escapeLikePattern(updated.slug);
-            const affectedSources = tx
-              .select({ id: post.id, content: post.content })
-              .from(post)
-              .where(
-                and(
-                  ne(post.id, id),
-                  or(
-                    sql`${post.content} LIKE ${`%[[${escapedOld}%`} ESCAPE '\\'`,
-                    sql`${post.content} LIKE ${`%[[${escapedNew}%`} ESCAPE '\\'`,
-                    sql`${post.content} LIKE ${`%/posts/${escapedOld}%`} ESCAPE '\\'`,
-                    sql`${post.content} LIKE ${`%/posts/${escapedNew}%`} ESCAPE '\\'`,
-                    sql`${post.content} LIKE ${`%/notes/${escapedOld}%`} ESCAPE '\\'`,
-                    sql`${post.content} LIKE ${`%/notes/${escapedNew}%`} ESCAPE '\\'`,
-                  ),
-                ),
-              )
-              .all();
-            for (const src of affectedSources) {
-              syncInternalLinks(tx, src.id, src.content);
-            }
+            // Replace inbound links targeting this post using the indexed target table.
+            tx.delete(postLink).where(eq(postLink.targetPostId, id)).run();
+            linkIncomingTargetsToPost(tx, id, updated.slug);
           }
 
-          // Clear any conflicting redirect rule if the updated post is now published
+          // Clear any conflicting auto-generated redirect rule if the updated post is now published
           if (updated.status === "published") {
-            const clearedTarget = tx
-              .delete(redirectRule)
-              .where(
-                eq(
-                  redirectRule.sourcePath,
-                  toPublicPostPath(updated.kind, updated.slug).toLowerCase(),
-                ),
-              )
-              .run();
-            if (clearedTarget.changes > 0) redirectTouched = true;
+            if (clearAutoRedirectForPath(tx, toPublicPostPath(updated.kind, updated.slug))) {
+              redirectTouched = true;
+            }
           }
 
           // Auto-create 301 redirect only when a published post remains published and changes URL
@@ -1496,31 +1709,30 @@ export function createPostsService(db: AppDatabase) {
             ).toLowerCase();
             const newPath = toPublicPostPath(updated.kind, updated.slug);
             const newPathLower = newPath.toLowerCase();
-            const reservedPrefixes = ["/admin", "/api", "/_next", "/m/"];
-            const isReserved = reservedPrefixes.some(
-              (p) =>
-                oldPath === p ||
-                oldPath.startsWith(`${p}/`) ||
-                (p.endsWith("/") && oldPath.startsWith(p)),
-            );
+            const isReserved = isReservedAutoRedirectSourcePath(oldPath);
 
             if (oldPath !== newPathLower && !isReserved) {
+              const autoNote = buildAutoRedirectNote(id);
               const existingRule = tx
-                .select({ id: redirectRule.id })
+                .select({ id: redirectRule.id, note: redirectRule.note })
                 .from(redirectRule)
                 .where(eq(redirectRule.sourcePath, oldPath))
                 .get();
               if (existingRule) {
-                tx.update(redirectRule)
-                  .set({
-                    targetUrl: newPath,
-                    statusCode: 301,
-                    isEnabled: true,
-                    note: `文章改名自动重定向（#${id}）`,
-                    updatedAt: now,
-                  })
-                  .where(eq(redirectRule.id, existingRule.id))
-                  .run();
+                // Only update auto-generated redirect owned by this post;
+                // preserve any manually configured administrator rule.
+                if (existingRule.note === autoNote) {
+                  tx.update(redirectRule)
+                    .set({
+                      targetUrl: newPath,
+                      statusCode: 301,
+                      isEnabled: true,
+                      updatedAt: now,
+                    })
+                    .where(eq(redirectRule.id, existingRule.id))
+                    .run();
+                  redirectTouched = true;
+                }
               } else {
                 tx.insert(redirectRule)
                   .values({
@@ -1528,14 +1740,14 @@ export function createPostsService(db: AppDatabase) {
                     targetUrl: newPath,
                     statusCode: 301,
                     isEnabled: true,
-                    note: `文章改名自动重定向（#${id}）`,
+                    note: autoNote,
                     hitCount: 0,
                     createdAt: now,
                     updatedAt: now,
                   })
                   .run();
+                redirectTouched = true;
               }
-              redirectTouched = true;
             }
           }
 
@@ -1707,16 +1919,9 @@ export function createPostsService(db: AppDatabase) {
                 })
                 .where(eq(post.id, row.id))
                 .run();
-              const cleared = tx
-                .delete(redirectRule)
-                .where(
-                  eq(
-                    redirectRule.sourcePath,
-                    toPublicPostPath(row.kind, row.slug).toLowerCase(),
-                  ),
-                )
-                .run();
-              if (cleared.changes > 0) batchRedirectTouched = true;
+              if (clearAutoRedirectForPath(tx, toPublicPostPath(row.kind, row.slug))) {
+                batchRedirectTouched = true;
+              }
             }
           } else if (input.action === "draft" || input.action === "archive") {
             const nextStatus =
@@ -1837,7 +2042,17 @@ export function createPostsService(db: AppDatabase) {
         .get();
       if (!rev) throw errors.notFound("历史版本不存在");
 
-      const snapshot = postSnapshotSchema.parse(rev.snapshotJson);
+      const parsedSnapshot = postSnapshotSchema.safeParse(rev.snapshotJson);
+      if (!parsedSnapshot.success) {
+        const detail = parsedSnapshot.error.issues
+          .slice(0, 3)
+          .map((i) => `${i.path.join(".") || "snapshot"}: ${i.message}`)
+          .join("；");
+        throw errors.validation(
+          `该历史版本快照包含超出当前约束的字段（${detail}），无法直接恢复，请在编辑器中调整后手动保存`,
+        );
+      }
+      const snapshot = parsedSnapshot.data;
       const existingPost = db
         .select({
           id: post.id,

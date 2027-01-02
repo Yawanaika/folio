@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { normalizeRouteSlugParam } from "@/lib/route-slug";
 import { getSeriesService, seriesSlugSchema } from "@/server/modules/series";
 import { buildPageMetadata } from "@/server/modules/settings";
 import { formatEditorialDate, postHref } from "../../_components/format";
@@ -12,7 +13,8 @@ export async function generateMetadata({
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
+  const slug = normalizeRouteSlugParam(rawSlug);
   const detail = seriesSlugSchema.safeParse(slug).success
     ? getSeriesService().getPublicBySlug(slug)
     : null;
@@ -36,7 +38,8 @@ export default async function SeriesDetailPage({
 }: {
   params: Promise<{ slug: string }>;
 }) {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
+  const slug = normalizeRouteSlugParam(rawSlug);
   if (!seriesSlugSchema.safeParse(slug).success) {
     notFound();
   }

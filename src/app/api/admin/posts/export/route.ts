@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { requireAdminSession } from "@/server/auth/guard";
 import { handle } from "@/server/http/handler";
 import { enforceRateLimit, rateLimits } from "@/server/http/rate-limit";
@@ -10,8 +11,11 @@ export async function GET(request: Request) {
     async () => {
       await requireAdminSession();
       enforceRateLimit(request, rateLimits.adminTest);
-      const exported = getPortabilityService().exportMarkdownArchive();
-      return new Response(new Uint8Array(exported.buffer), {
+      const exported = getPortabilityService().exportMarkdownArchiveStream();
+      const webStream = Readable.toWeb(
+        exported.stream,
+      ) as ReadableStream<Uint8Array>;
+      return new Response(webStream, {
         status: 200,
         headers: {
           "content-type": "application/gzip",

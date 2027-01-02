@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { extractInternalLinks } from "./internal-links";
+import { parseMemoTags } from "./memo-tags";
 
 export interface ReconcileSummary {
   categoriesFixed: number;
@@ -42,7 +43,7 @@ function hasColumn(
 
 export function reconcileDatabase(
   db: Database.Database,
-  options?: { nowMs?: number },
+  options?: { nowMs?: number; siteUrl?: string },
 ): ReconcileSummary {
   const nowMs = options?.nowMs ?? Date.now();
 
@@ -215,24 +216,61 @@ export function reconcileDatabase(
       }
     }
 
-    // Rebuild post_link backlinks from current post content & slugs
-    // (extracts both [[slug]] wiki-links and Markdown /posts/<slug>, /notes/<slug> links)
+    // Rebuild post_link_target & post_link backlinks from current post content & slugs
+    // (extracts both [[slug]] wiki-links and internal /posts/<slug>, /notes/<slug> links)
     const allPosts = db
       .prepare('SELECT "id", "slug", "content" FROM "post"')
       .all() as Array<{ id: number; slug: string; content: string }>;
     const idBySlug = new Map(allPosts.map((p) => [p.slug, p.id]));
+    const hasLinkTargetTable = hasTable(db, "post_link_target");
+    const hasLinksIndexedCol = hasColumn(db, "post", "links_indexed");
+    if (hasLinkTargetTable) {
+      db.prepare('DELETE FROM "post_link_target"').run();
+    }
     db.prepare('DELETE FROM "post_link"').run();
+    const insertTarget = hasLinkTargetTable
+      ? db.prepare(
+          'INSERT OR IGNORE INTO "post_link_target" ("source_post_id", "target_slug") VALUES (?, ?)',
+        )
+      : null;
     const insertLink = db.prepare(
       'INSERT OR IGNORE INTO "post_link" ("source_post_id", "target_post_id") VALUES (?, ?)',
     );
     let linksRebuilt = 0;
     for (const p of allPosts) {
-      for (const targetSlug of extractInternalLinks(p.content)) {
+      for (const targetSlug of extractInternalLinks(p.content, {
+        siteUrl: options?.siteUrl,
+      })) {
+        if (insertTarget) {
+          insertTarget.run(p.id, targetSlug);
+        }
         const targetId = idBySlug.get(targetSlug);
         if (targetId && targetId !== p.id) {
           const res = insertLink.run(p.id, targetId);
           linksRebuilt += res.changes;
         }
+      }
+    }
+    if (hasLinksIndexedCol) {
+      db.prepare('UPDATE "post" SET "links_indexed" = 1 WHERE "links_indexed" != 1').run();
+    }
+
+    // Rebuild memo_tag index table from current memo tags & content
+    if (hasTable(db, "memo_tag")) {
+      db.prepare('DELETE FROM "memo_tag"').run();
+      const allMemos = db
+        .prepare('SELECT "id", "tags", "content" FROM "memo"')
+        .all() as Array<{ id: number; tags: string; content: string }>;
+      const insertMemoTag = db.prepare(
+        'INSERT OR IGNORE INTO "memo_tag" ("tag", "tag_lower", "memo_id") VALUES (?, ?, ?)',
+      );
+      for (const m of allMemos) {
+        for (const tagName of parseMemoTags(m.tags, m.content)) {
+          insertMemoTag.run(tagName, tagName.toLowerCase(), m.id);
+        }
+      }
+      if (hasColumn(db, "memo", "tags_indexed")) {
+        db.prepare('UPDATE "memo" SET "tags_indexed" = 1 WHERE "tags_indexed" != 1').run();
       }
     }
 

@@ -142,7 +142,7 @@ describe("Epic 5C system health, online reconcile, and sanitized readable archiv
       });
 
       const healthBefore = getSystemHealthOverview(db, { backupDir });
-      expect(healthBefore.database.latestMigration).toContain("0016");
+      expect(healthBefore.database.latestMigration).toContain("0017");
       expect(healthBefore.backups.localBackupCount).toBe(1);
       expect(healthBefore.syncs.friends.rssErrorCount).toBe(1);
       expect(healthBefore.syncs.friends.pendingApplications).toBe(1);

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_SEARCH_QUERY_LENGTH } from "@/lib/search-constants";
 import type { PostKind, PostMaturity } from "@/server/db/schema";
 
 export type SearchHitKind =
@@ -16,7 +17,15 @@ export const searchQuerySchema = z.object({
   q: z
     .string()
     .transform((v) => v.replace(/[\u0000-\u001f\u007f]/g, " ").trim())
-    .pipe(z.string().min(1, "请输入搜索关键词").max(100)),
+    .pipe(
+      z
+        .string()
+        .min(1, "请输入搜索关键词")
+        .max(
+          MAX_SEARCH_QUERY_LENGTH,
+          `搜索关键词不能超过 ${MAX_SEARCH_QUERY_LENGTH} 个字符`,
+        ),
+    ),
   kind: z
     .enum([
       "article",

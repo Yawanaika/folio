@@ -57,6 +57,9 @@ export function BackupAndPortabilityCard({
   const [syncing, setSyncing] = useState(false);
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [importingMd, setImportingMd] = useState(false);
+  const [mdImportFailed, setMdImportFailed] = useState<
+    Array<{ filename: string; reason: string }>
+  >([]);
   const [importingBm, setImportingBm] = useState(false);
   const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
   const [conflictStrategy, setConflictStrategy] = useState<
@@ -224,23 +227,81 @@ export function BackupAndPortabilityCard({
     const fileList = event.target.files;
     if (!fileList || fileList.length === 0) return;
     setImportingMd(true);
+    setMdImportFailed([]);
     onNotice(null);
     try {
-      const files: Array<{ filename: string; content: string }> = [];
-      for (const file of Array.from(fileList).slice(0, 200)) {
+      const allFiles = Array.from(fileList);
+      const maxBatchFiles = 200;
+      const maxBatchBytes = 7 * 1024 * 1024;
+      const batches: Array<Array<{ filename: string; content: string }>> = [];
+      let currentBatch: Array<{ filename: string; content: string }> = [];
+      let currentBytes = 0;
+
+      const totalSummary: MarkdownImportSummary = {
+        created: 0,
+        updated: 0,
+        skipped: 0,
+        failed: [],
+      };
+
+      for (const file of allFiles) {
         const text = await file.text();
-        files.push({ filename: file.name, content: text });
+        if (!text.trim()) {
+          totalSummary.failed.push({
+            filename: file.name,
+            reason: "文件内容为空",
+          });
+          continue;
+        }
+        if (text.length > 500_000) {
+          totalSummary.failed.push({
+            filename: file.name,
+            reason: "单篇 Markdown 超过 500,000 字符上限",
+          });
+          continue;
+        }
+        const entryBytes = new TextEncoder().encode(text).length + file.name.length + 64;
+        if (
+          currentBatch.length >= maxBatchFiles ||
+          (currentBatch.length > 0 && currentBytes + entryBytes > maxBatchBytes)
+        ) {
+          batches.push(currentBatch);
+          currentBatch = [];
+          currentBytes = 0;
+        }
+        currentBatch.push({ filename: file.name, content: text });
+        currentBytes += entryBytes;
       }
-      const res = await adminApi.post<MarkdownImportSummary>(
-        "/api/admin/posts/import",
-        {
-          conflictStrategy,
-          files,
-        },
-      );
+      if (currentBatch.length > 0) {
+        batches.push(currentBatch);
+      }
+
+      for (let i = 0; i < batches.length; i += 1) {
+        const batch = batches[i]!;
+        try {
+          const res = await adminApi.post<MarkdownImportSummary>(
+            "/api/admin/posts/import",
+            {
+              conflictStrategy,
+              files: batch,
+            },
+          );
+          totalSummary.created += res.created;
+          totalSummary.updated += res.updated;
+          totalSummary.skipped += res.skipped;
+          totalSummary.failed.push(...res.failed);
+        } catch (err) {
+          const reason = getApiErrorMessage(err, `第 ${i + 1} 批导入失败`);
+          for (const item of batch) {
+            totalSummary.failed.push({ filename: item.filename, reason });
+          }
+        }
+      }
+
+      setMdImportFailed(totalSummary.failed);
       onNotice({
-        type: "ok",
-        text: `Markdown 导入完成：新建 ${res.created} 篇，覆盖 ${res.updated} 篇，跳过 ${res.skipped} 篇${res.failed.length > 0 ? `，失败 ${res.failed.length} 篇` : ""}。`,
+        type: totalSummary.failed.length > 0 && totalSummary.created + totalSummary.updated + totalSummary.skipped === 0 ? "error" : "ok",
+        text: `Markdown 导入完成（共 ${allFiles.length} 个文件）：新建 ${totalSummary.created} 篇，覆盖 ${totalSummary.updated} 篇，跳过 ${totalSummary.skipped} 篇${totalSummary.failed.length > 0 ? `，失败 ${totalSummary.failed.length} 篇` : ""}。`,
       });
     } catch (err) {
       onNotice({
@@ -399,6 +460,30 @@ export function BackupAndPortabilityCard({
               <Upload size={13} /> {importingMd ? "导入中…" : "导入 .md"}
             </button>
           </div>
+          {mdImportFailed.length > 0 ? (
+            <div
+              style={{
+                marginTop: 10,
+                padding: 8,
+                borderRadius: 6,
+                border: "1px solid var(--border)",
+                fontSize: 12,
+                maxHeight: 140,
+                overflowY: "auto",
+              }}
+            >
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                未导入文件（{mdImportFailed.length}）：
+              </div>
+              <ul style={{ margin: 0, paddingLeft: 16 }}>
+                {mdImportFailed.map((f, idx) => (
+                  <li key={`${f.filename}-${idx}`}>
+                    <code>{f.filename}</code>：{f.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
 
         <div

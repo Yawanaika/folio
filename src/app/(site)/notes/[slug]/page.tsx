@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { normalizeRouteSlugParam } from "@/lib/route-slug";
 import {
   getServerContentAccessContext,
   hasContentAccess,
@@ -35,7 +36,8 @@ export async function generateMetadata({
 }: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
+  const slug = normalizeRouteSlugParam(rawSlug);
   const note = postSlugSchema.safeParse(slug).success
     ? getRequestPublicPostBySlug(slug)
     : null;
@@ -76,7 +78,8 @@ export default async function NoteDetailPage({
 }: {
   params: Promise<{ slug: string }>;
 }) {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
+  const slug = normalizeRouteSlugParam(rawSlug);
   if (!postSlugSchema.safeParse(slug).success) {
     notFound();
   }

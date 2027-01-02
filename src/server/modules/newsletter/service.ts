@@ -23,6 +23,7 @@ import {
   redactBlurredUrlsInText,
 } from "@/server/modules/media/blur";
 import { extractPlainExcerpt } from "@/server/modules/settings/metadata";
+import { createPostsService } from "@/server/modules/posts/service";
 import { createSettingsService } from "@/server/modules/settings/service";
 import type { PublicHostResolver } from "@/server/storage/public-ip";
 import {
@@ -337,6 +338,7 @@ export function createNewsletterService(db: AppDatabase) {
     },
 
     generateMonthlyDigest(days = 30): NewsletterMonthlyDigest {
+      createPostsService(db).publishDueScheduledPosts();
       const safeDays = Math.min(365, Math.max(1, Math.floor(days)));
       const since = new Date(Date.now() - safeDays * 86_400_000);
       const siteUrl = getPublicSiteUrl().replace(/\/+$/, "");
@@ -380,7 +382,7 @@ export function createNewsletterService(db: AppDatabase) {
           ),
         )
         .orderBy(desc(memo.createdAt))
-        .limit(8)
+        .limit(5)
         .all();
 
       const recentBooks = db
@@ -465,7 +467,7 @@ export function createNewsletterService(db: AppDatabase) {
 
       if (recentMemos.length > 0) {
         sections.push("## 碎碎念精选", "");
-        for (const m of recentMemos.slice(0, 5)) {
+        for (const m of recentMemos) {
           const safeMemo = redactBlurredUrlsInText(m.content, db);
           const snippet = extractPlainExcerpt(safeMemo, 90);
           sections.push(`- ${snippet}（[查看](${siteUrl}/memos/${m.id})）`);

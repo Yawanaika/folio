@@ -182,14 +182,18 @@ describe("Maintenance scripts (db-reconcile & sync-friend-feeds)", () => {
       db.prepare(
         `INSERT INTO "post" ("id","kind","title","slug","content","status","created_at","updated_at")
          VALUES
-           (1, 'post', 'Source', 'source-post', 'See [[wiki-target]], [post](/posts/md-post#sec), and [note](https://blog.example.com/notes/md-note?x=1) but not \`/posts/ignored-code\`', 'published', ?, ?),
+           (1, 'post', 'Source', 'source-post', 'See [[wiki-target]], [post](/posts/md-post#sec), [note](https://blog.example.com/notes/md-note?x=1), and [ext](https://external.example.org/posts/external-target) but not \`/posts/ignored-code\`', 'published', ?, ?),
            (2, 'note', 'Wiki Target', 'wiki-target', 'body', 'published', ?, ?),
            (3, 'post', 'MD Post', 'md-post', 'body', 'published', ?, ?),
            (4, 'note', 'MD Note', 'md-note', 'body', 'published', ?, ?),
-           (5, 'post', 'Ignored', 'ignored-code', 'body', 'published', ?, ?)`,
-      ).run(now, now, now, now, now, now, now, now, now, now);
+           (5, 'post', 'Ignored', 'ignored-code', 'body', 'published', ?, ?),
+           (6, 'post', 'External Target', 'external-target', 'body', 'published', ?, ?)`,
+      ).run(now, now, now, now, now, now, now, now, now, now, now, now);
 
-      const summary = reconcileDatabase(db, { nowMs: now });
+      const summary = reconcileDatabase(db, {
+        nowMs: now,
+        siteUrl: "https://blog.example.com",
+      });
       expect(summary.linksRebuilt).toBe(3);
 
       const rows = db

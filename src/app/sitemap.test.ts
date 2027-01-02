@@ -81,16 +81,27 @@ describe("sitemap()", () => {
           accessPassword: "pw123",
         }),
       );
-      posts.create(
-        createPostInput.parse({
-          kind: "page",
-          title: "冲突保留路径独立页",
-          slug: "books",
-          content: "不应重复输出",
-          status: "published",
-          visibility: "public",
-        }),
-      );
+      // Creating a standalone page with a reserved route slug is rejected at write time,
+      // and legacy conflicting rows in SQLite must still be excluded from sitemap output.
+      expect(() =>
+        posts.create(
+          createPostInput.parse({
+            kind: "page",
+            title: "冲突保留路径独立页",
+            slug: "books",
+            content: "不应重复输出",
+            status: "published",
+            visibility: "public",
+          }),
+        ),
+      ).toThrow(/保留|冲突/);
+      const legacyTs = Date.now();
+      sqlite
+        .prepare(
+          `INSERT INTO "post" ("kind","title","slug","content","status","visibility","created_at","updated_at","published_at")
+           VALUES ('page','冲突保留路径独立页','books','不应重复输出','published','public',?,?,?)`,
+        )
+        .run(legacyTs, legacyTs, legacyTs);
 
       vi.resetModules();
       vi.doMock("@/server/db/client", async (importOriginal) => {

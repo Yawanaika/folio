@@ -171,7 +171,7 @@ export function createReactionsService(db: AppDatabase) {
       }, { behavior: "immediate" });
 
       if (result.counted) {
-        invalidateDbCache(db, ["posts"]);
+        invalidateDbCache(db, ["postStats"]);
       } else {
         acknowledgeDbWrite(db);
       }
@@ -240,7 +240,7 @@ export function createReactionsService(db: AppDatabase) {
         };
       }, { behavior: "immediate" });
 
-      if (changed) invalidateDbCache(db, ["posts"]);
+      if (changed) invalidateDbCache(db, ["postStats"]);
       else acknowledgeDbWrite(db);
       return result;
     },
@@ -291,7 +291,7 @@ export function createReactionsService(db: AppDatabase) {
         };
       }, { behavior: "immediate" });
 
-      if (changed) invalidateDbCache(db, ["posts"]);
+      if (changed) invalidateDbCache(db, ["postStats"]);
       else acknowledgeDbWrite(db);
       return result;
     },
@@ -508,57 +508,54 @@ export function createReactionsService(db: AppDatabase) {
       const referrerHost = (meta.referrerHost ?? "").trim().slice(0, 120);
       const deviceType: VisitDeviceType = meta.deviceType ?? "desktop";
 
-      const writeRes = db.transaction((tx) => {
-        const visitorKnownBefore = Boolean(
-          tx
-            .select({ id: siteVisit.id })
-            .from(siteVisit)
-            .where(eq(siteVisit.visitorKey, visitorKey))
-            .limit(1)
-            .get(),
-        );
+      const cache = getDbCache(db);
+      const statsCacheKey = `stats:siteViews:${day}`;
+      // Synchronize external writes BEFORE peeking or acknowledging our own write
+      // so out-of-band SQL inserts are never masked by acknowledgeDbWrite().
+      const cachedBefore = cache.peek<SiteViewsStats>(["stats"], statsCacheKey);
 
-        const inserted = tx
-          .insert(siteVisit)
-          .values({
-            path,
-            visitorKey,
-            day,
-            referrerHost,
-            deviceType,
-            hitCount: 1,
-            createdAt: now,
-          })
-          .onConflictDoNothing()
-          .run();
-
-        let totalViews: number;
-        let totalVisitors: number;
-
-        if (inserted.changes > 0) {
-          const updatedViews = tx
-            .insert(siteMetric)
+      const writeRes = db.transaction(
+        (tx) => {
+          const inserted = tx
+            .insert(siteVisit)
             .values({
-              key: TOTAL_VIEWS_METRIC_KEY,
-              value: 1,
-              updatedAt: now,
+              path,
+              visitorKey,
+              day,
+              referrerHost,
+              deviceType,
+              hitCount: 1,
+              createdAt: now,
             })
-            .onConflictDoUpdate({
-              target: siteMetric.key,
-              set: {
-                value: sql`${siteMetric.value} + 1`,
-                updatedAt: now,
-              },
-            })
-            .returning({ value: siteMetric.value })
-            .get();
-          totalViews = updatedViews?.value ?? 1;
+            .onConflictDoNothing()
+            .run();
 
-          if (!visitorKnownBefore) {
-            const updatedVisitors = tx
+          if (inserted.changes > 0) {
+            const visitorRows = tx
+              .select({ id: siteVisit.id })
+              .from(siteVisit)
+              .where(eq(siteVisit.visitorKey, visitorKey))
+              .limit(2)
+              .all();
+            const visitorKnownBefore = visitorRows.length > 1;
+
+            const todayVisitorRows = tx
+              .select({ id: siteVisit.id })
+              .from(siteVisit)
+              .where(
+                and(
+                  eq(siteVisit.day, day),
+                  eq(siteVisit.visitorKey, visitorKey),
+                ),
+              )
+              .limit(2)
+              .all();
+            const visitorSeenTodayBefore = todayVisitorRows.length > 1;
+
+            const updatedViews = tx
               .insert(siteMetric)
               .values({
-                key: TOTAL_VISITORS_METRIC_KEY,
+                key: TOTAL_VIEWS_METRIC_KEY,
                 value: 1,
                 updatedAt: now,
               })
@@ -571,16 +568,44 @@ export function createReactionsService(db: AppDatabase) {
               })
               .returning({ value: siteMetric.value })
               .get();
-            totalVisitors = updatedVisitors?.value ?? 1;
-          } else {
-            const existingVisitors = tx
-              .select({ value: siteMetric.value })
-              .from(siteMetric)
-              .where(eq(siteMetric.key, TOTAL_VISITORS_METRIC_KEY))
-              .get();
-            totalVisitors = existingVisitors?.value ?? 0;
+            const totalViews = updatedViews?.value ?? 1;
+
+            let totalVisitors: number;
+            if (!visitorKnownBefore) {
+              const updatedVisitors = tx
+                .insert(siteMetric)
+                .values({
+                  key: TOTAL_VISITORS_METRIC_KEY,
+                  value: 1,
+                  updatedAt: now,
+                })
+                .onConflictDoUpdate({
+                  target: siteMetric.key,
+                  set: {
+                    value: sql`${siteMetric.value} + 1`,
+                    updatedAt: now,
+                  },
+                })
+                .returning({ value: siteMetric.value })
+                .get();
+              totalVisitors = updatedVisitors?.value ?? 1;
+            } else {
+              const existingVisitors = tx
+                .select({ value: siteMetric.value })
+                .from(siteMetric)
+                .where(eq(siteMetric.key, TOTAL_VISITORS_METRIC_KEY))
+                .get();
+              totalVisitors = existingVisitors?.value ?? 0;
+            }
+
+            return {
+              counted: true as const,
+              totalViews,
+              totalVisitors,
+              visitorSeenTodayBefore,
+            };
           }
-        } else {
+
           tx.update(siteVisit)
             .set({ hitCount: sql`${siteVisit.hitCount} + 1` })
             .where(
@@ -592,50 +617,41 @@ export function createReactionsService(db: AppDatabase) {
             )
             .run();
 
-          const metrics = tx
-            .select({ key: siteMetric.key, value: siteMetric.value })
-            .from(siteMetric)
-            .where(
-              inArray(siteMetric.key, [
-                TOTAL_VIEWS_METRIC_KEY,
-                TOTAL_VISITORS_METRIC_KEY,
-              ]),
-            )
-            .all();
-          const map = new Map(metrics.map((m) => [m.key, m.value]));
-          totalViews = map.get(TOTAL_VIEWS_METRIC_KEY) ?? 0;
-          totalVisitors = map.get(TOTAL_VISITORS_METRIC_KEY) ?? 0;
-        }
+          return { counted: false as const };
+        },
+        { behavior: "immediate" },
+      );
 
-        return {
-          totalViews,
-          totalVisitors,
-          counted: inserted.changes > 0,
-        };
-      }, { behavior: "immediate" });
-
-      if (writeRes.counted) {
-        invalidateDbCache(db, ["stats"]);
-      } else {
+      if (!writeRes.counted) {
         acknowledgeDbWrite(db);
+        const stats = this.getSiteViewStats(now);
+        return {
+          ...stats,
+          counted: false,
+        };
       }
 
-      // Compute today's PV/UV outside the write transaction to minimize lock hold time.
-      const todayRow = db
-        .select({
-          views: count(),
-          visitors: countDistinct(siteVisit.visitorKey),
-        })
-        .from(siteVisit)
-        .where(eq(siteVisit.day, day))
-        .get();
+      invalidateDbCache(db, ["stats"]);
+      if (cachedBefore) {
+        const nextStats: SiteViewsStats = {
+          totalViews: writeRes.totalViews,
+          todayViews: cachedBefore.todayViews + 1,
+          totalVisitors: writeRes.totalVisitors,
+          todayVisitors:
+            cachedBefore.todayVisitors +
+            (writeRes.visitorSeenTodayBefore ? 0 : 1),
+        };
+        cache.set(["stats"], statsCacheKey, nextStats);
+        return {
+          ...nextStats,
+          counted: true,
+        };
+      }
 
+      const freshStats = this.getSiteViewStats(now);
       return {
-        totalViews: writeRes.totalViews,
-        todayViews: todayRow?.views ?? 0,
-        totalVisitors: writeRes.totalVisitors,
-        todayVisitors: todayRow?.visitors ?? 0,
-        counted: writeRes.counted,
+        ...freshStats,
+        counted: true,
       };
     },
 

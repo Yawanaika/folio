@@ -45,6 +45,9 @@ const postAccessPasswordSchema = z.string().trim().max(128);
 const postTagSlugsSchema = z
   .array(z.string().trim().min(1).max(80))
   .max(30);
+const postSnapshotTagsSchema = z
+  .array(z.string().trim().min(1).max(120))
+  .max(30);
 const isoDateNullable = z.iso.datetime().nullable();
 
 export const publicPostListQuery = z.object({
@@ -131,7 +134,7 @@ export const postSnapshotSchema = z.object({
   categoryId: postCategoryIdSchema,
   seriesId: postSeriesIdSchema.optional(),
   seriesOrder: postSeriesOrderSchema.optional(),
-  tags: postTagSlugsSchema,
+  tags: postSnapshotTagsSchema,
   status: postStatusSchema,
   visibility: contentVisibilitySchema.optional(),
   accessHint: postAccessHintSchema.optional(),

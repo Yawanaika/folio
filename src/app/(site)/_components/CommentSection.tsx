@@ -96,6 +96,11 @@ export function CommentSection({
     initialData?.items ?? [],
   );
   const [total, setTotal] = useState<number>(initialData?.total ?? 0);
+  const [page, setPage] = useState<number>(initialData?.page ?? 1);
+  const pageSize = initialData?.size ?? 50;
+  const [totalPages, setTotalPages] = useState<number>(
+    initialData?.totalPages ?? 0,
+  );
   const [loading, setLoading] = useState(!initialData);
   const [loadError, setLoadError] = useState(false);
 
@@ -170,33 +175,40 @@ export function CommentSection({
     };
   }, [ensureAuthLoaded]);
 
-  const fetchComments = useCallback(async () => {
-    try {
-      const qs = new URLSearchParams({
-        targetType,
-        targetId: String(targetId),
-      });
-      const res = await fetch(`/api/comments?${qs.toString()}`, {
-        credentials: "same-origin",
-      });
-      if (!res.ok) {
+  const fetchComments = useCallback(
+    async (targetPage = page) => {
+      try {
+        const qs = new URLSearchParams({
+          targetType,
+          targetId: String(targetId),
+          page: String(targetPage),
+          size: String(pageSize),
+        });
+        const res = await fetch(`/api/comments?${qs.toString()}`, {
+          credentials: "same-origin",
+        });
+        if (!res.ok) {
+          setLoadError(true);
+          return;
+        }
+        const data = (await res.json()) as CommentListResult;
+        setItems(data.items ?? []);
+        setTotal(data.total ?? 0);
+        setPage(data.page ?? targetPage);
+        setTotalPages(data.totalPages ?? 0);
+        setLoadError(false);
+        if (data.turnstileSiteKey !== undefined) {
+          setTurnstileSiteKey(data.turnstileSiteKey);
+        }
+        onCountChangeRef.current?.(data.total ?? 0);
+      } catch {
         setLoadError(true);
-        return;
+      } finally {
+        setLoading(false);
       }
-      const data = (await res.json()) as CommentListResult;
-      setItems(data.items ?? []);
-      setTotal(data.total ?? 0);
-      setLoadError(false);
-      if (data.turnstileSiteKey !== undefined) {
-        setTurnstileSiteKey(data.turnstileSiteKey);
-      }
-      onCountChangeRef.current?.(data.total ?? 0);
-    } catch {
-      setLoadError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [targetId, targetType]);
+    },
+    [page, pageSize, targetId, targetType],
+  );
 
   useEffect(() => {
     if (initialData) return;
@@ -204,6 +216,8 @@ export function CommentSection({
     const qs = new URLSearchParams({
       targetType,
       targetId: String(targetId),
+      page: "1",
+      size: String(pageSize),
     });
     void fetch(`/api/comments?${qs.toString()}`, {
       credentials: "same-origin",
@@ -213,6 +227,8 @@ export function CommentSection({
         if (cancelled) return;
         setItems(data.items ?? []);
         setTotal(data.total ?? 0);
+        setPage(data.page ?? 1);
+        setTotalPages(data.totalPages ?? 0);
         setLoadError(false);
         if (data.turnstileSiteKey !== undefined) {
           setTurnstileSiteKey(data.turnstileSiteKey);
@@ -229,7 +245,7 @@ export function CommentSection({
     return () => {
       cancelled = true;
     };
-  }, [initialData, targetId, targetType]);
+  }, [initialData, pageSize, targetId, targetType]);
 
   async function handleOAuthLogout() {
     const ok = await logoutOAuth();
@@ -318,6 +334,7 @@ export function CommentSection({
         }
       }
 
+      const wasReply = Boolean(replyTo);
       setContent("");
       setReplyTo(null);
       if (data?.status === "pending") {
@@ -333,7 +350,7 @@ export function CommentSection({
               ? "留言已发布，感谢来访！"
               : "评论已发布。",
         });
-        await fetchComments();
+        await fetchComments(wasReply ? page : 1);
       }
     } catch {
       resetTurnstile();
@@ -804,7 +821,46 @@ export function CommentSection({
             : "暂无评论，来留下第一条回应吧。"}
         </div>
       ) : (
-        <ul className="comment-list">{items.map((item) => renderItem(item))}</ul>
+        <>
+          <ul className="comment-list">
+            {items.map((item) => renderItem(item))}
+          </ul>
+          {totalPages > 1 ? (
+            <nav className="pagination-bar" aria-label="评论分页">
+              <span>
+                第 {page} / {totalPages} 页
+              </span>
+              <div className="pagination-links">
+                {page > 1 ? (
+                  <button
+                    type="button"
+                    className="comment-reply-trigger"
+                    disabled={loading}
+                    onClick={() => {
+                      setLoading(true);
+                      void fetchComments(page - 1);
+                    }}
+                  >
+                    ← 上一页
+                  </button>
+                ) : null}
+                {page < totalPages ? (
+                  <button
+                    type="button"
+                    className="comment-reply-trigger"
+                    disabled={loading}
+                    onClick={() => {
+                      setLoading(true);
+                      void fetchComments(page + 1);
+                    }}
+                  >
+                    下一页 →
+                  </button>
+                ) : null}
+              </div>
+            </nav>
+          ) : null}
+        </>
       )}
     </section>
   );
